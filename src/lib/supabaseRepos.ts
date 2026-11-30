@@ -970,7 +970,7 @@ function mapEmployeeAdvance(row: Record<string, unknown>): EmployeeAdvance {
     employeeId: String(row.employee_id),
     employeeName: String(row.employee_name),
     siteId: row.site_id ? String(row.site_id) : null,
-    siteName: row.site_name ? String(row.site_name) : '未指定工地',
+    siteName: String(row.site_name),
     locationText: (row.location_text as string | null) ?? null,
     item: String(row.item),
     amount: Number(row.amount),
@@ -6744,25 +6744,17 @@ export const supabaseRepos = {
       misc?: boolean
     },
   ): Promise<EmployeeAdvance> {
-    let target: {
-      siteId: string | null
-      siteName: string | null
-      locationText: string | null
-    } = {
-      siteId: null,
-      siteName: null,
-      locationText: input.locationText?.trim() || null,
-    }
-    if (input.siteId?.trim()) {
-      const siteId = requireUuid(input.siteId, '工地')
+    let target = resolveFieldCashTarget({
+      siteId: input.siteId,
+      locationText: input.locationText,
+      misc: input.misc,
+    })
+    if (!target.isMisc) {
+      const siteId = requireUuid(target.siteId, '工地')
       const sites = await this.listSites(actor)
       const site = sites.find((s) => s.id === siteId)
       if (!site) throw new AppError('找不到工地／案件')
-      target = {
-        siteId: site.id,
-        siteName: site.name,
-        locationText: input.locationText?.trim() || null,
-      }
+      target = { ...target, siteId: site.id, siteName: site.name }
     }
     const amount = assertPositiveMoney(input.amount, '代墊金額')
     const { data, error } = await sb()
