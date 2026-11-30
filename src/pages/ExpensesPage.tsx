@@ -722,24 +722,7 @@ export function ExpensesPage() {
           onSubmit={(e) => {
             e.preventDefault()
             if (!selectedExpenseCategory) return
-            const shared = {
-              siteId: selectedSite || null,
-              misc: !selectedSite,
-              locationText: locationText || null,
-              item: selectedExpenseCategory.name,
-              amount: Number(amount) || 0,
-              note,
-              receiptFiles,
-            }
-            const request = isAdvanceExpense
-              ? createAdvance(shared)
-              : createExpense({
-                  ...shared,
-                  misc: false,
-                  expenseCategoryId: selectedExpenseCategory.id,
-                  spentOn,
-                })
-            void request.then(() => {
+            const resetForm = () => {
               setAmount('')
               setSpentOn(taipeiDateString())
               setNote('')
@@ -747,7 +730,32 @@ export function ExpensesPage() {
               setReceiptFiles([])
               setExpenseCategoryId('')
               setIsAdvanceExpense(false)
-            })
+            }
+
+            if (isAdvanceExpense) {
+              void createAdvance({
+                siteId: selectedSite || null,
+                misc: !selectedSite,
+                locationText: locationText || null,
+                item: selectedExpenseCategory.name,
+                amount: Number(amount) || 0,
+                note,
+                receiptFiles,
+              }).then(resetForm)
+              return
+            }
+
+            void createExpense({
+              siteId: selectedSite || null,
+              misc: false,
+              locationText: locationText || null,
+              item: selectedExpenseCategory.name,
+              expenseCategoryId: selectedExpenseCategory.id,
+              spentOn,
+              amount: Number(amount) || 0,
+              note,
+              receiptFiles,
+            }).then(resetForm)
           }}
         >
           <div className="field">
