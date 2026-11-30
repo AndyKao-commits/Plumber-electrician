@@ -1062,7 +1062,7 @@ export function ExpensesPage() {
                       </strong>
                     )}
                     <p style={{ margin: 0 }}>
-                      {a.siteName}
+                      {a.siteId ? a.siteName : '未指定工地'}
                       {a.locationText ? `（${a.locationText}）` : ''} ·{' '}
                       {formatTaipei(a.reportedAt, 'MM/dd HH:mm')}
                       {a.note ? ` · ${a.note}` : ''}
