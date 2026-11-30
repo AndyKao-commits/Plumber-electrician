@@ -24,7 +24,7 @@ import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
 import { isBossLike } from '@/domain/roleGroups'
-import { selectOpenSites } from '@/domain/siteStatus'
+import { selectAccountingSites } from '@/domain/siteStatus'
 import {
   downloadCashLedgerExcel,
   downloadCashLedgerPdf,
@@ -45,7 +45,7 @@ export function ExpensesPage() {
     upsertTemporaryLocationError,
   } = useTemporaryLocations(user)
   const { sites } = useSites()
-  const openSites = useMemo(() => selectOpenSites(sites), [sites])
+  const openSites = useMemo(() => selectAccountingSites(sites), [sites])
   const { quotes } = useQuotes(user?.id)
   const {
     expenses,
