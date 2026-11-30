@@ -69,6 +69,8 @@ export function useFieldFinance(userId: string | undefined) {
     mutationFn: async (input: {
       siteId?: string | null
       item: string
+      expenseCategoryId?: string | null
+      spentOn?: string | null
       amount: number
       note?: string | null
       locationText?: string | null
@@ -93,6 +95,8 @@ export function useFieldFinance(userId: string | undefined) {
             misc: Boolean(input.misc),
             locationText: input.locationText ?? null,
             item: input.item,
+            expenseCategoryId: input.expenseCategoryId ?? null,
+            spentOn: input.spentOn ?? null,
             amount: input.amount,
             note: input.note ?? null,
           },
@@ -102,9 +106,11 @@ export function useFieldFinance(userId: string | undefined) {
           id: `pending-exp-${crypto.randomUUID()}`,
           organizationId: user.organizationId,
           siteId: input.misc ? null : (input.siteId ?? null),
-          siteName: input.misc ? '雜項（無工地）' : '工地',
+          siteName: input.siteId ? '工地' : '未指定工地',
           locationText: input.locationText ?? null,
           item: input.item,
+          expenseCategoryId: input.expenseCategoryId ?? null,
+          spentOn: input.spentOn ?? new Date().toISOString().slice(0, 10),
           amount: input.amount,
           note: input.note ?? null,
           status: 'pending_review' as const,
@@ -131,6 +137,8 @@ export function useFieldFinance(userId: string | undefined) {
       const payload = {
         siteId: input.siteId,
         item: input.item,
+        expenseCategoryId: input.expenseCategoryId,
+        spentOn: input.spentOn,
         amount: input.amount,
         note: input.note,
         locationText: input.locationText,
