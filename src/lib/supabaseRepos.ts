@@ -142,7 +142,6 @@ import {
   assertExpenseItem,
   assertPositiveMoney,
   nextSiteReceiptSequence,
-  resolveFieldCashTarget,
 } from '@/domain/fieldFinance'
 import {
   assertAdvanceItem,
