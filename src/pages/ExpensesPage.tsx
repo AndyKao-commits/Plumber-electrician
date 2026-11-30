@@ -31,6 +31,7 @@ import {
   downloadCashLedgerPdf,
 } from '@/lib/cashLedgerExport'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
+import { supabase } from '@/lib/supabase'
 
 function currentMonth(): string {
   return taipeiDateString().slice(0, 7)
@@ -95,6 +96,9 @@ export function ExpensesPage() {
   const [selectedAdvanceIds, setSelectedAdvanceIds] = useState<string[]>([])
   const [settleNote, setSettleNote] = useState('')
   const [exporting, setExporting] = useState(false)
+  const [viewingSignatureUrl, setViewingSignatureUrl] = useState<string | null>(null)
+  const [viewingSignatureName, setViewingSignatureName] = useState('')
+  const [loadingSignatureId, setLoadingSignatureId] = useState<string | null>(null)
 
   const [filterMonth, setFilterMonth] = useState(currentMonth)
   const [filterKind, setFilterKind] = useState<LedgerEntryKind | 'all'>('all')
@@ -283,6 +287,29 @@ export function ExpensesPage() {
     setSelectedAdvanceIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     )
+  }
+
+  async function openReceiptSignature(receipt: typeof receipts[number]) {
+    if (!receipt.proofPhotoPath) return
+    if (!supabase) {
+      window.alert('尚未設定 Supabase，無法查看簽收')
+      return
+    }
+    setLoadingSignatureId(receipt.id)
+    try {
+      const { data, error } = await supabase.storage
+        .from('site-photos')
+        .createSignedUrl(receipt.proofPhotoPath, 300)
+      if (error || !data?.signedUrl) {
+        throw error ?? new Error('無法取得簽收圖片')
+      }
+      setViewingSignatureUrl(data.signedUrl)
+      setViewingSignatureName(receipt.reportedByName || '收款人')
+    } catch (error) {
+      window.alert((error as Error).message || '無法查看簽收')
+    } finally {
+      setLoadingSignatureId(null)
+    }
   }
 
   async function onConfirmReceipt(id: string) {
@@ -521,7 +548,7 @@ export function ExpensesPage() {
                     </strong>
                     <p style={{ margin: 0 }}>
                       {row.date} · {row.siteName} · {row.reportedByName}
-                      {row.hasProof ? (isExpense ? ' · 有憑證' : ' · 已簽收') : ''}
+                      {row.hasProof ? (isExpense ? ' · 有憑證' : '') : ''}
                       {rc?.quotationId ? ' · 已關聯報價' : ''}
                     </p>
                   </div>
@@ -552,6 +579,16 @@ export function ExpensesPage() {
                       退回修改
                     </button>
                   </div>
+                ) : null}
+                {rc?.proofPhotoPath ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={loadingSignatureId === rc.id}
+                    onClick={() => void openReceiptSignature(rc)}
+                  >
+                    {loadingSignatureId === rc.id ? '載入簽收中…' : '查看簽收'}
+                  </button>
                 ) : null}
                 {isBoss && rc?.status === 'pending_confirm' ? (
                   <div className="row">
@@ -1169,6 +1206,39 @@ export function ExpensesPage() {
           </>
         )}
       </section>
+
+      {viewingSignatureUrl ? (
+        <div className="signature-viewer-backdrop" role="presentation">
+          <section
+            className="signature-viewer-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="查看簽收"
+          >
+            <div className="row between">
+              <div>
+                <strong>簽收</strong>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  收款人：{viewingSignatureName}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setViewingSignatureUrl(null)
+                  setViewingSignatureName('')
+                }}
+              >
+                關閉
+              </button>
+            </div>
+            <div className="signature-viewer-image-wrap">
+              <img src={viewingSignatureUrl} alt="手寫簽收" />
+            </div>
+          </section>
+        </div>
+      ) : null}
 
       <ReceiptSignatureSheet
         open={signatureOpen}
