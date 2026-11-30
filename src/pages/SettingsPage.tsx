@@ -44,7 +44,7 @@ export function SettingsPage() {
     mergeTemporaryLocationError,
   } = useTemporaryLocations(user, {
     includeInactive: true,
-    includeMerged: true,
+    includeMerged: false,
   })
 
   const [reportThreshold, setReportThreshold] = useState('')
@@ -161,7 +161,7 @@ export function SettingsPage() {
         <div>
           <strong>暫存地點管理</strong>
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            前台只顯示啟用且尚未合併的暫存地點；停用或已合併項目會保留歷史資料，但不再出現在記帳選單。
+            這裡只管理尚未合併的暫存地點；已合併項目會自動從清單移除，但歷史資料與稽核紀錄仍保留。
           </p>
         </div>
 
