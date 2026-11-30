@@ -171,12 +171,17 @@ export type CashReceiptStatus =
 export interface ExpenseReport {
   id: string
   organizationId: string
-  /** Null = misc (加油／餐飲等)，不掛案件 */
+  /** Null = this expense is not assigned to a site/case. */
   siteId: string | null
+  /** UI label; DB may keep site_name null when no site is assigned. */
   siteName: string
-  /** Free-text place when misc / optional note for site spend */
+  /** Optional free-text place. */
   locationText?: string | null
+  /** Category display name kept for backwards compatibility/export. */
   item: string
+  expenseCategoryId?: string | null
+  /** YYYY-MM-DD (Asia/Taipei) when the expense occurred. */
+  spentOn: string
   amount: number
   note?: string | null
   receiptPhotoPath?: string | null
