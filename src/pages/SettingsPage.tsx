@@ -253,7 +253,7 @@ export function SettingsPage() {
                             }))
                           }
                         >
-                          <option value="">請選擇未結案工地</option>
+                          <option value="">請選擇進行中／待結案工地</option>
                           {openSites.map((site) => (
                             <option key={site.id} value={site.id}>
                               {site.name}
