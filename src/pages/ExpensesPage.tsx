@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
+import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
 import {
   ADVANCE_STATUS_LABELS,
   sumAdvanceAmounts,
@@ -18,6 +19,7 @@ import {
 } from '@/domain/fieldFinance'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
+import { useTemporaryLocations } from '@/hooks/useTemporaryLocations'
 import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
@@ -36,6 +38,12 @@ function currentMonth(): string {
 export function ExpensesPage() {
   const { user } = useUser()
   const { categories: expenseCategories } = useExpenseCategories(user)
+  const {
+    temporaryLocations,
+    upsertTemporaryLocation,
+    isUpsertingTemporaryLocation,
+    upsertTemporaryLocationError,
+  } = useTemporaryLocations(user)
   const { sites } = useSites()
   const openSites = useMemo(() => selectOpenSites(sites), [sites])
   const { quotes } = useQuotes(user?.id)
@@ -66,12 +74,14 @@ export function ExpensesPage() {
     cancelAdvance,
   } = useFieldFinance(user?.id)
 
-  const [siteId, setSiteId] = useState('')
+  const [expenseLocationChoice, setExpenseLocationChoice] = useState('')
+  const [expenseNewLocationName, setExpenseNewLocationName] = useState('')
+  const [receiptLocationChoice, setReceiptLocationChoice] = useState('')
+  const [receiptNewLocationName, setReceiptNewLocationName] = useState('')
   const [expenseCategoryId, setExpenseCategoryId] = useState('')
   const [spentOn, setSpentOn] = useState(taipeiDateString())
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
-  const [locationText, setLocationText] = useState('')
   const [receiptFiles, setReceiptFiles] = useState<File[]>([])
   const [isAdvanceExpense, setIsAdvanceExpense] = useState(false)
   const [receiptAmount, setReceiptAmount] = useState('')
@@ -90,34 +100,74 @@ export function ExpensesPage() {
   const [filterSiteId, setFilterSiteId] = useState<string>('all')
   const [progressSiteId, setProgressSiteId] = useState('')
 
-  const selectedSite =
-    siteId && sites.some((s) => s.id === siteId) ? siteId : ''
-  const isMisc = !selectedSite
+  const receiptSelectedSite = receiptLocationChoice.startsWith('site:')
+    ? receiptLocationChoice.slice(5)
+    : ''
+  const receiptIsMisc = !receiptSelectedSite
   const selectedExpenseCategory =
     expenseCategories.find((category) => category.id === expenseCategoryId) ?? null
+
+  async function resolveLocationTarget(choice: string, newName: string) {
+    if (choice.startsWith('site:')) {
+      return {
+        siteId: choice.slice(5),
+        temporaryLocationId: null as string | null,
+        locationText: null as string | null,
+      }
+    }
+    if (choice.startsWith('temp:')) {
+      const id = choice.slice(5)
+      const location = temporaryLocations.find((x) => x.id === id)
+      return {
+        siteId: null as string | null,
+        temporaryLocationId: id,
+        locationText: location?.name ?? null,
+      }
+    }
+    if (choice === 'new') {
+      const location = await upsertTemporaryLocation(newName)
+      if (location.mergedIntoSiteId) {
+        return {
+          siteId: location.mergedIntoSiteId,
+          temporaryLocationId: null as string | null,
+          locationText: null as string | null,
+        }
+      }
+      return {
+        siteId: null as string | null,
+        temporaryLocationId: location.id,
+        locationText: location.name,
+      }
+    }
+    return {
+      siteId: null as string | null,
+      temporaryLocationId: null as string | null,
+      locationText: null as string | null,
+    }
+  }
 
   const isBoss = isBossLike(user)
 
   const siteQuotes = useMemo(() => {
-    if (isMisc || !selectedSite) return []
+    if (receiptIsMisc || !receiptSelectedSite) return []
     return (quotes ?? []).filter(
       (q) =>
-        q.projectId === selectedSite &&
+        q.projectId === receiptSelectedSite &&
         q.workflowStatus === 'accepted' &&
         !q.deletedAt,
     )
-  }, [quotes, selectedSite, isMisc])
+  }, [quotes, receiptSelectedSite, receiptIsMisc])
 
   useEffect(() => {
-    if (isMisc) {
+    if (receiptIsMisc) {
       setQuotationId('')
       return
     }
-    const auto = pickAutoQuoteId(quotes ?? [], selectedSite)
+    const auto = pickAutoQuoteId(quotes ?? [], receiptSelectedSite)
     if (auto) setQuotationId(auto)
     else if (!siteQuotes.some((q) => q.id === quotationId)) setQuotationId('')
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to site/quote list
-  }, [selectedSite, isMisc, siteQuotes.map((q) => q.id).join('|')])
+  }, [receiptSelectedSite, receiptIsMisc, siteQuotes.map((q) => q.id).join('|')])
 
   const acceptedContract = useMemo(
     () =>
@@ -722,68 +772,62 @@ export function ExpensesPage() {
           onSubmit={(e) => {
             e.preventDefault()
             if (!selectedExpenseCategory) return
-            const resetForm = () => {
-              setAmount('')
-              setSpentOn(taipeiDateString())
-              setNote('')
-              setLocationText('')
-              setReceiptFiles([])
-              setExpenseCategoryId('')
-              setIsAdvanceExpense(false)
-            }
+            void (async () => {
+              const target = await resolveLocationTarget(
+                expenseLocationChoice,
+                expenseNewLocationName,
+              )
+              const resetForm = () => {
+                setAmount('')
+                setSpentOn(taipeiDateString())
+                setNote('')
+                setReceiptFiles([])
+                setExpenseCategoryId('')
+                setIsAdvanceExpense(false)
+                setExpenseLocationChoice('')
+                setExpenseNewLocationName('')
+              }
 
-            if (isAdvanceExpense) {
-              void createAdvance({
-                siteId: selectedSite || null,
-                misc: !selectedSite,
-                locationText: locationText || null,
+              if (isAdvanceExpense) {
+                await createAdvance({
+                  siteId: target.siteId,
+                  temporaryLocationId: target.temporaryLocationId,
+                  misc: !target.siteId,
+                  locationText: target.locationText,
+                  item: selectedExpenseCategory.name,
+                  amount: Number(amount) || 0,
+                  note,
+                  receiptFiles,
+                })
+                resetForm()
+                return
+              }
+
+              await createExpense({
+                siteId: target.siteId,
+                temporaryLocationId: target.temporaryLocationId,
+                misc: false,
+                locationText: target.locationText,
                 item: selectedExpenseCategory.name,
+                expenseCategoryId: selectedExpenseCategory.id,
+                spentOn,
                 amount: Number(amount) || 0,
                 note,
                 receiptFiles,
-              }).then(resetForm)
-              return
-            }
-
-            void createExpense({
-              siteId: selectedSite || null,
-              misc: false,
-              locationText: locationText || null,
-              item: selectedExpenseCategory.name,
-              expenseCategoryId: selectedExpenseCategory.id,
-              spentOn,
-              amount: Number(amount) || 0,
-              note,
-              receiptFiles,
-            }).then(resetForm)
+              })
+              resetForm()
+            })().catch((error) => window.alert((error as Error).message))
           }}
         >
-          <div className="field">
-            <label htmlFor="exp-site">工地／案件</label>
-            <select
-              id="exp-site"
-              value={selectedSite}
-              onChange={(e) => setSiteId(e.target.value)}
-            >
-<option value="">不指定工地／案件（選填）</option>
-              {openSites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          {isMisc ? (
-            <div className="field">
-              <label htmlFor="exp-loc">地點（自行輸入）</label>
-              <input
-                id="exp-loc"
-                value={locationText}
-                onChange={(e) => setLocationText(e.target.value)}
-                placeholder="例如：中油忠孝站"
-              />
-            </div>
-          ) : null}
+          <AccountingLocationPicker
+            sites={openSites}
+            temporaryLocations={temporaryLocations}
+            value={expenseLocationChoice}
+            onChange={setExpenseLocationChoice}
+            newLocationName={expenseNewLocationName}
+            onNewLocationNameChange={setExpenseNewLocationName}
+            disabled={isUpsertingTemporaryLocation}
+          />
           <div className="expense-category-section stack">
             <div>
               <strong className="expense-category-title">選擇支出項目</strong>
@@ -887,33 +931,40 @@ export function ExpensesPage() {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            void createReceipt({
-              siteId: isMisc ? null : selectedSite,
-              misc: isMisc,
-              locationText: isMisc ? locationText : null,
-              amount: Number(receiptAmount) || 0,
-              sourceNote,
-              receivedOn,
-              quotationId: isMisc ? null : quotationId || null,
-              proofFiles,
-            }).then(() => {
+            void (async () => {
+              const target = await resolveLocationTarget(
+                receiptLocationChoice,
+                receiptNewLocationName,
+              )
+              await createReceipt({
+                siteId: target.siteId,
+                temporaryLocationId: target.temporaryLocationId,
+                misc: !target.siteId,
+                locationText: target.locationText,
+                amount: Number(receiptAmount) || 0,
+                sourceNote,
+                receivedOn,
+                quotationId: target.siteId ? quotationId || null : null,
+                proofFiles,
+              })
               setReceiptAmount('')
               setSourceNote('')
               setReceivedOn(taipeiDateString())
               setProofFiles([])
-            })
+              setReceiptLocationChoice('')
+              setReceiptNewLocationName('')
+            })().catch((error) => window.alert((error as Error).message))
           }}
         >
-          {isMisc ? (
-            <div className="field">
-              <label htmlFor="rc-loc">地點（自行輸入）</label>
-              <input
-                id="rc-loc"
-                value={locationText}
-                onChange={(e) => setLocationText(e.target.value)}
-              />
-            </div>
-          ) : null}
+          <AccountingLocationPicker
+            sites={openSites}
+            temporaryLocations={temporaryLocations}
+            value={receiptLocationChoice}
+            onChange={setReceiptLocationChoice}
+            newLocationName={receiptNewLocationName}
+            onNewLocationNameChange={setReceiptNewLocationName}
+            disabled={isUpsertingTemporaryLocation}
+          />
           <div className="grid-2">
             <div className="field">
               <label htmlFor="rc-on">收款日期</label>
@@ -937,7 +988,7 @@ export function ExpensesPage() {
               />
             </div>
           </div>
-          {!isMisc ? (
+          {!receiptIsMisc ? (
             <div className="field">
               <label htmlFor="rc-quote">關聯報價（選填）</label>
               <select
@@ -974,6 +1025,11 @@ export function ExpensesPage() {
               onChange={(e) => setProofFiles(Array.from(e.target.files ?? []))}
             />
           </div>
+          {upsertTemporaryLocationError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(upsertTemporaryLocationError as Error).message}
+            </p>
+          ) : null}
           {createReceiptError ? (
             <p style={{ color: 'var(--danger)', margin: 0 }}>
               {(createReceiptError as Error).message}
@@ -982,7 +1038,7 @@ export function ExpensesPage() {
           <button
             className="btn btn-steel"
             type="submit"
-            disabled={isCreatingReceipt || (!isMisc && sites.length === 0)}
+            disabled={isCreatingReceipt || isUpsertingTemporaryLocation}
           >
             {isCreatingReceipt ? '送出中…' : '送出待確認'}
           </button>
