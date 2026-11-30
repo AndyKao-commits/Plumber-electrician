@@ -148,6 +148,25 @@ function CategoryGlyph({ name }: { name: string }) {
   }
 }
 
+const BUILT_IN_GLYPHS = new Set([
+  '加油',
+  '餐飲',
+  '材料',
+  '裝備',
+  '工具',
+  '停車',
+  '交通',
+  '車輛維修',
+  '設備租借',
+  '外包工資',
+  '廢棄物清運',
+  '運費',
+  '通訊費',
+  '租金',
+  '保險規費',
+  '雜支',
+])
+
 export function ExpenseCategoryPicker({
   categories,
   value,
@@ -180,7 +199,13 @@ export function ExpenseCategoryPicker({
             disabled={disabled}
           >
             <span className="expense-category-icon" aria-hidden="true">
-              <CategoryGlyph name={category.name} />
+              {BUILT_IN_GLYPHS.has(category.name) ? (
+                <CategoryGlyph name={category.name} />
+              ) : category.icon ? (
+                <span className="expense-category-db-icon">{category.icon}</span>
+              ) : (
+                <CategoryGlyph name={category.name} />
+              )}
             </span>
             <span>{category.name}</span>
           </button>
