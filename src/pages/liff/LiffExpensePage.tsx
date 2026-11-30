@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { LiffFrame } from '@/components/LiffFrame'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
+import { ReceiptSignatureSheet } from '@/components/ReceiptSignatureSheet'
 import { pickAutoQuoteId } from '@/domain/fieldFinance'
 import { selectAccountingSites } from '@/domain/siteStatus'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
@@ -50,6 +51,9 @@ export function LiffExpensePage() {
   const [receivedOn, setReceivedOn] = useState(taipeiDateString())
   const [quotationId, setQuotationId] = useState('')
   const [files, setFiles] = useState<File[]>([])
+  const [receiptSignatureFile, setReceiptSignatureFile] = useState<File | null>(null)
+  const [signatureOpen, setSignatureOpen] = useState(false)
+  const [signaturePreviewUrl, setSignaturePreviewUrl] = useState<string | null>(null)
   const [isAdvanceExpense, setIsAdvanceExpense] = useState(false)
   const [doneMsg, setDoneMsg] = useState<string | null>(null)
 
@@ -173,7 +177,7 @@ export function LiffExpensePage() {
         sourceNote: note.trim() || null,
         receivedOn,
         quotationId: target.siteId ? quotationId || null : null,
-        proofFiles: files,
+        proofFiles: receiptSignatureFile ? [receiptSignatureFile] : [],
       })
       setDoneMsg(
         offline
@@ -193,6 +197,9 @@ export function LiffExpensePage() {
     setSpentOn(taipeiDateString())
     setReceivedOn(taipeiDateString())
     setFiles([])
+    if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
+    setSignaturePreviewUrl(null)
+    setReceiptSignatureFile(null)
   }
 
   return (
@@ -336,19 +343,47 @@ export function LiffExpensePage() {
             />
           </div>
 
-          <div className="field">
-            <label htmlFor="liff-exp-file">收據／照片（選填，可多張）</label>
-            <input
-              id="liff-exp-file"
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
-            />
-            {files.length > 0 ? (
-              <p className="muted" style={{ margin: 0 }}>已選 {files.length} 張</p>
-            ) : null}
-          </div>
+          {kind === 'expense' ? (
+            <div className="field">
+              <label htmlFor="liff-exp-file">收據／照片（選填，可多張）</label>
+              <input
+                id="liff-exp-file"
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
+              />
+              {files.length > 0 ? (
+                <p className="muted" style={{ margin: 0 }}>已選 {files.length} 張</p>
+              ) : null}
+            </div>
+          ) : (
+            <div className="field">
+              <label>簽收</label>
+              <button
+                type="button"
+                className={`signature-trigger${receiptSignatureFile ? ' is-signed' : ''}`}
+                onClick={() => setSignatureOpen(true)}
+              >
+                <span>
+                  <strong>{receiptSignatureFile ? '已完成簽收' : '點選開啟簽名'}</strong>
+                  <small>
+                    {receiptSignatureFile
+                      ? '可點擊重新簽名'
+                      : '簽名確認後會回到此頁，再送出待確認'}
+                  </small>
+                </span>
+                <span className="signature-trigger-status">
+                  {receiptSignatureFile ? '✓' : '✍'}
+                </span>
+              </button>
+              {signaturePreviewUrl ? (
+                <div className="signature-preview">
+                  <img src={signaturePreviewUrl} alt="簽收預覽" />
+                </div>
+              ) : null}
+            </div>
+          )}
 
           {upsertTemporaryLocationError ? (
             <p style={{ color: 'var(--danger)', margin: 0 }}>
@@ -370,10 +405,22 @@ export function LiffExpensePage() {
                 ? isAdvanceExpense
                   ? '登記代墊'
                   : '送出支出'
-                : '送出收款'}
+                : '送出待確認'}
           </button>
         </form>
       )}
+
+      <ReceiptSignatureSheet
+        open={signatureOpen}
+        initialPreviewUrl={signaturePreviewUrl}
+        onCancel={() => setSignatureOpen(false)}
+        onConfirm={(file, previewUrl) => {
+          if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
+          setReceiptSignatureFile(file)
+          setSignaturePreviewUrl(previewUrl)
+          setSignatureOpen(false)
+        }}
+      />
     </LiffFrame>
   )
 }

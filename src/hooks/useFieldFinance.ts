@@ -195,7 +195,7 @@ export function useFieldFinance(userId: string | undefined) {
       if (formal && !isBrowserOnline()) {
         if (input.proofFiles?.length) {
           throw new Error(
-            '離線暫存收款不含照片；請先送出金額，連線後再補傳憑證，或連線後再送。',
+            '離線狀態無法保存簽收；請連線後完成簽名並送出收款。',
           )
         }
         enqueueOfflineOp({
