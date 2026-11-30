@@ -481,7 +481,7 @@ export function AccessPage() {
                 }}
               >
                 {(Object.keys(ROLE_GROUP_TEMPLATE_LABELS) as RoleGroupTemplate[])
-                  .filter((t) => t !== 'owner')
+                  .filter((t) => t === 'admin' || t === 'member')
                   .map((t) => (
                     <option key={t} value={t}>
                       {ROLE_GROUP_TEMPLATE_LABELS[t]}
