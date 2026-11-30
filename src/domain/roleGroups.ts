@@ -6,7 +6,7 @@ import {
 import type { SpecRole } from '@/domain/permissions'
 import type { UserRole } from '@/domain/types'
 
-/** Named identity group the boss can assign to teammates. */
+/** Named identity group the 管理員 can assign to teammates. */
 export type RoleGroupTemplate = SpecRole | 'finance'
 
 export interface RoleGroupDefinition {
@@ -22,7 +22,7 @@ export interface RoleGroupDefinition {
 export const BUILTIN_ROLE_GROUPS: RoleGroupDefinition[] = [
   {
     id: 'grp-owner',
-    name: '老闆／管理者',
+    name: '管理員',
     template: 'owner',
     financeAuthorized: true,
     features: featuresForTemplate('owner'),
@@ -30,7 +30,7 @@ export const BUILTIN_ROLE_GROUPS: RoleGroupDefinition[] = [
   },
   {
     id: 'grp-admin',
-    name: '管理員',
+    name: '主管',
     template: 'admin',
     financeAuthorized: false,
     features: featuresForTemplate('admin'),
@@ -44,21 +44,13 @@ export const BUILTIN_ROLE_GROUPS: RoleGroupDefinition[] = [
     features: featuresForTemplate('member'),
     builtIn: true,
   },
-  {
-    id: 'grp-finance',
-    name: '會計',
-    template: 'finance',
-    financeAuthorized: true,
-    features: featuresForTemplate('finance'),
-    builtIn: true,
-  },
 ]
 
 export const ROLE_GROUP_TEMPLATE_LABELS: Record<RoleGroupTemplate, string> = {
-  owner: '老闆（全部權限）',
-  admin: '管理員（營運核准，不含敏感財務）',
+  owner: '管理員（全部權限）',
+  admin: '主管（營運核准，不含敏感財務）',
   member: '師傅（現場作業）',
-  finance: '會計（敏感財務授權）',
+  finance: '財務授權（非職等）',
 }
 
 export function templateToAccessFields(template: RoleGroupTemplate): {
@@ -94,7 +86,7 @@ export function templateToAccessFields(template: RoleGroupTemplate): {
   }
 }
 
-/** True org boss account (profiles.role). Used for backend access control. */
+/** Primary administrator account (legacy profiles.role=boss/owner). */
 export function isPrimaryBoss(
   user: { role: string } | null | undefined,
 ): boolean {
@@ -102,8 +94,8 @@ export function isPrimaryBoss(
 }
 
 /**
- * Boss-equivalent: primary boss, or employee assigned「老闆／管理者」
- * (accessTemplate owner) so a field account can 結案／審核 without switching.
+ * 管理員等級：primary boss/owner，或被指派 accessTemplate=owner 的成員。
+ * 底層仍沿用 owner/boss legacy 值以維持資料庫相容。
  */
 export function isBossLike(
   user:
