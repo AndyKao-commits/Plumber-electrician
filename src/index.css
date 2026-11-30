@@ -191,9 +191,6 @@ button {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  overflow: hidden;
-  overscroll-behavior: none;
-  touch-action: none;
 }
 
 .row {
