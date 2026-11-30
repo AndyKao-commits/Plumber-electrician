@@ -818,3 +818,76 @@ button {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+
+/* Expense form: mark a payment as employee advance without a separate form. */
+.advance-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 70px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  background: color-mix(in srgb, var(--bg-deep) 62%, var(--bg-elevated));
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background 150ms ease,
+    transform 150ms ease;
+}
+
+.advance-toggle:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+}
+
+.advance-toggle:active {
+  transform: scale(0.995);
+}
+
+.advance-toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.advance-toggle-check {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border: 2px solid color-mix(in srgb, var(--accent) 58%, var(--line));
+  display: grid;
+  place-items: center;
+  color: transparent;
+  font-size: 1rem;
+  font-weight: 900;
+  background: var(--bg-deep);
+}
+
+.advance-toggle > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.advance-toggle strong {
+  color: var(--ink);
+}
+
+.advance-toggle small {
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.advance-toggle.is-checked {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-elevated));
+}
+
+.advance-toggle.is-checked .advance-toggle-check {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}

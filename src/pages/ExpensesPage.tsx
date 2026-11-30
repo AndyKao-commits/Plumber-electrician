@@ -73,15 +73,12 @@ export function ExpensesPage() {
   const [note, setNote] = useState('')
   const [locationText, setLocationText] = useState('')
   const [receiptFiles, setReceiptFiles] = useState<File[]>([])
+  const [isAdvanceExpense, setIsAdvanceExpense] = useState(false)
   const [receiptAmount, setReceiptAmount] = useState('')
   const [sourceNote, setSourceNote] = useState('')
   const [receivedOn, setReceivedOn] = useState(taipeiDateString())
   const [quotationId, setQuotationId] = useState('')
   const [proofFiles, setProofFiles] = useState<File[]>([])
-  const [advItem, setAdvItem] = useState('')
-  const [advAmount, setAdvAmount] = useState('')
-  const [advNote, setAdvNote] = useState('')
-  const [advFiles, setAdvFiles] = useState<File[]>([])
   const [selectedAdvanceIds, setSelectedAdvanceIds] = useState<string[]>([])
   const [settleNote, setSettleNote] = useState('')
   const [exporting, setExporting] = useState(false)
@@ -725,23 +722,40 @@ export function ExpensesPage() {
           onSubmit={(e) => {
             e.preventDefault()
             if (!selectedExpenseCategory) return
-            void createExpense({
-              siteId: selectedSite || null,
-              misc: false,
-              locationText: locationText || null,
-              item: selectedExpenseCategory?.name ?? '',
-              expenseCategoryId: selectedExpenseCategory?.id ?? null,
-              spentOn,
-              amount: Number(amount) || 0,
-              note,
-              receiptFiles,
-            }).then(() => {
+            const resetForm = () => {
               setAmount('')
               setSpentOn(taipeiDateString())
               setNote('')
               setLocationText('')
               setReceiptFiles([])
-            })
+              setExpenseCategoryId('')
+              setIsAdvanceExpense(false)
+            }
+
+            if (isAdvanceExpense) {
+              void createAdvance({
+                siteId: selectedSite || null,
+                misc: !selectedSite,
+                locationText: locationText || null,
+                item: selectedExpenseCategory.name,
+                amount: Number(amount) || 0,
+                note,
+                receiptFiles,
+              }).then(resetForm)
+              return
+            }
+
+            void createExpense({
+              siteId: selectedSite || null,
+              misc: false,
+              locationText: locationText || null,
+              item: selectedExpenseCategory.name,
+              expenseCategoryId: selectedExpenseCategory.id,
+              spentOn,
+              amount: Number(amount) || 0,
+              note,
+              receiptFiles,
+            }).then(resetForm)
           }}
         >
           <div className="field">
@@ -784,6 +798,18 @@ export function ExpensesPage() {
               compact
             />
           </div>
+          <label className={`advance-toggle${isAdvanceExpense ? ' is-checked' : ''}`}>
+            <input
+              type="checkbox"
+              checked={isAdvanceExpense}
+              onChange={(e) => setIsAdvanceExpense(e.target.checked)}
+            />
+            <span className="advance-toggle-check" aria-hidden="true">✓</span>
+            <span>
+              <strong>這筆是我先代墊</strong>
+              <small>勾選後會登記到我的代墊，等待老闆核銷。</small>
+            </span>
+          </label>
           <div className="grid-2">
             <div className="field">
               <label htmlFor="exp-date">支出日期</label>
@@ -827,7 +853,11 @@ export function ExpensesPage() {
               }
             />
           </div>
-          {createExpenseError ? (
+          {isAdvanceExpense && createAdvanceError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(createAdvanceError as Error).message}
+            </p>
+          ) : !isAdvanceExpense && createExpenseError ? (
             <p style={{ color: 'var(--danger)', margin: 0 }}>
               {(createExpenseError as Error).message}
             </p>
@@ -835,9 +865,15 @@ export function ExpensesPage() {
           <button
             className="btn btn-steel"
             type="submit"
-            disabled={isCreatingExpense || !selectedExpenseCategory}
+            disabled={(isAdvanceExpense ? isCreatingAdvance : isCreatingExpense) || !selectedExpenseCategory}
           >
-            {isCreatingExpense ? '送出中…' : '送出待審核'}
+            {isAdvanceExpense
+              ? isCreatingAdvance
+                ? '登記中…'
+                : '登記代墊'
+              : isCreatingExpense
+                ? '送出中…'
+                : '送出待審核'}
           </button>
         </form>
       </section>
@@ -954,83 +990,6 @@ export function ExpensesPage() {
       </section>
 
       <section className="panel stack">
-        <strong>登記代墊</strong>
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void createAdvance({
-              siteId: isMisc ? null : selectedSite,
-              misc: isMisc,
-              locationText: isMisc ? locationText : null,
-              item: advItem,
-              amount: Number(advAmount) || 0,
-              note: advNote,
-              receiptFiles: advFiles,
-            }).then(() => {
-              setAdvItem('')
-              setAdvAmount('')
-              setAdvNote('')
-              setAdvFiles([])
-            })
-          }}
-        >
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="adv-item">代墊項目</label>
-              <input
-                id="adv-item"
-                value={advItem}
-                onChange={(e) => setAdvItem(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="adv-amt">金額</label>
-              <input
-                id="adv-amt"
-                type="number"
-                min="1"
-                value={advAmount}
-                onChange={(e) => setAdvAmount(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="adv-note">備註</label>
-            <input
-              id="adv-note"
-              value={advNote}
-              onChange={(e) => setAdvNote(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="adv-receipt">收據照片</label>
-            <input
-              id="adv-receipt"
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={(e) => setAdvFiles(Array.from(e.target.files ?? []))}
-            />
-          </div>
-          {createAdvanceError ? (
-            <p style={{ color: 'var(--danger)', margin: 0 }}>
-              {(createAdvanceError as Error).message}
-            </p>
-          ) : null}
-          <button
-            className="btn btn-steel"
-            type="submit"
-            disabled={isCreatingAdvance || (!isMisc && sites.length === 0)}
-          >
-            {isCreatingAdvance ? '登記中…' : '登記代墊'}
-          </button>
-        </form>
-      </section>
-
-      <section className="panel stack">
         <strong>{isBoss ? '代墊核銷（老闆）' : '我的代墊'}</strong>
         {advances.length === 0 ? (
           <div className="empty">尚無代墊紀錄</div>
@@ -1103,7 +1062,7 @@ export function ExpensesPage() {
                       </strong>
                     )}
                     <p style={{ margin: 0 }}>
-                      {a.siteName}
+                      {a.siteId ? a.siteName : '未指定工地'}
                       {a.locationText ? `（${a.locationText}）` : ''} ·{' '}
                       {formatTaipei(a.reportedAt, 'MM/dd HH:mm')}
                       {a.note ? ` · ${a.note}` : ''}

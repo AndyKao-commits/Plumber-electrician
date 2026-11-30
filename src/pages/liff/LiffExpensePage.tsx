@@ -24,6 +24,9 @@ export function LiffExpensePage() {
     createExpense,
     isCreatingExpense,
     createExpenseError,
+    createAdvance,
+    isCreatingAdvance,
+    createAdvanceError,
     createReceipt,
     isCreatingReceipt,
     createReceiptError,
@@ -39,10 +42,16 @@ export function LiffExpensePage() {
   const [receivedOn, setReceivedOn] = useState(taipeiDateString())
   const [quotationId, setQuotationId] = useState('')
   const [files, setFiles] = useState<File[]>([])
+  const [isAdvanceExpense, setIsAdvanceExpense] = useState(false)
   const [doneMsg, setDoneMsg] = useState<string | null>(null)
 
-  const busy = isCreatingExpense || isCreatingReceipt
-  const err = kind === 'expense' ? createExpenseError : createReceiptError
+  const busy = isCreatingExpense || isCreatingAdvance || isCreatingReceipt
+  const err =
+    kind === 'expense'
+      ? isAdvanceExpense
+        ? createAdvanceError
+        : createExpenseError
+      : createReceiptError
   const selectedCategory = categories.find((x) => x.id === categoryId) ?? null
 
   const siteQuotes = useMemo(() => {
@@ -72,22 +81,35 @@ export function LiffExpensePage() {
     const offline = !isBrowserOnline()
     if (kind === 'expense') {
       if (!selectedCategory) return
-      await createExpense({
-        siteId: siteId || null,
-        misc: false,
-        locationText: locationText.trim() || null,
-        item: selectedCategory.name,
-        expenseCategoryId: selectedCategory.id,
-        spentOn,
-        amount: n,
-        note: note.trim() || null,
-        receiptFiles: files,
-      })
-      setDoneMsg(
-        offline
-          ? `已暫存支出 NT$${n.toLocaleString()}（離線，連線後自動同步）`
-          : `已送出支出 NT$${n.toLocaleString()}`,
-      )
+      if (isAdvanceExpense) {
+        await createAdvance({
+          siteId: siteId || null,
+          misc: !siteId,
+          locationText: locationText.trim() || null,
+          item: selectedCategory.name,
+          amount: n,
+          note: note.trim() || null,
+          receiptFiles: files,
+        })
+        setDoneMsg(`已登記代墊 NT${n.toLocaleString()}`)
+      } else {
+        await createExpense({
+          siteId: siteId || null,
+          misc: false,
+          locationText: locationText.trim() || null,
+          item: selectedCategory.name,
+          expenseCategoryId: selectedCategory.id,
+          spentOn,
+          amount: n,
+          note: note.trim() || null,
+          receiptFiles: files,
+        })
+        setDoneMsg(
+          offline
+            ? `已暫存支出 NT${n.toLocaleString()}（離線，連線後自動同步）`
+            : `已送出支出 NT${n.toLocaleString()}`,
+        )
+      }
     } else {
       await createReceipt({
         siteId: siteId || null,
@@ -106,7 +128,10 @@ export function LiffExpensePage() {
       )
     }
 
-    if (kind === 'expense') setCategoryId('')
+    if (kind === 'expense') {
+      setCategoryId('')
+      setIsAdvanceExpense(false)
+    }
     setAmount('')
     setNote('')
     setLocationText('')
@@ -172,6 +197,21 @@ export function LiffExpensePage() {
                 </p>
               ) : null}
             </section>
+          ) : null}
+
+          {kind === 'expense' ? (
+            <label className={`advance-toggle${isAdvanceExpense ? ' is-checked' : ''}`}>
+              <input
+                type="checkbox"
+                checked={isAdvanceExpense}
+                onChange={(e) => setIsAdvanceExpense(e.target.checked)}
+              />
+              <span className="advance-toggle-check" aria-hidden="true">✓</span>
+              <span>
+                <strong>這筆是我先代墊</strong>
+                <small>勾選後會登記到我的代墊，等待老闆核銷。</small>
+              </span>
+            </label>
           ) : null}
 
           <div className="field">
@@ -274,7 +314,13 @@ export function LiffExpensePage() {
             className="clock-btn in"
             disabled={busy || (kind === 'expense' && (!categoryId || categoriesLoading))}
           >
-            {busy ? '送出中…' : kind === 'expense' ? '送出支出' : '送出收款'}
+            {busy
+              ? '送出中…'
+              : kind === 'expense'
+                ? isAdvanceExpense
+                  ? '登記代墊'
+                  : '送出支出'
+                : '送出收款'}
           </button>
         </form>
       )}
