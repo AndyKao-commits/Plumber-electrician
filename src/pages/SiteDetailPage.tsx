@@ -18,6 +18,7 @@ import { usePhotos } from '@/hooks/usePhotos'
 import { useReports } from '@/hooks/useReports'
 import { useSite, useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
+import { useTemporaryLocations } from '@/hooks/useTemporaryLocations'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
@@ -49,6 +50,12 @@ export function SiteDetailPage() {
     getSiteDeleteImpact,
   } = useSites()
   const { user, directory } = useUser()
+  const {
+    temporaryLocations,
+    mergeTemporaryLocation,
+    isMergingTemporaryLocation,
+    mergeTemporaryLocationError,
+  } = useTemporaryLocations(user)
   const { expenses, receipts } = useFieldFinance(user?.id)
   const canDeleteSite = hasFeature(user, 'site_delete')
   const queryClient = useQueryClient()
@@ -84,6 +91,7 @@ export function SiteDetailPage() {
   const [reportPhotoIds, setReportPhotoIds] = useState<Record<string, boolean>>({})
   const [reportFrom, setReportFrom] = useState('')
   const [reportTo, setReportTo] = useState('')
+  const [temporaryLocationToMerge, setTemporaryLocationToMerge] = useState('')
 
   const quotesQuery = useQuery({
     queryKey: ['quotes', 'site', siteId],
@@ -516,6 +524,71 @@ export function SiteDetailPage() {
           </p>
         )}
       </section>
+
+      {isBoss && temporaryLocations.length > 0 ? (
+        <section className="panel stack">
+          <div>
+            <strong>合併暫存地點</strong>
+            <p className="muted" style={{ margin: '4px 0 0' }}>
+              將尚未建立工地時登記的支出、收款與代墊，一次轉入「{site.name}」。
+            </p>
+          </div>
+          <div className="field">
+            <label htmlFor="merge-temporary-location">選擇暫存地點</label>
+            <select
+              id="merge-temporary-location"
+              value={temporaryLocationToMerge}
+              onChange={(e) => setTemporaryLocationToMerge(e.target.value)}
+            >
+              <option value="">請選擇</option>
+              {temporaryLocations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {mergeTemporaryLocationError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(mergeTemporaryLocationError as Error).message}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-steel"
+            disabled={isMergingTemporaryLocation || !temporaryLocationToMerge}
+            onClick={() => {
+              const location = temporaryLocations.find(
+                (x) => x.id === temporaryLocationToMerge,
+              )
+              if (!location || !siteId) return
+              if (
+                !window.confirm(
+                  `確定把暫存地點「${location.name}」的帳務合併進「${site.name}」？\n\n合併後此暫存地點會停用，原本的支出、收款與代墊都會改掛到這個工地。`,
+                )
+              ) {
+                return
+              }
+              void mergeTemporaryLocation({
+                temporaryLocationId: location.id,
+                siteId,
+              })
+                .then((result) => {
+                  setTemporaryLocationToMerge('')
+                  const expenseCount = result?.expenseCount ?? 0
+                  const receiptCount = result?.receiptCount ?? 0
+                  const advanceCount = result?.advanceCount ?? 0
+                  window.alert(
+                    `合併完成：支出 ${expenseCount} 筆、收款 ${receiptCount} 筆、代墊 ${advanceCount} 筆。`,
+                  )
+                })
+                .catch((error) => window.alert((error as Error).message))
+            }}
+          >
+            {isMergingTemporaryLocation ? '合併中…' : '合併進此工地'}
+          </button>
+        </section>
+      ) : null}
 
       <section className="panel stack">
         <div className="row between">
