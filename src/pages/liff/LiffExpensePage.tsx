@@ -3,7 +3,7 @@ import { LiffFrame } from '@/components/LiffFrame'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
 import { pickAutoQuoteId } from '@/domain/fieldFinance'
-import { selectOpenSites } from '@/domain/siteStatus'
+import { selectAccountingSites } from '@/domain/siteStatus'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
 import { useTemporaryLocations } from '@/hooks/useTemporaryLocations'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
@@ -18,7 +18,7 @@ type Kind = 'expense' | 'receipt'
 export function LiffExpensePage() {
   const { user } = useUser()
   const { sites } = useSites()
-  const openSites = useMemo(() => selectOpenSites(sites), [sites])
+  const openSites = useMemo(() => selectAccountingSites(sites), [sites])
   const { quotes } = useQuotes(user?.id)
   const { categories, isLoading: categoriesLoading, error: categoriesError } =
     useExpenseCategories(user)
