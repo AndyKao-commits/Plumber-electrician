@@ -54,11 +54,17 @@ export function useTemporaryLocations(user: AppUser | null | undefined) {
         p_name: trimmed,
       })
       if (error) throw new Error(toUserMessage(error, '無法建立暫存地點'))
-      const row = Array.isArray(data) ? data[0] : data
+      const rows = (Array.isArray(data) ? data : data ? [data] : []) as Array<{
+        id?: unknown
+        name?: unknown
+        is_active?: unknown
+        merged_into_site_id?: unknown
+      }>
+      const row = rows[0]
       if (!row?.id) throw new Error('無法取得暫存地點')
       return {
         id: String(row.id),
-        name: String(row.name),
+        name: String(row.name ?? ''),
         isActive: Boolean(row.is_active),
         mergedIntoSiteId: row.merged_into_site_id
           ? String(row.merged_into_site_id)
@@ -84,13 +90,21 @@ export function useTemporaryLocations(user: AppUser | null | undefined) {
         },
       )
       if (error) throw new Error(toUserMessage(error, '無法合併暫存地點'))
-      return data as {
-        temporaryLocationName?: string
-        siteName?: string
-        expenseCount?: number
-        receiptCount?: number
-        advanceCount?: number
-      } | null
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+      const row = data as Record<string, unknown>
+      return {
+        temporaryLocationName:
+          typeof row.temporaryLocationName === 'string'
+            ? row.temporaryLocationName
+            : undefined,
+        siteName: typeof row.siteName === 'string' ? row.siteName : undefined,
+        expenseCount:
+          typeof row.expenseCount === 'number' ? row.expenseCount : undefined,
+        receiptCount:
+          typeof row.receiptCount === 'number' ? row.receiptCount : undefined,
+        advanceCount:
+          typeof row.advanceCount === 'number' ? row.advanceCount : undefined,
+      }
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: keys.all })
