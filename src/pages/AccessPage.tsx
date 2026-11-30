@@ -624,7 +624,7 @@ export function AccessPage() {
                         {groups.map((g) => (
                           <option key={g.id} value={g.id}>
                             {g.name}
-                            {g.template === 'owner' ? '（管理員）' : ''}
+    
                           </option>
                         ))}
                       </select>
