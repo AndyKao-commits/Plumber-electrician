@@ -114,18 +114,25 @@ begin
   if v_org is null then raise exception '找不到所屬組織'; end if;
   if v_norm = '' then raise exception '請輸入地點名稱'; end if;
 
-  insert into public.temporary_locations (
-    organization_id, name, normalized_name, created_by
-  )
-  values (v_org, trim(p_name), v_norm, auth.uid())
-  on conflict (organization_id, normalized_name)
-  do update set
-    name = case
-      when public.temporary_locations.merged_into_site_id is null
-        then excluded.name
-      else public.temporary_locations.name
-    end,
-    updated_at = now();
+  return query
+  select t.id, t.name, t.merged_into_site_id, t.is_active
+  from public.temporary_locations t
+  where t.organization_id = v_org
+    and t.normalized_name = v_norm
+  limit 1;
+
+  if found then
+    return;
+  end if;
+
+  begin
+    insert into public.temporary_locations (
+      organization_id, name, normalized_name, created_by
+    )
+    values (v_org, trim(p_name), v_norm, auth.uid());
+  exception when unique_violation then
+    null;
+  end;
 
   return query
   select t.id, t.name, t.merged_into_site_id, t.is_active
