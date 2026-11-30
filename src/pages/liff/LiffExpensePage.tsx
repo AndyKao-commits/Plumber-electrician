@@ -106,6 +106,7 @@ export function LiffExpensePage() {
       )
     }
 
+    if (kind === 'expense') setCategoryId('')
     setAmount('')
     setNote('')
     setLocationText('')
