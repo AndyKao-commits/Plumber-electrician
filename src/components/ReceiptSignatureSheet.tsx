@@ -29,60 +29,11 @@ export function ReceiptSignatureSheet({
   onCancel: () => void
   onConfirm: (file: File, previewUrl: string) => void
 }) {
-  const sheetRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const drawingRef = useRef(false)
   const lastPointRef = useRef<{ x: number; y: number } | null>(null)
   const [hasInk, setHasInk] = useState(Boolean(initialPreviewUrl))
   const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-
-    const scrollY = window.scrollY
-    const html = document.documentElement
-    const body = document.body
-    const previous = {
-      htmlOverflow: html.style.overflow,
-      bodyOverflow: body.style.overflow,
-      bodyPosition: body.style.position,
-      bodyTop: body.style.top,
-      bodyLeft: body.style.left,
-      bodyRight: body.style.right,
-      bodyWidth: body.style.width,
-    }
-
-    html.style.overflow = 'hidden'
-    body.style.overflow = 'hidden'
-    body.style.position = 'fixed'
-    body.style.top = `-${scrollY}px`
-    body.style.left = '0'
-    body.style.right = '0'
-    body.style.width = '100%'
-
-    const sheet = sheetRef.current
-    const preventTouchMove = (event: TouchEvent) => {
-      event.preventDefault()
-    }
-    sheet?.addEventListener('touchmove', preventTouchMove, {
-      passive: false,
-    })
-
-    return () => {
-      sheet?.removeEventListener('touchmove', preventTouchMove)
-      html.style.overflow = previous.htmlOverflow
-      body.style.overflow = previous.bodyOverflow
-      body.style.position = previous.bodyPosition
-      body.style.top = previous.bodyTop
-      body.style.left = previous.bodyLeft
-      body.style.right = previous.bodyRight
-      body.style.width = previous.bodyWidth
-
-      requestAnimationFrame(() => {
-        window.scrollTo(0, scrollY)
-      })
-    }
-  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -213,12 +164,18 @@ export function ReceiptSignatureSheet({
 
   return (
     <div
-      ref={sheetRef}
       className="signature-sheet"
-      role="dialog"
-      aria-modal="true"
-      aria-label="簽收"
+      role="presentation"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) event.preventDefault()
+      }}
     >
+      <section
+        className="signature-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="簽收"
+      >
       <header className="signature-sheet-header">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
           取消
@@ -265,6 +222,7 @@ export function ReceiptSignatureSheet({
           清除重簽
         </button>
       </main>
+      </section>
     </div>
   )
 }
