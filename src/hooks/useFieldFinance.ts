@@ -68,6 +68,7 @@ export function useFieldFinance(userId: string | undefined) {
   const createExpense = useMutation({
     mutationFn: async (input: {
       siteId?: string | null
+      temporaryLocationId?: string | null
       item: string
       expenseCategoryId?: string | null
       spentOn?: string | null
@@ -92,6 +93,7 @@ export function useFieldFinance(userId: string | undefined) {
             userName: user.name,
             organizationId: user.organizationId,
             siteId: input.siteId ?? null,
+            temporaryLocationId: input.temporaryLocationId ?? null,
             misc: Boolean(input.misc),
             locationText: input.locationText ?? null,
             item: input.item,
@@ -136,6 +138,7 @@ export function useFieldFinance(userId: string | undefined) {
       }
       const payload = {
         siteId: input.siteId,
+        temporaryLocationId: input.temporaryLocationId,
         item: input.item,
         expenseCategoryId: input.expenseCategoryId,
         spentOn: input.spentOn,
@@ -179,6 +182,7 @@ export function useFieldFinance(userId: string | undefined) {
   const createReceipt = useMutation({
     mutationFn: async (input: {
       siteId?: string | null
+      temporaryLocationId?: string | null
       amount: number
       sourceNote?: string | null
       locationText?: string | null
@@ -201,6 +205,7 @@ export function useFieldFinance(userId: string | undefined) {
             userName: user.name,
             organizationId: user.organizationId,
             siteId: input.siteId ?? null,
+            temporaryLocationId: input.temporaryLocationId ?? null,
             misc: Boolean(input.misc),
             locationText: input.locationText ?? null,
             amount: input.amount,
@@ -236,6 +241,7 @@ export function useFieldFinance(userId: string | undefined) {
       }
       const payload = {
         siteId: input.siteId,
+        temporaryLocationId: input.temporaryLocationId,
         amount: input.amount,
         sourceNote: input.sourceNote,
         locationText: input.locationText,
@@ -308,6 +314,7 @@ export function useFieldFinance(userId: string | undefined) {
   const createAdvance = useMutation({
     mutationFn: async (input: {
       siteId?: string | null
+      temporaryLocationId?: string | null
       item: string
       amount: number
       note?: string | null
@@ -327,6 +334,7 @@ export function useFieldFinance(userId: string | undefined) {
       }
       const payload = {
         siteId: input.siteId,
+        temporaryLocationId: input.temporaryLocationId,
         item: input.item,
         amount: input.amount,
         note: input.note,
