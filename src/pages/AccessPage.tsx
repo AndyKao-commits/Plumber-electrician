@@ -15,6 +15,7 @@ import {
   BUILTIN_ROLE_GROUPS,
   ROLE_GROUP_TEMPLATE_LABELS,
   isBossLike,
+  roleLevelNameOf,
   templateToAccessFields,
   type RoleGroupDefinition,
   type RoleGroupTemplate,
@@ -128,7 +129,7 @@ export function AccessPage() {
       if (!user || !deleteTargetId) throw new Error('尚未選擇要刪除的帳號')
       const target = (directoryQuery.data ?? []).find((m) => m.id === deleteTargetId)
       if (!target) throw new Error('找不到要刪除的帳號')
-      if (target.role === 'boss') throw new Error('不可刪除老闆帳號')
+      if (target.role === 'boss') throw new Error('不可刪除主要管理員帳號')
       const confirmName = deleteConfirmName.trim()
       if (!confirmName) throw new Error('請填寫被刪除者姓名以確認')
       if (confirmName !== target.name.trim()) {
@@ -196,7 +197,7 @@ export function AccessPage() {
     }) => {
       if (!user) throw new Error('尚未登入')
       if (!isBossLike(user)) {
-        throw new Error('僅老闆等級帳號可指派身分組')
+        throw new Error('僅管理員可指派職等／身分組')
       }
       const fields = templateToAccessFields(input.group.template)
       return formal
@@ -231,7 +232,15 @@ export function AccessPage() {
       const group =
         groups.find((g) => g.id === member.roleGroupId) ||
         groups.find((g) => g.name === member.roleGroupName) ||
-        BUILTIN_ROLE_GROUPS.find((g) => g.template === 'member')!
+        BUILTIN_ROLE_GROUPS.find(
+          (g) =>
+            g.template ===
+            (member.accessTemplate === 'owner'
+              ? 'owner'
+              : member.accessTemplate === 'admin'
+                ? 'admin'
+                : 'member'),
+        )!
       const fields = templateToAccessFields(group.template)
       const base = effectiveFeatures({
         role: member.role,
@@ -273,7 +282,7 @@ export function AccessPage() {
       <div className="panel stack">
         <strong>帳號與管理</strong>
         <p className="muted" style={{ margin: 0 }}>
-          僅老闆或擁有帳號管理權限者可註冊／刪除帳號。
+          僅管理員或擁有帳號管理權限者可註冊／刪除帳號。
         </p>
         <Link to="/profile">回個人中心</Link>
       </div>
@@ -366,7 +375,7 @@ export function AccessPage() {
       <section className="panel stack">
         <strong>刪除帳號</strong>
         <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-          刪除前需再次確認，並正確填寫被刪除者姓名。不可刪除老闆帳號。
+          刪除前需再次確認，並正確填寫被刪除者姓名。不可刪除主要管理員帳號。
         </p>
         {deletableMembers.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>
@@ -453,7 +462,7 @@ export function AccessPage() {
           <section className="panel stack">
             <strong>權限／身分組</strong>
             <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-              原始老闆帳號不可被刪除或降權。可將其他帳號設為「老闆／管理者」，取得與老闆相同的營運及管理權限，也可核准自己提出的申請。
+              主要管理員帳號不可被刪除或降權。職等分為管理員、主管、師傅；管理員具完整管理權限並可自審，主管具營運核准權但不含敏感財務與帳號管理，師傅以現場作業為主。
             </p>
           </section>
 
@@ -465,7 +474,7 @@ export function AccessPage() {
                 id="rg-name"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
-                placeholder="例如：工班長、會計"
+                placeholder="例如：夜班主管、資深師傅"
               />
             </div>
             <div className="field">
@@ -480,7 +489,7 @@ export function AccessPage() {
                 }}
               >
                 {(Object.keys(ROLE_GROUP_TEMPLATE_LABELS) as RoleGroupTemplate[])
-                  .filter((t) => t !== 'owner')
+                  .filter((t) => t === 'admin' || t === 'member')
                   .map((t) => (
                     <option key={t} value={t}>
                       {ROLE_GROUP_TEMPLATE_LABELS[t]}
@@ -517,7 +526,7 @@ export function AccessPage() {
                 </div>
                 <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                   {g.template === 'owner'
-                    ? '等同老闆營運權限（結案、審核、帳號功能等）；不可在此改功能清單'
+                    ? '管理員完整權限（結案、審核、帳號與敏感管理功能等）；不可在此改功能清單'
                     : FEATURE_KEYS.filter((k) => g.features[k])
                         .map((k) => FEATURE_LABELS[k])
                         .join('、') || '無開啟功能'}
@@ -585,7 +594,7 @@ export function AccessPage() {
                     <div className="row between">
                       <strong style={{ margin: 0 }}>{m.name}</strong>
                       <span className="badge steel">
-                        {m.roleGroupName || '未指定身分組'}
+                        {roleLevelNameOf(m)}
                       </span>
                     </div>
                     <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
@@ -615,7 +624,7 @@ export function AccessPage() {
                         {groups.map((g) => (
                           <option key={g.id} value={g.id}>
                             {g.name}
-                            {g.template === 'owner' ? '（等同老闆）' : ''}
+                            {g.template === 'owner' ? '（管理員）' : ''}
                           </option>
                         ))}
                       </select>

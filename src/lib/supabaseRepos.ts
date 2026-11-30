@@ -1327,7 +1327,7 @@ export const supabaseRepos = {
     siteId: string,
     userIds: string[],
   ): Promise<void> {
-    if (!isBossLike(actor)) throw new AppError('僅老闆可設定工地權限')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可設定工地權限')
     const sid = requireUuid(siteId, '工地')
     const { error: delError } = await sb()
       .from('site_members')
@@ -1367,7 +1367,7 @@ export const supabaseRepos = {
     const tid = requireUuid(targetUserId, '使用者')
     const self = actor.id === tid
     if (!self && !isBossLike(actor)) {
-      throw new AppError('僅本人或老闆可更新資料')
+      throw new AppError('僅本人或管理員可更新資料')
     }
     const fields = normalizeProfileFields(input)
     const payload: Record<string, unknown> = {
@@ -1379,7 +1379,7 @@ export const supabaseRepos = {
     if (input.name != null) {
       payload.name = normalizeProfileName(input.name)
     }
-    // 到職日：員工僅能首次填寫；之後僅老闆可改
+    // 到職日：成員僅能首次填寫；之後僅管理員可改
     if (input.hiredAt !== undefined) {
       let existingHired: string | null = null
       if (tid === actor.id) {
@@ -1395,14 +1395,14 @@ export const supabaseRepos = {
       const nextHired = fields.hiredAt
       if (existingHired && !isBossLike(actor)) {
         if (nextHired !== existingHired) {
-          throw new AppError('到職日已鎖定，僅老闆可修改')
+          throw new AppError('到職日已鎖定，僅管理員可修改')
         }
       } else {
         payload.hired_at = nextHired
       }
     }
     if (input.accountStatus != null) {
-      if (!isBossLike(actor)) throw new AppError('僅老闆可停用帳號')
+      if (!isBossLike(actor)) throw new AppError('僅管理員可停用帳號')
       payload.account_status = assertAccountStatus(input.accountStatus)
     }
     const updated = await sb()
@@ -1842,7 +1842,7 @@ export const supabaseRepos = {
   ): Promise<AppUser> {
     assertFeature(actor, 'account')
     if (input.accessTemplate === 'owner' && !isBossLike(actor)) {
-      throw new AppError('僅老闆等級帳號可授權等同老闆權限')
+      throw new AppError('僅管理員可授予管理員等級權限')
     }
     const tid = requireUuid(targetUserId, '使用者')
     const { data, error } = await sb().rpc('boss_set_member_access', {
@@ -1885,7 +1885,7 @@ export const supabaseRepos = {
     status: SiteProject['status'],
   ): Promise<SiteProject> {
     if (!isBossLike(actor)) {
-      throw new AppError('僅老闆可結案／重開工地')
+      throw new AppError('僅管理員可結案／重開工地')
     }
     assertPermission(permissionRoleOf(actor), PERMISSIONS.SITE_WRITE, {
       financeAuthorized: actor.financeAuthorized,
@@ -6345,7 +6345,7 @@ export const supabaseRepos = {
     },
   ): Promise<OrgSpendSettings> {
     if (!isBossLike(actor)) {
-      throw new AppError('僅老闆可設定額度')
+      throw new AppError('僅管理員可設定額度')
     }
     const next = assertSpendSettingsInput(input)
     const payload = {
@@ -6648,7 +6648,7 @@ export const supabaseRepos = {
     assertCanCancelExpense(current.status)
     const note =
       input.note?.trim() ||
-      (current.status === 'confirmed' ? '老闆刪除已確認支出' : '老闆刪除支出')
+      (current.status === 'confirmed' ? '管理員刪除已確認支出' : '管理員刪除支出')
     const { data, error } = await sb()
       .from('expense_reports')
       .update({
@@ -6926,7 +6926,7 @@ export const supabaseRepos = {
         note:
           input.note?.trim() ||
           current.note ||
-          (current.status === 'settled' ? '老闆取消已核銷代墊' : '老闆取消代墊'),
+          (current.status === 'settled' ? '管理員取消已核銷代墊' : '管理員取消代墊'),
       })
       .eq('id', id)
       .select(
@@ -7118,7 +7118,7 @@ export const supabaseRepos = {
     actor: AppUser,
     input: { id: string; quotationId: string | null },
   ): Promise<CashReceiptReport> {
-    if (!isBossLike(actor)) throw new AppError('僅老闆可關聯報價')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可關聯報價')
     const id = requireUuid(input.id, '收款')
     const current = (await this.listCashReceipts(actor)).find((e) => e.id === id)
     if (!current) throw new AppError('找不到收款回報')
@@ -7161,7 +7161,7 @@ export const supabaseRepos = {
     assertCanCancelReceipt(current.status)
     const note =
       input.note?.trim() ||
-      (current.status === 'confirmed' ? '老闆刪除已確認收款' : '老闆刪除收款')
+      (current.status === 'confirmed' ? '管理員刪除已確認收款' : '管理員刪除收款')
     const { data, error } = await sb()
       .from('cash_receipt_reports')
       .update({

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hasFeature } from '@/domain/featureAccess'
-import { isBossLike } from '@/domain/roleGroups'
+import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
 import { useUser, userKeys } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
@@ -149,11 +149,9 @@ export function ProfilePage() {
     <div className="stack fade-up">
       <section className="panel stack">
         <strong>個人中心</strong>
-        {user.roleGroupName ? (
-          <p className="muted" style={{ margin: 0 }}>
-            身分組：{user.roleGroupName}
-          </p>
-        ) : null}
+        <p className="muted" style={{ margin: 0 }}>
+          職等：{roleLevelNameOf(user)}
+        </p>
       </section>
 
       {formal ? (
@@ -336,7 +334,7 @@ export function ProfilePage() {
             />
             {hiredLocked ? (
               <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.85rem' }}>
-                已鎖定。若需更正請聯絡老闆。
+                已鎖定。若需更正請聯絡管理員。
               </p>
             ) : !isBoss ? (
               <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.85rem' }}>
@@ -405,7 +403,7 @@ export function ProfilePage() {
                   <div>
                     <strong style={{ margin: 0 }}>{m.name}</strong>
                     <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                      {m.roleGroupName || m.jobTitle || '未填工種'} ·{' '}
+                      {roleLevelNameOf(m)} · {m.jobTitle || '未填工種'} ·{' '}
                       {m.accountStatus === 'disabled' ? '停用' : '啟用'}
                     </p>
                   </div>

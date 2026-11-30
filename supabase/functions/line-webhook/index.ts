@@ -2683,7 +2683,7 @@ function promptCashKind(): LineMessage[] {
       altText: '記帳',
       eyebrow: '記帳',
       title: '選擇回報類型',
-      body: '寫入現場支出或收款回報（非舊採購單）。未達老闆設定門檻的小額支出可自動確認。',
+      body: '寫入現場支出或收款回報（非舊採購單）。未達管理員設定門檻的小額支出可自動確認。',
       buttons: [
         { label: '支出回報', data: 'a=cash_kind&k=expense', style: 'primary' },
         { label: '收款回報', data: 'a=cash_kind&k=receipt', style: 'secondary' },
@@ -2731,7 +2731,7 @@ async function promptCashSiteFor(
         profile,
         eyebrow: '記帳',
         title: '沒有可選工地',
-        body: '可改走雜項（加油、買飯、飲料、臨時支援），或請老闆在網站指派工地權限。',
+        body: '可改走雜項（加油、買飯、飲料、臨時支援），或請管理員在網站指派工地權限。',
         buttons: [
           miscBtn,
           { label: '取消', data: 'a=cancel', style: 'secondary' },
@@ -3383,7 +3383,7 @@ async function submitFieldCash(
     flexMenu({
       altText: '已送出收款（待確認）',
       eyebrow: '收款回報',
-      title: '已送出（待老闆確認）',
+      title: '已送出（待管理員確認）',
       body: `金額 NT$${Number(data.amount).toLocaleString()}\n狀態：${data.status}`,
       buttons: [{ label: '查看收支', uri: expensesUri, style: 'primary' }],
     }),

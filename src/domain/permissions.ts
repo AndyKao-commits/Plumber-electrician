@@ -1,6 +1,6 @@
 import type { UserRole } from './types'
 
-/** Spec roles (Owner / Admin / Member). Legacy boss→Owner, employee→Member. */
+/** Spec roles (Owner / Admin / Member) map to 管理員 / 主管 / 師傅. Legacy boss→Owner, employee→Member. */
 export type SpecRole = 'owner' | 'admin' | 'member'
 
 /**
@@ -193,7 +193,7 @@ export function assertCanExportQuote(
     !hasPermission(role, PERMISSIONS.QUOTE_EXPORT) &&
     !hasPermission(role, PERMISSIONS.QUOTE_PUBLISH)
   ) {
-    throw new Error('無權匯出正式報價版本（僅老闆／管理員）')
+    throw new Error('無權匯出正式報價版本（僅管理員／主管）')
   }
 }
 
@@ -201,7 +201,7 @@ export function assertCanMarkQuoteAccept(
   role: UserRole | SpecRole | string,
 ): void {
   if (!hasPermission(role, PERMISSIONS.QUOTE_MARK_ACCEPT)) {
-    throw new Error('無權標記客戶接受狀態（僅老闆／管理員）')
+    throw new Error('無權標記客戶接受狀態（僅管理員／主管）')
   }
 }
 
@@ -275,7 +275,7 @@ export function assertCanApprovePurchase(input: {
     throw new Error('無權核准此採購')
   }
   if (input.actorId === input.requesterId && !canSelfApprove(input.actorRole)) {
-    throw new Error('只有老闆身分可以自行核准自己的採購')
+    throw new Error('只有管理員可以自行核准自己的採購')
   }
 }
 
@@ -302,7 +302,7 @@ export function assertCanApproveAttendanceCorrection(input: {
     throw new Error('無權核准補打卡')
   }
   if (input.actorId === input.requesterId && !canSelfApprove(input.actorRole)) {
-    throw new Error('只有老闆身分可以自行核准自己的補打卡')
+    throw new Error('只有管理員可以自行核准自己的補打卡')
   }
 }
 
