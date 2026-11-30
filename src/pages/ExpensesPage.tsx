@@ -186,6 +186,24 @@ export function ExpensesPage() {
     [ledgerFiltered],
   )
 
+  const categorySummary = useMemo(() => {
+    const totals = new Map<string, number>()
+    for (const expense of visibleExpenses) {
+      if (expense.status !== 'confirmed') continue
+      const date = expense.spentOn || taipeiDateString(expense.reportedAt)
+      if (filterMonth && !date.startsWith(filterMonth)) continue
+      if (filterSiteId !== 'all' && (expense.siteId || '') !== filterSiteId) continue
+      totals.set(expense.item, (totals.get(expense.item) ?? 0) + expense.amount)
+    }
+    return Array.from(totals.entries())
+      .map(([name, total]) => ({
+        name,
+        icon: expenseCategories.find((category) => category.name === name)?.icon ?? null,
+        total,
+      }))
+      .sort((a, b) => b.total - a.total)
+  }, [visibleExpenses, filterMonth, filterSiteId, expenseCategories])
+
   const progressSite =
     progressSiteId && sites.some((s) => s.id === progressSiteId)
       ? progressSiteId
@@ -313,6 +331,27 @@ export function ExpensesPage() {
             </h3>
           </div>
         </div>
+      </section>
+
+      <section className="panel stack">
+        <strong>支出分類統計</strong>
+        <p className="muted" style={{ margin: 0 }}>
+          只計已確認支出，依目前月份與工地篩選彙總。
+        </p>
+        {categorySummary.length === 0 ? (
+          <div className="empty">目前篩選沒有已確認支出</div>
+        ) : (
+          <div className="grid-2">
+            {categorySummary.map((row) => (
+              <div className="site-link" key={row.name}>
+                <p style={{ margin: 0 }}>
+                  {row.icon ? `${row.icon} ` : ''}{row.name}
+                </p>
+                <h3>NT${row.total.toLocaleString()}</h3>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="panel stack">
