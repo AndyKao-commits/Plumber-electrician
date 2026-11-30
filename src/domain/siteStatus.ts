@@ -18,6 +18,19 @@ export function selectOpenSites<T extends { status: ProjectStatus }>(
 ): T[] {
   return sites.filter((s) => isOpenSiteStatus(s.status))
 }
+/** 記帳／收款／代墊用：只允許進行中或待結案。保固中視為已完工，不再出現在新帳務選單。 */
+export function isAccountingSelectableSiteStatus(
+  status: ProjectStatus,
+): boolean {
+  return status === 'active' || status === 'pending_close'
+}
+
+export function selectAccountingSites<T extends { status: ProjectStatus }>(
+  sites: T[],
+): T[] {
+  return sites.filter((s) => isAccountingSelectableSiteStatus(s.status))
+}
+
 
 export function assertSiteStatus(value: string): ProjectStatus {
   if (
