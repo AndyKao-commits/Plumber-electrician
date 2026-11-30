@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
+import { ReceiptSignatureSheet } from '@/components/ReceiptSignatureSheet'
 import {
   ADVANCE_STATUS_LABELS,
   sumAdvanceAmounts,
@@ -89,6 +90,8 @@ export function ExpensesPage() {
   const [receivedOn, setReceivedOn] = useState(taipeiDateString())
   const [quotationId, setQuotationId] = useState('')
   const [proofFiles, setProofFiles] = useState<File[]>([])
+  const [signatureOpen, setSignatureOpen] = useState(false)
+  const [signaturePreviewUrl, setSignaturePreviewUrl] = useState<string | null>(null)
   const [selectedAdvanceIds, setSelectedAdvanceIds] = useState<string[]>([])
   const [settleNote, setSettleNote] = useState('')
   const [exporting, setExporting] = useState(false)
@@ -518,7 +521,7 @@ export function ExpensesPage() {
                     </strong>
                     <p style={{ margin: 0 }}>
                       {row.date} · {row.siteName} · {row.reportedByName}
-                      {row.hasProof ? ' · 有憑證' : ''}
+                      {row.hasProof ? (isExpense ? ' · 有憑證' : ' · 已簽收') : ''}
                       {rc?.quotationId ? ' · 已關聯報價' : ''}
                     </p>
                   </div>
@@ -951,6 +954,8 @@ export function ExpensesPage() {
               setSourceNote('')
               setReceivedOn(taipeiDateString())
               setProofFiles([])
+              if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
+              setSignaturePreviewUrl(null)
               setReceiptLocationChoice('')
               setReceiptNewLocationName('')
             })().catch((error) => window.alert((error as Error).message))
@@ -1016,14 +1021,29 @@ export function ExpensesPage() {
             />
           </div>
           <div className="field">
-            <label htmlFor="rc-proof">收款憑證照片</label>
-            <input
-              id="rc-proof"
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={(e) => setProofFiles(Array.from(e.target.files ?? []))}
-            />
+            <label>簽收</label>
+            <button
+              type="button"
+              className={`signature-trigger${proofFiles.length > 0 ? ' is-signed' : ''}`}
+              onClick={() => setSignatureOpen(true)}
+            >
+              <span>
+                <strong>{proofFiles.length > 0 ? '已完成簽收' : '點選開啟簽名'}</strong>
+                <small>
+                  {proofFiles.length > 0
+                    ? '可點擊重新簽名'
+                    : '簽名確認後會回到此頁，再送出待確認'}
+                </small>
+              </span>
+              <span className="signature-trigger-status">
+                {proofFiles.length > 0 ? '✓' : '✍'}
+              </span>
+            </button>
+            {signaturePreviewUrl ? (
+              <div className="signature-preview">
+                <img src={signaturePreviewUrl} alt="簽收預覽" />
+              </div>
+            ) : null}
           </div>
           {upsertTemporaryLocationError ? (
             <p style={{ color: 'var(--danger)', margin: 0 }}>
@@ -1149,6 +1169,18 @@ export function ExpensesPage() {
           </>
         )}
       </section>
+
+      <ReceiptSignatureSheet
+        open={signatureOpen}
+        initialPreviewUrl={signaturePreviewUrl}
+        onCancel={() => setSignatureOpen(false)}
+        onConfirm={(file, previewUrl) => {
+          if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
+          setProofFiles([file])
+          setSignaturePreviewUrl(previewUrl)
+          setSignatureOpen(false)
+        }}
+      />
     </div>
   )
 }
