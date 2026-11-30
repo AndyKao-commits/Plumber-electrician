@@ -1097,3 +1097,41 @@ button {
     min-height: 180px;
   }
 }
+
+
+.signature-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 18, 26, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.signature-viewer-dialog {
+  width: min(560px, 100%);
+  max-height: 88dvh;
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--bg-elevated);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
+  overflow: auto;
+}
+
+.signature-viewer-image-wrap {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
+.signature-viewer-image-wrap img {
+  display: block;
+  width: 100%;
+  max-height: 62dvh;
+  object-fit: contain;
+}
