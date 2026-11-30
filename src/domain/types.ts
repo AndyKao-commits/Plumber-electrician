@@ -181,7 +181,7 @@ export interface ExpenseReport {
   item: string
   expenseCategoryId?: string | null
   /** YYYY-MM-DD (Asia/Taipei) when the expense occurred. */
-  spentOn: string
+  spentOn?: string
   amount: number
   note?: string | null
   receiptPhotoPath?: string | null
