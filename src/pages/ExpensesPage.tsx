@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import {
   ADVANCE_STATUS_LABELS,
   sumAdvanceAmounts,
@@ -96,9 +97,7 @@ export function ExpensesPage() {
     siteId && sites.some((s) => s.id === siteId) ? siteId : ''
   const isMisc = !selectedSite
   const selectedExpenseCategory =
-    expenseCategories.find((category) => category.id === expenseCategoryId) ??
-    expenseCategories[0] ??
-    null
+    expenseCategories.find((category) => category.id === expenseCategoryId) ?? null
 
   const isBoss = isBossLike(user)
 
@@ -725,7 +724,7 @@ export function ExpensesPage() {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            if (!selectedSite) return
+            if (!selectedExpenseCategory) return
             void createExpense({
               siteId: selectedSite || null,
               misc: false,
@@ -771,23 +770,21 @@ export function ExpensesPage() {
               />
             </div>
           ) : null}
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="exp-item">支出項目</label>
-              <select
-                id="exp-item"
-                value={selectedExpenseCategory?.id ?? ''}
-                onChange={(e) => setExpenseCategoryId(e.target.value)}
-                required
-              >
-                <option value="">請選擇支出項目</option>
-                {expenseCategories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.icon ? `${category.icon} ` : ''}{category.name}
-                  </option>
-                ))}
-              </select>
+          <div className="expense-category-section stack">
+            <div>
+              <strong className="expense-category-title">選擇支出項目</strong>
+              <p className="muted expense-category-subtitle">
+                點一下分類卡片即可選擇。
+              </p>
             </div>
+            <ExpenseCategoryPicker
+              categories={expenseCategories}
+              value={expenseCategoryId}
+              onChange={setExpenseCategoryId}
+              compact
+            />
+          </div>
+          <div className="grid-2">
             <div className="field">
               <label htmlFor="exp-date">支出日期</label>
               <input
@@ -854,7 +851,6 @@ export function ExpensesPage() {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            if (!selectedSite) return
             void createReceipt({
               siteId: isMisc ? null : selectedSite,
               misc: isMisc,
