@@ -29,6 +29,7 @@ export function ReceiptSignatureSheet({
   onCancel: () => void
   onConfirm: (file: File, previewUrl: string) => void
 }) {
+  const sheetRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const drawingRef = useRef(false)
   const lastPointRef = useRef<{ x: number; y: number } | null>(null)
@@ -43,49 +44,43 @@ export function ReceiptSignatureSheet({
     const body = document.body
     const previous = {
       htmlOverflow: html.style.overflow,
-      htmlOverscroll: html.style.overscrollBehavior,
       bodyOverflow: body.style.overflow,
       bodyPosition: body.style.position,
       bodyTop: body.style.top,
       bodyLeft: body.style.left,
       bodyRight: body.style.right,
       bodyWidth: body.style.width,
-      bodyTouchAction: body.style.touchAction,
-      bodyOverscroll: body.style.overscrollBehavior,
     }
 
     html.style.overflow = 'hidden'
-    html.style.overscrollBehavior = 'none'
     body.style.overflow = 'hidden'
     body.style.position = 'fixed'
     body.style.top = `-${scrollY}px`
     body.style.left = '0'
     body.style.right = '0'
     body.style.width = '100%'
-    body.style.touchAction = 'none'
-    body.style.overscrollBehavior = 'none'
 
+    const sheet = sheetRef.current
     const preventTouchMove = (event: TouchEvent) => {
       event.preventDefault()
     }
-    document.addEventListener('touchmove', preventTouchMove, {
+    sheet?.addEventListener('touchmove', preventTouchMove, {
       passive: false,
-      capture: true,
     })
 
     return () => {
-      document.removeEventListener('touchmove', preventTouchMove, true)
+      sheet?.removeEventListener('touchmove', preventTouchMove)
       html.style.overflow = previous.htmlOverflow
-      html.style.overscrollBehavior = previous.htmlOverscroll
       body.style.overflow = previous.bodyOverflow
       body.style.position = previous.bodyPosition
       body.style.top = previous.bodyTop
       body.style.left = previous.bodyLeft
       body.style.right = previous.bodyRight
       body.style.width = previous.bodyWidth
-      body.style.touchAction = previous.bodyTouchAction
-      body.style.overscrollBehavior = previous.bodyOverscroll
-      window.scrollTo(0, scrollY)
+
+      requestAnimationFrame(() => {
+        window.scrollTo(0, scrollY)
+      })
     }
   }, [open])
 
@@ -217,7 +212,13 @@ export function ReceiptSignatureSheet({
   }
 
   return (
-    <div className="signature-sheet" role="dialog" aria-modal="true" aria-label="簽收">
+    <div
+      ref={sheetRef}
+      className="signature-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="簽收"
+    >
       <header className="signature-sheet-header">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
           取消
