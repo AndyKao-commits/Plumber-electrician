@@ -37,10 +37,55 @@ export function ReceiptSignatureSheet({
 
   useEffect(() => {
     if (!open) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+
+    const scrollY = window.scrollY
+    const html = document.documentElement
+    const body = document.body
+    const previous = {
+      htmlOverflow: html.style.overflow,
+      htmlOverscroll: html.style.overscrollBehavior,
+      bodyOverflow: body.style.overflow,
+      bodyPosition: body.style.position,
+      bodyTop: body.style.top,
+      bodyLeft: body.style.left,
+      bodyRight: body.style.right,
+      bodyWidth: body.style.width,
+      bodyTouchAction: body.style.touchAction,
+      bodyOverscroll: body.style.overscrollBehavior,
+    }
+
+    html.style.overflow = 'hidden'
+    html.style.overscrollBehavior = 'none'
+    body.style.overflow = 'hidden'
+    body.style.position = 'fixed'
+    body.style.top = `-${scrollY}px`
+    body.style.left = '0'
+    body.style.right = '0'
+    body.style.width = '100%'
+    body.style.touchAction = 'none'
+    body.style.overscrollBehavior = 'none'
+
+    const preventTouchMove = (event: TouchEvent) => {
+      event.preventDefault()
+    }
+    document.addEventListener('touchmove', preventTouchMove, {
+      passive: false,
+      capture: true,
+    })
+
     return () => {
-      document.body.style.overflow = previousOverflow
+      document.removeEventListener('touchmove', preventTouchMove, true)
+      html.style.overflow = previous.htmlOverflow
+      html.style.overscrollBehavior = previous.htmlOverscroll
+      body.style.overflow = previous.bodyOverflow
+      body.style.position = previous.bodyPosition
+      body.style.top = previous.bodyTop
+      body.style.left = previous.bodyLeft
+      body.style.right = previous.bodyRight
+      body.style.width = previous.bodyWidth
+      body.style.touchAction = previous.bodyTouchAction
+      body.style.overscrollBehavior = previous.bodyOverscroll
+      window.scrollTo(0, scrollY)
     }
   }, [open])
 
@@ -76,9 +121,17 @@ export function ReceiptSignatureSheet({
       }
     }
 
-    requestAnimationFrame(setup)
-    window.addEventListener('resize', setup)
-    return () => window.removeEventListener('resize', setup)
+    const frame = requestAnimationFrame(setup)
+
+    const onOrientationChange = () => {
+      window.setTimeout(setup, 120)
+    }
+    window.addEventListener('orientationchange', onOrientationChange)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('orientationchange', onOrientationChange)
+    }
   }, [open, initialPreviewUrl])
 
   if (!open) return null
@@ -94,6 +147,7 @@ export function ReceiptSignatureSheet({
   }
 
   function onPointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
+    event.preventDefault()
     const canvas = canvasRef.current
     if (!canvas) return
     canvas.setPointerCapture(event.pointerId)
@@ -102,6 +156,7 @@ export function ReceiptSignatureSheet({
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
+    event.preventDefault()
     if (!drawingRef.current) return
     const canvas = canvasRef.current
     const current = pointFromEvent(event)
@@ -120,6 +175,7 @@ export function ReceiptSignatureSheet({
   }
 
   function endStroke(event: React.PointerEvent<HTMLCanvasElement>) {
+    event.preventDefault()
     const canvas = canvasRef.current
     if (canvas?.hasPointerCapture(event.pointerId)) {
       canvas.releasePointerCapture(event.pointerId)
