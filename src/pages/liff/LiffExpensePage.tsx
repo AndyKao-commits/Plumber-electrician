@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { LiffFrame } from '@/components/LiffFrame'
+import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { pickAutoQuoteId } from '@/domain/fieldFinance'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
@@ -43,12 +44,6 @@ export function LiffExpensePage() {
   const busy = isCreatingExpense || isCreatingReceipt
   const err = kind === 'expense' ? createExpenseError : createReceiptError
   const selectedCategory = categories.find((x) => x.id === categoryId) ?? null
-
-  useEffect(() => {
-    if (kind === 'expense' && !categoryId && categories.length > 0) {
-      setCategoryId(categories[0].id)
-    }
-  }, [kind, categoryId, categories])
 
   const siteQuotes = useMemo(() => {
     if (!siteId) return []
@@ -154,30 +149,28 @@ export function LiffExpensePage() {
           </div>
 
           {kind === 'expense' ? (
-            <div className="field">
-              <label htmlFor="liff-exp-category">支出項目</label>
-              <select
-                id="liff-exp-category"
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                required
-                disabled={categoriesLoading}
-              >
-                <option value="">
-                  {categoriesLoading ? '載入分類中…' : '請選擇支出項目'}
-                </option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.icon ? `${category.icon} ` : ''}{category.name}
-                  </option>
-                ))}
-              </select>
+            <section className="expense-category-section stack">
+              <div>
+                <strong className="expense-category-title">選擇支出項目</strong>
+                <p className="muted expense-category-subtitle">
+                  點選一個分類後再填寫金額與其他資料。
+                </p>
+              </div>
+              {categoriesLoading ? (
+                <div className="empty">載入分類中…</div>
+              ) : (
+                <ExpenseCategoryPicker
+                  categories={categories}
+                  value={categoryId}
+                  onChange={setCategoryId}
+                />
+              )}
               {categoriesError ? (
                 <p style={{ color: 'var(--danger)', margin: 0 }}>
                   {(categoriesError as Error).message}
                 </p>
               ) : null}
-            </div>
+            </section>
           ) : null}
 
           <div className="field">
