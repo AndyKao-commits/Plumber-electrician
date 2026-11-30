@@ -6449,6 +6449,7 @@ export const supabaseRepos = {
     actor: AppUser,
     input: {
       siteId?: string | null
+      temporaryLocationId?: string | null
       item: string
       expenseCategoryId?: string | null
       spentOn?: string | null
@@ -6477,6 +6478,12 @@ export const supabaseRepos = {
       if (!site) throw new AppError('找不到工地／案件')
       target = { siteId: site.id, siteName: site.name, locationText: input.locationText?.trim() || null, isMisc: false }
     }
+    const temporaryLocationId = input.temporaryLocationId?.trim()
+      ? requireUuid(input.temporaryLocationId, '暫存地點')
+      : null
+    if (target.siteId && temporaryLocationId) {
+      throw new AppError('正式工地與暫存地點只能擇一')
+    }
     const amount = assertPositiveMoney(input.amount, '支出金額')
     const spentOn =
       (input.spentOn && /^\d{4}-\d{2}-\d{2}$/.test(input.spentOn)
@@ -6496,6 +6503,7 @@ export const supabaseRepos = {
       .insert({
         site_id: target.siteId,
         site_name: target.siteName,
+        temporary_location_id: temporaryLocationId,
         location_text: target.locationText,
         item: assertExpenseItem(input.item),
         expense_category_id: expenseCategoryId,
@@ -6736,6 +6744,7 @@ export const supabaseRepos = {
     actor: AppUser,
     input: {
       siteId?: string | null
+      temporaryLocationId?: string | null
       item: string
       amount: number
       note?: string | null
@@ -6744,17 +6753,31 @@ export const supabaseRepos = {
       misc?: boolean
     },
   ): Promise<EmployeeAdvance> {
-    let target = resolveFieldCashTarget({
-      siteId: input.siteId,
-      locationText: input.locationText,
-      misc: input.misc,
-    })
-    if (!target.isMisc) {
-      const siteId = requireUuid(target.siteId, '工地')
+    let target: {
+      siteId: string | null
+      siteName: string | null
+      locationText: string | null
+    } = {
+      siteId: null,
+      siteName: null,
+      locationText: input.locationText?.trim() || null,
+    }
+    if (input.siteId?.trim()) {
+      const siteId = requireUuid(input.siteId, '工地')
       const sites = await this.listSites(actor)
       const site = sites.find((s) => s.id === siteId)
       if (!site) throw new AppError('找不到工地／案件')
-      target = { ...target, siteId: site.id, siteName: site.name }
+      target = {
+        siteId: site.id,
+        siteName: site.name,
+        locationText: input.locationText?.trim() || null,
+      }
+    }
+    const temporaryLocationId = input.temporaryLocationId?.trim()
+      ? requireUuid(input.temporaryLocationId, '暫存地點')
+      : null
+    if (target.siteId && temporaryLocationId) {
+      throw new AppError('正式工地與暫存地點只能擇一')
     }
     const amount = assertPositiveMoney(input.amount, '代墊金額')
     const { data, error } = await sb()
@@ -6764,6 +6787,7 @@ export const supabaseRepos = {
         employee_name: actor.name,
         site_id: target.siteId,
         site_name: target.siteName,
+        temporary_location_id: temporaryLocationId,
         location_text: target.locationText,
         item: assertAdvanceItem(input.item),
         amount,
@@ -6936,6 +6960,7 @@ export const supabaseRepos = {
     actor: AppUser,
     input: {
       siteId?: string | null
+      temporaryLocationId?: string | null
       amount: number
       sourceNote?: string | null
       locationText?: string | null
@@ -6963,6 +6988,12 @@ export const supabaseRepos = {
       if (!site) throw new AppError('找不到工地／案件')
       target = { siteId: site.id, siteName: site.name, locationText: input.locationText?.trim() || null, isMisc: false }
     }
+    const temporaryLocationId = input.temporaryLocationId?.trim()
+      ? requireUuid(input.temporaryLocationId, '暫存地點')
+      : null
+    if (target.siteId && temporaryLocationId) {
+      throw new AppError('正式工地與暫存地點只能擇一')
+    }
     let quotationId: string | null = null
     if (input.quotationId?.trim()) {
       quotationId = requireUuid(input.quotationId, '報價')
@@ -6982,6 +7013,7 @@ export const supabaseRepos = {
       .insert({
         site_id: target.siteId,
         site_name: target.siteName,
+        temporary_location_id: temporaryLocationId,
         location_text: target.locationText,
         quotation_id: quotationId,
         received_on: receivedOn,
