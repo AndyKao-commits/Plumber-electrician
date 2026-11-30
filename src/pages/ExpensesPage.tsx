@@ -4,9 +4,6 @@ import {
   sumAdvanceAmounts,
 } from '@/domain/employeeAdvances'
 import {
-  MISC_EXPENSE_EXAMPLES,
-  MISC_SITE_LABEL,
-  MISC_SITE_VALUE,
   RECEIPT_STATUS_LABELS,
   buildCashLedger,
   computeCaseFinance,
@@ -19,6 +16,7 @@ import {
   type LedgerEntryKind,
 } from '@/domain/fieldFinance'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
+import { useExpenseCategories } from '@/hooks/useExpenseCategories'
 import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
@@ -36,6 +34,7 @@ function currentMonth(): string {
 
 export function ExpensesPage() {
   const { user } = useUser()
+  const { categories: expenseCategories } = useExpenseCategories(user)
   const { sites } = useSites()
   const openSites = useMemo(() => selectOpenSites(sites), [sites])
   const { quotes } = useQuotes(user?.id)
@@ -67,7 +66,8 @@ export function ExpensesPage() {
   } = useFieldFinance(user?.id)
 
   const [siteId, setSiteId] = useState('')
-  const [item, setItem] = useState('')
+  const [expenseCategoryId, setExpenseCategoryId] = useState('')
+  const [spentOn, setSpentOn] = useState(taipeiDateString())
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [locationText, setLocationText] = useState('')
@@ -93,12 +93,12 @@ export function ExpensesPage() {
   const [progressSiteId, setProgressSiteId] = useState('')
 
   const selectedSite =
-    siteId === MISC_SITE_VALUE
-      ? MISC_SITE_VALUE
-      : siteId && sites.some((s) => s.id === siteId)
-        ? siteId
-        : (sites[0]?.id ?? MISC_SITE_VALUE)
-  const isMisc = selectedSite === MISC_SITE_VALUE
+    siteId && sites.some((s) => s.id === siteId) ? siteId : ''
+  const isMisc = !selectedSite
+  const selectedExpenseCategory =
+    expenseCategories.find((category) => category.id === expenseCategoryId) ??
+    expenseCategories[0] ??
+    null
 
   const isBoss = isBossLike(user)
 
@@ -185,6 +185,24 @@ export function ExpensesPage() {
     () => summarizeLedger(ledgerFiltered),
     [ledgerFiltered],
   )
+
+  const categorySummary = useMemo(() => {
+    const totals = new Map<string, number>()
+    for (const expense of visibleExpenses) {
+      if (expense.status !== 'confirmed') continue
+      const date = expense.spentOn || taipeiDateString(expense.reportedAt)
+      if (filterMonth && !date.startsWith(filterMonth)) continue
+      if (filterSiteId !== 'all' && (expense.siteId || '') !== filterSiteId) continue
+      totals.set(expense.item, (totals.get(expense.item) ?? 0) + expense.amount)
+    }
+    return Array.from(totals.entries())
+      .map(([name, total]) => ({
+        name,
+        icon: expenseCategories.find((category) => category.name === name)?.icon ?? null,
+        total,
+      }))
+      .sort((a, b) => b.total - a.total)
+  }, [visibleExpenses, filterMonth, filterSiteId, expenseCategories])
 
   const progressSite =
     progressSiteId && sites.some((s) => s.id === progressSiteId)
@@ -316,6 +334,27 @@ export function ExpensesPage() {
       </section>
 
       <section className="panel stack">
+        <strong>支出分類統計</strong>
+        <p className="muted" style={{ margin: 0 }}>
+          只計已確認支出，依目前月份與工地篩選彙總。
+        </p>
+        {categorySummary.length === 0 ? (
+          <div className="empty">目前篩選沒有已確認支出</div>
+        ) : (
+          <div className="grid-2">
+            {categorySummary.map((row) => (
+              <div className="site-link" key={row.name}>
+                <p style={{ margin: 0 }}>
+                  {row.icon ? `${row.icon} ` : ''}{row.name}
+                </p>
+                <h3>NT${row.total.toLocaleString()}</h3>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel stack">
         <strong>篩選／匯出</strong>
         <div className="grid-2">
           <div className="field">
@@ -365,7 +404,7 @@ export function ExpensesPage() {
               onChange={(e) => setFilterSiteId(e.target.value)}
             >
               <option value="all">全部工地</option>
-              <option value="">雜項</option>
+              <option value="">未關聯工地</option>
               {sites.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -688,16 +727,18 @@ export function ExpensesPage() {
             e.preventDefault()
             if (!selectedSite) return
             void createExpense({
-              siteId: isMisc ? null : selectedSite,
-              misc: isMisc,
-              locationText: isMisc ? locationText : null,
-              item,
+              siteId: selectedSite || null,
+              misc: false,
+              locationText: locationText || null,
+              item: selectedExpenseCategory?.name ?? '',
+              expenseCategoryId: selectedExpenseCategory?.id ?? null,
+              spentOn,
               amount: Number(amount) || 0,
               note,
               receiptFiles,
             }).then(() => {
-              setItem('')
               setAmount('')
+              setSpentOn(taipeiDateString())
               setNote('')
               setLocationText('')
               setReceiptFiles([])
@@ -711,7 +752,7 @@ export function ExpensesPage() {
               value={selectedSite}
               onChange={(e) => setSiteId(e.target.value)}
             >
-              <option value={MISC_SITE_VALUE}>{MISC_SITE_LABEL}</option>
+<option value="">不指定工地／案件（選填）</option>
               {openSites.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -733,11 +774,27 @@ export function ExpensesPage() {
           <div className="grid-2">
             <div className="field">
               <label htmlFor="exp-item">支出項目</label>
-              <input
+              <select
                 id="exp-item"
-                value={item}
-                onChange={(e) => setItem(e.target.value)}
-                placeholder={MISC_EXPENSE_EXAMPLES.join('／')}
+                value={selectedExpenseCategory?.id ?? ''}
+                onChange={(e) => setExpenseCategoryId(e.target.value)}
+                required
+              >
+                <option value="">請選擇支出項目</option>
+                {expenseCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.icon ? `${category.icon} ` : ''}{category.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="exp-date">支出日期</label>
+              <input
+                id="exp-date"
+                type="date"
+                value={spentOn}
+                onChange={(e) => setSpentOn(e.target.value)}
                 required
               />
             </div>
@@ -781,7 +838,7 @@ export function ExpensesPage() {
           <button
             className="btn btn-steel"
             type="submit"
-            disabled={isCreatingExpense || (!isMisc && sites.length === 0)}
+            disabled={isCreatingExpense || !selectedExpenseCategory}
           >
             {isCreatingExpense ? '送出中…' : '送出待審核'}
           </button>

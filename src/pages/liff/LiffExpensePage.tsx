@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { LiffFrame } from '@/components/LiffFrame'
-import {
-  MISC_EXPENSE_EXAMPLES,
-  MISC_SITE_LABEL,
-  MISC_SITE_VALUE,
-  pickAutoQuoteId,
-} from '@/domain/fieldFinance'
+import { pickAutoQuoteId } from '@/domain/fieldFinance'
 import { selectOpenSites } from '@/domain/siteStatus'
+import { useExpenseCategories } from '@/hooks/useExpenseCategories'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
-import { isBrowserOnline } from '@/lib/offlineQueue'
 import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { taipeiDateString } from '@/lib/time'
 
 type Kind = 'expense' | 'receipt'
@@ -21,6 +17,8 @@ export function LiffExpensePage() {
   const { sites } = useSites()
   const openSites = useMemo(() => selectOpenSites(sites), [sites])
   const { quotes } = useQuotes(user?.id)
+  const { categories, isLoading: categoriesLoading, error: categoriesError } =
+    useExpenseCategories(user)
   const {
     createExpense,
     isCreatingExpense,
@@ -31,39 +29,44 @@ export function LiffExpensePage() {
   } = useFieldFinance(user?.id)
 
   const [kind, setKind] = useState<Kind>('expense')
-  const [siteId, setSiteId] = useState(MISC_SITE_VALUE)
-  const [item, setItem] = useState('')
+  const [siteId, setSiteId] = useState('')
+  const [categoryId, setCategoryId] = useState('')
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [locationText, setLocationText] = useState('')
+  const [spentOn, setSpentOn] = useState(taipeiDateString())
   const [receivedOn, setReceivedOn] = useState(taipeiDateString())
   const [quotationId, setQuotationId] = useState('')
-  const [file, setFile] = useState<File | null>(null)
+  const [files, setFiles] = useState<File[]>([])
   const [doneMsg, setDoneMsg] = useState<string | null>(null)
 
-  const isMisc = siteId === MISC_SITE_VALUE
   const busy = isCreatingExpense || isCreatingReceipt
-  const err =
-    kind === 'expense' ? createExpenseError : createReceiptError
+  const err = kind === 'expense' ? createExpenseError : createReceiptError
+  const selectedCategory = categories.find((x) => x.id === categoryId) ?? null
+
+  useEffect(() => {
+    if (kind === 'expense' && !categoryId && categories.length > 0) {
+      setCategoryId(categories[0].id)
+    }
+  }, [kind, categoryId, categories])
 
   const siteQuotes = useMemo(() => {
-    if (isMisc || !siteId) return []
+    if (!siteId) return []
     return (quotes ?? []).filter(
       (q) =>
         q.projectId === siteId &&
         q.workflowStatus === 'accepted' &&
         !q.deletedAt,
     )
-  }, [quotes, siteId, isMisc])
+  }, [quotes, siteId])
 
   useEffect(() => {
-    if (isMisc || kind !== 'receipt') {
+    if (!siteId || kind !== 'receipt') {
       setQuotationId('')
       return
     }
-    const auto = pickAutoQuoteId(quotes ?? [], siteId)
-    setQuotationId(auto || '')
-  }, [siteId, isMisc, kind, quotes])
+    setQuotationId(pickAutoQuoteId(quotes ?? [], siteId) || '')
+  }, [siteId, kind, quotes])
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -73,14 +76,17 @@ export function LiffExpensePage() {
 
     const offline = !isBrowserOnline()
     if (kind === 'expense') {
+      if (!selectedCategory) return
       await createExpense({
-        siteId: isMisc ? null : siteId,
-        misc: isMisc,
-        locationText: isMisc ? locationText : null,
-        item: item.trim(),
+        siteId: siteId || null,
+        misc: false,
+        locationText: locationText.trim() || null,
+        item: selectedCategory.name,
+        expenseCategoryId: selectedCategory.id,
+        spentOn,
         amount: n,
         note: note.trim() || null,
-        receiptFiles: file ? [file] : [],
+        receiptFiles: files,
       })
       setDoneMsg(
         offline
@@ -89,27 +95,28 @@ export function LiffExpensePage() {
       )
     } else {
       await createReceipt({
-        siteId: isMisc ? null : siteId,
-        misc: isMisc,
-        locationText: isMisc ? locationText : null,
+        siteId: siteId || null,
+        misc: false,
+        locationText: locationText.trim() || null,
         amount: n,
-        sourceNote: note.trim() || item.trim() || null,
+        sourceNote: note.trim() || null,
         receivedOn,
-        quotationId: isMisc ? null : quotationId || null,
-        proofFiles: file ? [file] : [],
+        quotationId: siteId ? quotationId || null : null,
+        proofFiles: files,
       })
       setDoneMsg(
         offline
           ? `已暫存收款 NT$${n.toLocaleString()}（離線，連線後自動同步）`
-          : `已送出收款 NT$${n.toLocaleString()}（待老闆確認）`,
+          : `已送出收款 NT$${n.toLocaleString()}（待確認）`,
       )
     }
-    setItem('')
+
     setAmount('')
     setNote('')
     setLocationText('')
+    setSpentOn(taipeiDateString())
     setReceivedOn(taipeiDateString())
-    setFile(null)
+    setFiles([])
   }
 
   return (
@@ -121,11 +128,7 @@ export function LiffExpensePage() {
           <p className="muted" style={{ margin: 0 }}>
             可關閉回聊天室，或再記一筆。
           </p>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => setDoneMsg(null)}
-          >
+          <button type="button" className="btn btn-ghost" onClick={() => setDoneMsg(null)}>
             再記一筆
           </button>
         </section>
@@ -150,63 +153,85 @@ export function LiffExpensePage() {
             </button>
           </div>
 
-          <div className="field">
-            <label htmlFor="liff-exp-site">工地</label>
-            <select
-              id="liff-exp-site"
-              value={siteId}
-              onChange={(e) => setSiteId(e.target.value)}
-            >
-              <option value={MISC_SITE_VALUE}>{MISC_SITE_LABEL}</option>
-              {openSites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
+          {kind === 'expense' ? (
+            <div className="field">
+              <label htmlFor="liff-exp-category">支出項目</label>
+              <select
+                id="liff-exp-category"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                required
+                disabled={categoriesLoading}
+              >
+                <option value="">
+                  {categoriesLoading ? '載入分類中…' : '請選擇支出項目'}
                 </option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.icon ? `${category.icon} ` : ''}{category.name}
+                  </option>
+                ))}
+              </select>
+              {categoriesError ? (
+                <p style={{ color: 'var(--danger)', margin: 0 }}>
+                  {(categoriesError as Error).message}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="field">
+            <label htmlFor="liff-exp-site">工地／案件（選填）</label>
+            <select id="liff-exp-site" value={siteId} onChange={(e) => setSiteId(e.target.value)}>
+              <option value="">不指定工地／案件</option>
+              {openSites.map((site) => (
+                <option key={site.id} value={site.id}>{site.name}</option>
               ))}
             </select>
           </div>
 
-          {isMisc ? (
-            <div className="field">
-              <label htmlFor="liff-exp-loc">地點（選填）</label>
-              <input
-                id="liff-exp-loc"
-                value={locationText}
-                onChange={(e) => setLocationText(e.target.value)}
-                placeholder="例如：超商、加油站"
-              />
-            </div>
-          ) : null}
-
-          {kind === 'receipt' ? (
-            <div className="field">
-              <label htmlFor="liff-exp-on">收款日期</label>
-              <input
-                id="liff-exp-on"
-                type="date"
-                value={receivedOn}
-                onChange={(e) => setReceivedOn(e.target.value)}
-                required
-              />
-            </div>
-          ) : null}
-
           <div className="field">
-            <label htmlFor="liff-exp-amt">金額</label>
+            <label htmlFor="liff-exp-loc">地點（選填）</label>
             <input
-              id="liff-exp-amt"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              step={1}
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="例如 120"
-              required
+              id="liff-exp-loc"
+              value={locationText}
+              onChange={(e) => setLocationText(e.target.value)}
+              placeholder="例如：中油忠孝站、材料行"
             />
           </div>
 
-          {kind === 'receipt' && !isMisc ? (
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="liff-exp-date">
+                {kind === 'expense' ? '支出日期' : '收款日期'}
+              </label>
+              <input
+                id="liff-exp-date"
+                type="date"
+                value={kind === 'expense' ? spentOn : receivedOn}
+                onChange={(e) =>
+                  kind === 'expense' ? setSpentOn(e.target.value) : setReceivedOn(e.target.value)
+                }
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="liff-exp-amt">金額</label>
+              <input
+                id="liff-exp-amt"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="例如 120"
+                required
+              />
+            </div>
+          </div>
+
+          {kind === 'receipt' && siteId ? (
             <div className="field">
               <label htmlFor="liff-exp-quote">關聯報價（選填）</label>
               <select
@@ -216,30 +241,11 @@ export function LiffExpensePage() {
               >
                 <option value="">不關聯（可後補）</option>
                 {siteQuotes.map((q) => (
-                  <option key={q.id} value={q.id}>
-                    {q.quoteNumber} · {q.title}
-                  </option>
+                  <option key={q.id} value={q.id}>{q.quoteNumber} · {q.title}</option>
                 ))}
               </select>
             </div>
           ) : null}
-
-          <div className="field">
-            <label htmlFor="liff-exp-item">
-              {kind === 'expense' ? '項目' : '說明（選填）'}
-            </label>
-            <input
-              id="liff-exp-item"
-              value={item}
-              onChange={(e) => setItem(e.target.value)}
-              placeholder={
-                kind === 'expense'
-                  ? MISC_EXPENSE_EXAMPLES.join('／')
-                  : '例如：先收三萬'
-              }
-              required={kind === 'expense'}
-            />
-          </div>
 
           <div className="field">
             <label htmlFor="liff-exp-note">備註（選填）</label>
@@ -247,27 +253,33 @@ export function LiffExpensePage() {
               id="liff-exp-note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
+              placeholder={kind === 'expense' ? '例如：95 無鉛 32 公升' : '例如：先收三萬'}
             />
           </div>
 
           <div className="field">
-            <label htmlFor="liff-exp-file">發票／證明（選填）</label>
+            <label htmlFor="liff-exp-file">收據／照片（選填，可多張）</label>
             <input
               id="liff-exp-file"
               type="file"
               accept="image/*"
-              capture="environment"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              multiple
+              onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
             />
+            {files.length > 0 ? (
+              <p className="muted" style={{ margin: 0 }}>已選 {files.length} 張</p>
+            ) : null}
           </div>
 
           {err ? (
-            <p style={{ color: 'var(--danger)', margin: 0 }}>
-              {(err as Error).message}
-            </p>
+            <p style={{ color: 'var(--danger)', margin: 0 }}>{(err as Error).message}</p>
           ) : null}
 
-          <button type="submit" className="clock-btn in" disabled={busy}>
+          <button
+            type="submit"
+            className="clock-btn in"
+            disabled={busy || (kind === 'expense' && (!categoryId || categoriesLoading))}
+          >
             {busy ? '送出中…' : kind === 'expense' ? '送出支出' : '送出收款'}
           </button>
         </form>

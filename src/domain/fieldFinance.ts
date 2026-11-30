@@ -329,6 +329,7 @@ export function buildCashLedger(input: {
     siteName: string
     locationText?: string | null
     item: string
+    spentOn?: string | null
     amount: number
     note?: string | null
     receiptPhotoPath?: string | null
@@ -364,7 +365,10 @@ export function buildCashLedger(input: {
     rows.push({
       id: `exp:${e.id}`,
       kind: 'expense',
-      date: toDate(e.reportedAt),
+      date:
+        e.spentOn && /^\d{4}-\d{2}-\d{2}$/.test(e.spentOn)
+          ? e.spentOn
+          : toDate(e.reportedAt),
       siteId: e.siteId,
       siteName: e.locationText
         ? `${e.siteName}（${e.locationText}）`
