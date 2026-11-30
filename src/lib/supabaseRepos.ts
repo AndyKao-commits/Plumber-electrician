@@ -280,7 +280,7 @@ function mapCashReceiptRow(row: Record<string, unknown>): CashReceiptReport {
     id: String(row.id),
     organizationId: String(row.organization_id),
     siteId: row.site_id ? String(row.site_id) : null,
-    siteName: String(row.site_name),
+    siteName: row.site_name ? String(row.site_name) : '未指定工地',
     locationText: (row.location_text as string | null) ?? null,
     quotationId: row.quotation_id ? String(row.quotation_id) : null,
     receivedOn,
@@ -6388,7 +6388,7 @@ export const supabaseRepos = {
     let q = sb()
       .from('expense_reports')
       .select(
-        'id, organization_id, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
+        'id, organization_id, site_id, site_name, location_text, item, expense_category_id, spent_on, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
       )
     if (!isBossLike(actor)) q = q.eq('reported_by', actor.id)
     const { data, error } = await q.order('reported_at', { ascending: false })
@@ -6397,9 +6397,11 @@ export const supabaseRepos = {
       id: String(row.id),
       organizationId: String(row.organization_id),
       siteId: row.site_id ? String(row.site_id) : null,
-      siteName: String(row.site_name),
+      siteName: row.site_name ? String(row.site_name) : '未指定工地',
       locationText: (row.location_text as string | null) ?? null,
       item: String(row.item),
+      expenseCategoryId: row.expense_category_id ? String(row.expense_category_id) : null,
+      spentOn: String(row.spent_on || taipeiDateString(String(row.reported_at))),
       amount: Number(row.amount),
       note: (row.note as string | null) ?? null,
       receiptPhotoPath: (row.receipt_photo_path as string | null) ?? null,
@@ -6448,6 +6450,8 @@ export const supabaseRepos = {
     input: {
       siteId?: string | null
       item: string
+      expenseCategoryId?: string | null
+      spentOn?: string | null
       amount: number
       note?: string | null
       locationText?: string | null
@@ -6455,19 +6459,32 @@ export const supabaseRepos = {
       misc?: boolean
     },
   ): Promise<ExpenseReport> {
-    let target = resolveFieldCashTarget({
-      siteId: input.siteId,
-      locationText: input.locationText,
-      misc: input.misc,
-    })
-    if (!target.isMisc) {
-      const siteId = requireUuid(target.siteId, '工地')
+    let target: {
+      siteId: string | null
+      siteName: string | null
+      locationText: string | null
+      isMisc: boolean
+    } = {
+      siteId: null,
+      siteName: null,
+      locationText: input.locationText?.trim() || null,
+      isMisc: true,
+    }
+    if (input.siteId?.trim()) {
+      const siteId = requireUuid(input.siteId, '工地')
       const sites = await this.listSites(actor)
       const site = sites.find((s) => s.id === siteId)
       if (!site) throw new AppError('找不到工地／案件')
-      target = { ...target, siteId: site.id, siteName: site.name }
+      target = { siteId: site.id, siteName: site.name, locationText: input.locationText?.trim() || null, isMisc: false }
     }
     const amount = assertPositiveMoney(input.amount, '支出金額')
+    const spentOn =
+      (input.spentOn && /^\d{4}-\d{2}-\d{2}$/.test(input.spentOn)
+        ? input.spentOn
+        : null) || taipeiDateString()
+    const expenseCategoryId = input.expenseCategoryId?.trim()
+      ? requireUuid(input.expenseCategoryId, '支出分類')
+      : null
     const settings = await this.getOrgSpendSettings(actor)
     const needsReview = requiresBossReview(
       amount,
@@ -6481,6 +6498,8 @@ export const supabaseRepos = {
         site_name: target.siteName,
         location_text: target.locationText,
         item: assertExpenseItem(input.item),
+        expense_category_id: expenseCategoryId,
+        spent_on: spentOn,
         amount,
         note: input.note?.trim() || null,
         receipt_photo_path: input.receiptPhotoPath?.trim() || null,
@@ -6494,7 +6513,7 @@ export const supabaseRepos = {
           : `小額免審（門檻 NT$${settings.reportReviewThresholdNtd.toLocaleString()}）`,
       })
       .select(
-        'id, organization_id, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
+        'id, organization_id, site_id, site_name, location_text, item, expense_category_id, spent_on, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
       )
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法建立支出'))
@@ -6502,9 +6521,11 @@ export const supabaseRepos = {
       id: String(data.id),
       organizationId: String(data.organization_id),
       siteId: data.site_id ? String(data.site_id) : null,
-      siteName: String(data.site_name),
+      siteName: data.site_name ? String(data.site_name) : '未指定工地',
       locationText: (data.location_text as string | null) ?? null,
       item: String(data.item),
+      expenseCategoryId: data.expense_category_id ? String(data.expense_category_id) : null,
+      spentOn: String(data.spent_on || taipeiDateString(String(data.reported_at))),
       amount: Number(data.amount),
       note: (data.note as string | null) ?? null,
       receiptPhotoPath: (data.receipt_photo_path as string | null) ?? null,
@@ -6924,17 +6945,23 @@ export const supabaseRepos = {
       receivedOn?: string | null
     },
   ): Promise<CashReceiptReport> {
-    let target = resolveFieldCashTarget({
-      siteId: input.siteId,
-      locationText: input.locationText,
-      misc: input.misc,
-    })
-    if (!target.isMisc) {
-      const siteId = requireUuid(target.siteId, '工地')
+    let target: {
+      siteId: string | null
+      siteName: string | null
+      locationText: string | null
+      isMisc: boolean
+    } = {
+      siteId: null,
+      siteName: null,
+      locationText: input.locationText?.trim() || null,
+      isMisc: true,
+    }
+    if (input.siteId?.trim()) {
+      const siteId = requireUuid(input.siteId, '工地')
       const sites = await this.listSites(actor)
       const site = sites.find((s) => s.id === siteId)
       if (!site) throw new AppError('找不到工地／案件')
-      target = { ...target, siteId: site.id, siteName: site.name }
+      target = { siteId: site.id, siteName: site.name, locationText: input.locationText?.trim() || null, isMisc: false }
     }
     let quotationId: string | null = null
     if (input.quotationId?.trim()) {
