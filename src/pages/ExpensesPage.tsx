@@ -100,9 +100,6 @@ export function ExpensesPage() {
   const [filterSiteId, setFilterSiteId] = useState<string>('all')
   const [progressSiteId, setProgressSiteId] = useState('')
 
-  const expenseSelectedSite = expenseLocationChoice.startsWith('site:')
-    ? expenseLocationChoice.slice(5)
-    : ''
   const receiptSelectedSite = receiptLocationChoice.startsWith('site:')
     ? receiptLocationChoice.slice(5)
     : ''
