@@ -232,7 +232,15 @@ export function AccessPage() {
       const group =
         groups.find((g) => g.id === member.roleGroupId) ||
         groups.find((g) => g.name === member.roleGroupName) ||
-        BUILTIN_ROLE_GROUPS.find((g) => g.template === 'member')!
+        BUILTIN_ROLE_GROUPS.find(
+          (g) =>
+            g.template ===
+            (member.accessTemplate === 'owner'
+              ? 'owner'
+              : member.accessTemplate === 'admin'
+                ? 'admin'
+                : 'member'),
+        )!
       const fields = templateToAccessFields(group.template)
       const base = effectiveFeatures({
         role: member.role,
