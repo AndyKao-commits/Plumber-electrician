@@ -112,6 +112,21 @@ export function isBossLike(
 }
 
 /** Role passed into hasPermission / assertPermission. */
+export function roleLevelNameOf(
+  user:
+    | {
+        role: string
+        accessTemplate?: string | null
+      }
+    | null
+    | undefined,
+): '管理員' | '主管' | '師傅' {
+  if (!user) return '師傅'
+  if (isBossLike(user)) return '管理員'
+  if (user.accessTemplate === 'admin' || user.role === 'admin') return '主管'
+  return '師傅'
+}
+
 export function permissionRoleOf(user: {
   role: string
   accessTemplate?: string | null
