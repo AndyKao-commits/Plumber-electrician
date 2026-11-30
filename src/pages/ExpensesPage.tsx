@@ -1046,7 +1046,7 @@ export function ExpensesPage() {
       </section>
 
       <section className="panel stack">
-        <strong>{isBoss ? '代墊核銷（老闆）' : '我的代墊'}</strong>
+        <strong>{isBoss ? '代墊核銷' : '我的代墊'}</strong>
         {advances.length === 0 ? (
           <div className="empty">尚無代墊紀錄</div>
         ) : (
