@@ -5,7 +5,7 @@ import { useExpenseCategories } from '@/hooks/useExpenseCategories'
 import { useOrgSpendSettings } from '@/hooks/useOrgSpendSettings'
 import { useTemporaryLocations } from '@/hooks/useTemporaryLocations'
 import { useSites } from '@/hooks/useSites'
-import { selectOpenSites } from '@/domain/siteStatus'
+import { selectAccountingSites } from '@/domain/siteStatus'
 import { useUser } from '@/hooks/useUser'
 
 export function SettingsPage() {
@@ -20,7 +20,7 @@ export function SettingsPage() {
   } = useOrgSpendSettings(user)
   const isBoss = isBossLike(user)
   const { sites } = useSites()
-  const openSites = selectOpenSites(sites)
+  const openSites = selectAccountingSites(sites)
   const {
     categories,
     isLoading: categoriesLoading,
