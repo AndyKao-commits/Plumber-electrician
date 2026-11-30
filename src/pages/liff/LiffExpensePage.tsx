@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { LiffFrame } from '@/components/LiffFrame'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
+import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
 import { pickAutoQuoteId } from '@/domain/fieldFinance'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
+import { useTemporaryLocations } from '@/hooks/useTemporaryLocations'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
@@ -21,6 +23,12 @@ export function LiffExpensePage() {
   const { categories, isLoading: categoriesLoading, error: categoriesError } =
     useExpenseCategories(user)
   const {
+    temporaryLocations,
+    upsertTemporaryLocation,
+    isUpsertingTemporaryLocation,
+    upsertTemporaryLocationError,
+  } = useTemporaryLocations(user)
+  const {
     createExpense,
     isCreatingExpense,
     createExpenseError,
@@ -33,11 +41,11 @@ export function LiffExpensePage() {
   } = useFieldFinance(user?.id)
 
   const [kind, setKind] = useState<Kind>('expense')
-  const [siteId, setSiteId] = useState('')
+  const [locationChoice, setLocationChoice] = useState('')
+  const [newLocationName, setNewLocationName] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
-  const [locationText, setLocationText] = useState('')
   const [spentOn, setSpentOn] = useState(taipeiDateString())
   const [receivedOn, setReceivedOn] = useState(taipeiDateString())
   const [quotationId, setQuotationId] = useState('')
@@ -53,24 +61,66 @@ export function LiffExpensePage() {
         : createExpenseError
       : createReceiptError
   const selectedCategory = categories.find((x) => x.id === categoryId) ?? null
+  const selectedSiteId = locationChoice.startsWith('site:')
+    ? locationChoice.slice(5)
+    : ''
+
+  async function resolveLocationTarget() {
+    if (locationChoice.startsWith('site:')) {
+      return {
+        siteId: locationChoice.slice(5),
+        temporaryLocationId: null as string | null,
+        locationText: null as string | null,
+      }
+    }
+    if (locationChoice.startsWith('temp:')) {
+      const id = locationChoice.slice(5)
+      const location = temporaryLocations.find((x) => x.id === id)
+      return {
+        siteId: null as string | null,
+        temporaryLocationId: id,
+        locationText: location?.name ?? null,
+      }
+    }
+    if (locationChoice === 'new') {
+      const location = await upsertTemporaryLocation(newLocationName)
+      if (location.mergedIntoSiteId) {
+        return {
+          siteId: location.mergedIntoSiteId,
+          temporaryLocationId: null as string | null,
+          locationText: null as string | null,
+        }
+      }
+      return {
+        siteId: null as string | null,
+        temporaryLocationId: location.id,
+        locationText: location.name,
+      }
+    }
+    return {
+      siteId: null as string | null,
+      temporaryLocationId: null as string | null,
+      locationText: null as string | null,
+    }
+  }
 
   const siteQuotes = useMemo(() => {
-    if (!siteId) return []
+    if (!selectedSiteId) return []
     return (quotes ?? []).filter(
       (q) =>
-        q.projectId === siteId &&
+        q.projectId === selectedSiteId &&
         q.workflowStatus === 'accepted' &&
         !q.deletedAt,
     )
-  }, [quotes, siteId])
+  }, [quotes, selectedSiteId])
 
   useEffect(() => {
-    if (!siteId || kind !== 'receipt') {
+    if (!selectedSiteId || kind !== 'receipt') {
       setQuotationId('')
       return
     }
-    setQuotationId(pickAutoQuoteId(quotes ?? [], siteId) || '')
-  }, [siteId, kind, quotes])
+    setQuotationId(pickAutoQuoteId(quotes ?? [], selectedSiteId) || '')
+  }, [selectedSiteId, kind, quotes])
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -79,13 +129,15 @@ export function LiffExpensePage() {
     if (!Number.isFinite(n) || n <= 0) return
 
     const offline = !isBrowserOnline()
+    const target = await resolveLocationTarget()
     if (kind === 'expense') {
       if (!selectedCategory) return
       if (isAdvanceExpense) {
         await createAdvance({
-          siteId: siteId || null,
-          misc: !siteId,
-          locationText: locationText.trim() || null,
+          siteId: target.siteId,
+          temporaryLocationId: target.temporaryLocationId,
+          misc: !target.siteId,
+          locationText: target.locationText,
           item: selectedCategory.name,
           amount: n,
           note: note.trim() || null,
@@ -94,9 +146,10 @@ export function LiffExpensePage() {
         setDoneMsg(`已登記代墊 NT${n.toLocaleString()}`)
       } else {
         await createExpense({
-          siteId: siteId || null,
+          siteId: target.siteId,
+          temporaryLocationId: target.temporaryLocationId,
           misc: false,
-          locationText: locationText.trim() || null,
+          locationText: target.locationText,
           item: selectedCategory.name,
           expenseCategoryId: selectedCategory.id,
           spentOn,
@@ -112,13 +165,14 @@ export function LiffExpensePage() {
       }
     } else {
       await createReceipt({
-        siteId: siteId || null,
-        misc: false,
-        locationText: locationText.trim() || null,
+        siteId: target.siteId,
+        temporaryLocationId: target.temporaryLocationId,
+        misc: !target.siteId,
+        locationText: target.locationText,
         amount: n,
         sourceNote: note.trim() || null,
         receivedOn,
-        quotationId: siteId ? quotationId || null : null,
+        quotationId: target.siteId ? quotationId || null : null,
         proofFiles: files,
       })
       setDoneMsg(
@@ -134,7 +188,8 @@ export function LiffExpensePage() {
     }
     setAmount('')
     setNote('')
-    setLocationText('')
+    setLocationChoice('')
+    setNewLocationName('')
     setSpentOn(taipeiDateString())
     setReceivedOn(taipeiDateString())
     setFiles([])
@@ -214,25 +269,15 @@ export function LiffExpensePage() {
             </label>
           ) : null}
 
-          <div className="field">
-            <label htmlFor="liff-exp-site">工地／案件（選填）</label>
-            <select id="liff-exp-site" value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-              <option value="">不指定工地／案件</option>
-              {openSites.map((site) => (
-                <option key={site.id} value={site.id}>{site.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="liff-exp-loc">地點（選填）</label>
-            <input
-              id="liff-exp-loc"
-              value={locationText}
-              onChange={(e) => setLocationText(e.target.value)}
-              placeholder="例如：中油忠孝站、材料行"
-            />
-          </div>
+          <AccountingLocationPicker
+            sites={openSites}
+            temporaryLocations={temporaryLocations}
+            value={locationChoice}
+            onChange={setLocationChoice}
+            newLocationName={newLocationName}
+            onNewLocationNameChange={setNewLocationName}
+            disabled={isUpsertingTemporaryLocation}
+          />
 
           <div className="grid-2">
             <div className="field">
@@ -265,7 +310,7 @@ export function LiffExpensePage() {
             </div>
           </div>
 
-          {kind === 'receipt' && siteId ? (
+          {kind === 'receipt' && selectedSiteId ? (
             <div className="field">
               <label htmlFor="liff-exp-quote">關聯報價（選填）</label>
               <select
@@ -305,6 +350,11 @@ export function LiffExpensePage() {
             ) : null}
           </div>
 
+          {upsertTemporaryLocationError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(upsertTemporaryLocationError as Error).message}
+            </p>
+          ) : null}
           {err ? (
             <p style={{ color: 'var(--danger)', margin: 0 }}>{(err as Error).message}</p>
           ) : null}
@@ -312,7 +362,7 @@ export function LiffExpensePage() {
           <button
             type="submit"
             className="clock-btn in"
-            disabled={busy || (kind === 'expense' && (!categoryId || categoriesLoading))}
+            disabled={busy || isUpsertingTemporaryLocation || (kind === 'expense' && (!categoryId || categoriesLoading))}
           >
             {busy
               ? '送出中…'
