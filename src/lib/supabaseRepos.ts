@@ -970,7 +970,7 @@ function mapEmployeeAdvance(row: Record<string, unknown>): EmployeeAdvance {
     employeeId: String(row.employee_id),
     employeeName: String(row.employee_name),
     siteId: row.site_id ? String(row.site_id) : null,
-    siteName: String(row.site_name),
+    siteName: row.site_name ? String(row.site_name) : '未指定工地',
     locationText: (row.location_text as string | null) ?? null,
     item: String(row.item),
     amount: Number(row.amount),
