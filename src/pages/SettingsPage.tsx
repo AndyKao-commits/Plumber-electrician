@@ -53,6 +53,7 @@ export function SettingsPage() {
   const [newCategoryName, setNewCategoryName] = useState('')
   const [newCategoryIcon, setNewCategoryIcon] = useState('')
   const [temporaryMergeTargets, setTemporaryMergeTargets] = useState<Record<string, string>>({})
+  const [lineRichMenuKind, setLineRichMenuKind] = useState<'visitor' | 'staff' | 'admin_work' | 'admin_manage'>('visitor')
   const [lineRichMenuImage, setLineRichMenuImage] = useState<File | null>(null)
   const [lineRichMenuBusy, setLineRichMenuBusy] = useState(false)
   const [lineRichMenuResult, setLineRichMenuResult] = useState<string | null>(null)
@@ -102,13 +103,13 @@ export function SettingsPage() {
     await updateCategory({ id: other.id, sortOrder: current.sortOrder })
   }
 
-  async function createVisitorRichMenu() {
+  async function createLineRichMenu() {
     if (!supabase) {
       setLineRichMenuError('尚未設定 Supabase')
       return
     }
     if (!lineRichMenuImage) {
-      setLineRichMenuError('請先選擇訪客選單圖片')
+      setLineRichMenuError('請先選擇圖文選單圖片')
       return
     }
     if (!['image/png', 'image/jpeg'].includes(lineRichMenuImage.type)) {
@@ -119,6 +120,11 @@ export function SettingsPage() {
       setLineRichMenuError('圖片需小於等於 1 MB')
       return
     }
+
+    const expected =
+      lineRichMenuKind === 'visitor'
+        ? { width: 2500, height: 843 }
+        : { width: 2500, height: 1686 }
 
     const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
       const url = URL.createObjectURL(lineRichMenuImage)
@@ -137,9 +143,9 @@ export function SettingsPage() {
       return null
     })
     if (!dimensions) return
-    if (dimensions.width !== 2500 || dimensions.height !== 843) {
+    if (dimensions.width !== expected.width || dimensions.height !== expected.height) {
       setLineRichMenuError(
-        `圖片尺寸必須是 2500×843，目前是 ${dimensions.width}×${dimensions.height}`,
+        `圖片尺寸必須是 ${expected.width}×${expected.height}，目前是 ${dimensions.width}×${dimensions.height}`,
       )
       return
     }
@@ -149,6 +155,7 @@ export function SettingsPage() {
     setLineRichMenuResult(null)
     try {
       const form = new FormData()
+      form.append('kind', lineRichMenuKind)
       form.append('image', lineRichMenuImage)
 
       const { data, error } = await supabase.functions.invoke('line-rich-menu-admin', {
@@ -156,7 +163,7 @@ export function SettingsPage() {
       })
 
       if (error) {
-        let message = error.message || '建立訪客選單失敗'
+        let message = error.message || '建立 LINE 圖文選單失敗'
         const context = (error as { context?: Response }).context
         if (context && typeof context.json === 'function') {
           try {
@@ -171,16 +178,26 @@ export function SettingsPage() {
 
       const result = data as {
         richMenuId?: string
+        alias?: string | null
         message?: string
+        linkedUsers?: { attempted?: number; linked?: number }
       } | null
       if (!result?.richMenuId) throw new Error('LINE 未回傳 richMenuId')
 
-      setLineRichMenuResult(
-        `${result.message || '訪客圖文選單已建立'}\nRich Menu ID：${result.richMenuId}`,
-      )
+      const lines = [
+        result.message || 'LINE 圖文選單已建立',
+        `Rich Menu ID：${result.richMenuId}`,
+      ]
+      if (result.alias) lines.push(`Alias：${result.alias}`)
+      if (result.linkedUsers?.attempted) {
+        lines.push(
+          `已綁定人員同步：${result.linkedUsers.linked ?? 0}/${result.linkedUsers.attempted}`,
+        )
+      }
+      setLineRichMenuResult(lines.join('\n'))
     } catch (error) {
       setLineRichMenuError(
-        error instanceof Error ? error.message : '建立訪客選單失敗',
+        error instanceof Error ? error.message : '建立 LINE 圖文選單失敗',
       )
     } finally {
       setLineRichMenuBusy(false)
@@ -249,16 +266,38 @@ export function SettingsPage() {
 
       <section className="panel stack">
         <div>
-          <strong>LINE 訪客圖文選單</strong>
+          <strong>LINE 圖文選單管理</strong>
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            從手機選擇 2500×843 的訪客選單圖片後即可建立 Messaging API Rich Menu。
-            此步驟只會建立並上傳圖片，不會設成全體預設，因此不會蓋掉現有員工選單。
+            手機即可建立訪客、師傅／主管共用選單，以及管理員雙頁選單。
+            系統會自動儲存 Rich Menu ID；內部選單建立後也會同步目前已綁定的人員。
           </p>
         </div>
 
         <div className="field">
-          <label htmlFor="line-rich-menu-image">訪客選單圖片</label>
+          <label htmlFor="line-rich-menu-kind">選單類型</label>
+          <select
+            id="line-rich-menu-kind"
+            value={lineRichMenuKind}
+            onChange={(event) => {
+              setLineRichMenuKind(
+                event.target.value as 'visitor' | 'staff' | 'admin_work' | 'admin_manage',
+              )
+              setLineRichMenuImage(null)
+              setLineRichMenuResult(null)
+              setLineRichMenuError(null)
+            }}
+          >
+            <option value="visitor">訪客（三格）</option>
+            <option value="staff">師傅／主管共用工作選單</option>
+            <option value="admin_work">管理員・工作頁</option>
+            <option value="admin_manage">管理員・管理頁</option>
+          </select>
+        </div>
+
+        <div className="field">
+          <label htmlFor="line-rich-menu-image">圖文選單圖片</label>
           <input
+            key={lineRichMenuKind}
             id="line-rich-menu-image"
             type="file"
             accept="image/png,image/jpeg"
@@ -268,6 +307,11 @@ export function SettingsPage() {
               setLineRichMenuError(null)
             }}
           />
+          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+            {lineRichMenuKind === 'visitor'
+              ? '訪客版：2500×843，PNG/JPEG，1 MB 以下'
+              : '內部版：2500×1686，PNG/JPEG，1 MB 以下'}
+          </p>
           {lineRichMenuImage ? (
             <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
               已選擇：{lineRichMenuImage.name} ·{' '}
@@ -280,9 +324,9 @@ export function SettingsPage() {
           type="button"
           className="btn btn-steel"
           disabled={!lineRichMenuImage || lineRichMenuBusy}
-          onClick={() => void createVisitorRichMenu()}
+          onClick={() => void createLineRichMenu()}
         >
-          {lineRichMenuBusy ? '建立中…' : '建立訪客選單'}
+          {lineRichMenuBusy ? '建立中…' : '建立這張 LINE 選單'}
         </button>
 
         {lineRichMenuError ? (
