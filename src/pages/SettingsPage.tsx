@@ -120,6 +120,30 @@ export function SettingsPage() {
       return
     }
 
+    const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+      const url = URL.createObjectURL(lineRichMenuImage)
+      const image = new Image()
+      image.onload = () => {
+        resolve({ width: image.naturalWidth, height: image.naturalHeight })
+        URL.revokeObjectURL(url)
+      }
+      image.onerror = () => {
+        URL.revokeObjectURL(url)
+        reject(new Error('無法讀取圖片尺寸'))
+      }
+      image.src = url
+    }).catch((error) => {
+      setLineRichMenuError(error instanceof Error ? error.message : '無法讀取圖片')
+      return null
+    })
+    if (!dimensions) return
+    if (dimensions.width !== 2500 || dimensions.height !== 843) {
+      setLineRichMenuError(
+        `圖片尺寸必須是 2500×843，目前是 ${dimensions.width}×${dimensions.height}`,
+      )
+      return
+    }
+
     setLineRichMenuBusy(true)
     setLineRichMenuError(null)
     setLineRichMenuResult(null)
