@@ -451,6 +451,23 @@ Deno.serve(async (req) => {
     richMenuId,
   )
 
+  let isDefault = false
+  if (kind === 'visitor') {
+    const defaultResponse = await lineRequest(
+      lineToken,
+      `https://api.line.me/v2/bot/user/all/richmenu/${encodeURIComponent(richMenuId)}`,
+      { method: 'POST' },
+    )
+    if (!defaultResponse.ok) {
+      return json({
+        error: '訪客選單已建立，但設為預設失敗',
+        richMenuId,
+        detail: (await defaultResponse.text()).slice(0, 300),
+      }, 500)
+    }
+    isDefault = true
+  }
+
   await admin.from('audit_logs').insert({
     organization_id: actor.organization_id,
     actor_id: actor.id,
@@ -464,7 +481,7 @@ Deno.serve(async (req) => {
       name: spec.name,
       alias,
       linked_users: userLinks,
-      default: false,
+      default: isDefault,
     }),
   }).then(() => undefined, () => undefined)
 
@@ -475,10 +492,10 @@ Deno.serve(async (req) => {
     alias,
     linkedUsers: userLinks,
     name: spec.name,
-    isDefault: false,
+    isDefault,
     message:
       kind === 'visitor'
-        ? '訪客圖文選單已建立並上傳圖片，尚未設為預設。'
+        ? '訪客圖文選單已建立、上傳圖片，並已設為全體預設；已綁定內部人員仍維持各自的 per-user 選單。'
         : `${spec.name}已建立；已同步目前已綁定的對應內部人員。`,
   })
 })
