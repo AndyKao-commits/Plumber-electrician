@@ -4788,6 +4788,34 @@ export const supabaseRepos = {
 
   async bindLineUserId(lineUserId: string | null): Promise<AppUser> {
     const trimmed = lineUserId?.trim() || null
+
+    if (!trimmed) {
+      const { data, error } = await sb().functions.invoke('line-unbind', {
+        body: {},
+      })
+      const body = data as {
+        error?: string
+        detail?: string
+        user?: Parameters<typeof mapUser>[0]
+      } | null
+
+      if (error) {
+        const ctx = (error as { context?: Response }).context
+        if (ctx && typeof ctx.json === 'function') {
+          try {
+            const errBody = (await ctx.json()) as { error?: string; detail?: string }
+            throw new AppError(errBody.error || errBody.detail || '無法解除 LINE 綁定')
+          } catch (e) {
+            if (e instanceof AppError) throw e
+          }
+        }
+        throw new AppError(body?.error || '無法解除 LINE 綁定')
+      }
+
+      if (!body?.user) throw new AppError(body?.error || '無法解除 LINE 綁定')
+      return mapUser(body.user)
+    }
+
     const { data: authData, error: authError } = await sb().auth.getUser()
     if (authError) throw new AppError(toUserMessage(authError, '無法讀取登入狀態'))
     if (!authData.user) throw new AppError('尚未登入')
