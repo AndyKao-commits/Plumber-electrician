@@ -80,3 +80,33 @@ Vercel：`VITE_LIFF_ID={ID}`
 內部人員仍可在聊天室輸入「註冊」取得 LINE 綁定說明；完成綁定後再切換為對應的內部 Rich Menu。
 
 正式 Rich Menu JSON：`docs/line-visitor-rich-menu.json`
+
+
+### 建立訪客 Rich Menu（Messaging API）
+
+專案提供：
+`scripts/setup-line-visitor-rich-menu.sh`
+
+此腳本會依序：
+1. 驗證 `docs/line-visitor-rich-menu.json`
+2. 建立 API Rich Menu
+3. 上傳 PNG / JPEG 圖片
+4. 輸出 `richMenuId`
+
+預設**不會**把訪客選單設成全體 default，以免蓋掉既有員工選單。
+
+執行：
+
+```bash
+export LINE_CHANNEL_ACCESS_TOKEN='你的 Channel access token'
+chmod +x scripts/setup-line-visitor-rich-menu.sh
+./scripts/setup-line-visitor-rich-menu.sh "/完整路徑/訪客選單.png"
+```
+
+確認員工 per-user Rich Menu 已處理後，才可加上：
+
+```bash
+SET_DEFAULT=1 ./scripts/setup-line-visitor-rich-menu.sh "/完整路徑/訪客選單.png"
+```
+
+LINE 圖片限制：PNG/JPEG、寬 800–2500 px、高至少 250 px、寬高比至少 1.45、檔案最大 1 MB。
