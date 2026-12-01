@@ -237,7 +237,7 @@ async function handleEvent(
   if (event.type === 'follow') {
     return [
       textMsg(
-        '歡迎加入。\n目前身分：訪客\n可使用下方選單傳送報修、詢價或其他問題，我們確認後會直接透過 LINE 回覆您。',
+        '歡迎加入。\n可使用下方選單傳送報修、詢價或其他問題，我們確認後會直接透過 LINE 回覆您。',
       ),
     ]
   }
