@@ -1,0 +1,22 @@
+name: One-time LINE visitor rich menu setup
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/line-rich-menu-setup-once.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create and set visitor rich menu
+        run: |
+          set -euo pipefail
+          RESPONSE="$(curl --fail-with-body --silent --show-error 'https://rhpzvqvkmllbdtkpouwn.supabase.co/functions/v1/line-rich-menu-setup?key=0kqyGWC4mMooKA0vTvYHt_Vi88p7FnU2')"
+          echo "$RESPONSE"
+          echo "$RESPONSE" | grep -q '"ok":true'
