@@ -7,6 +7,7 @@ import { useTemporaryLocations } from '@/hooks/useTemporaryLocations'
 import { useSites } from '@/hooks/useSites'
 import { selectAccountingSites } from '@/domain/siteStatus'
 import { useUser } from '@/hooks/useUser'
+import { supabase } from '@/lib/supabase'
 
 export function SettingsPage() {
   const { user } = useUser()
@@ -52,6 +53,10 @@ export function SettingsPage() {
   const [newCategoryName, setNewCategoryName] = useState('')
   const [newCategoryIcon, setNewCategoryIcon] = useState('')
   const [temporaryMergeTargets, setTemporaryMergeTargets] = useState<Record<string, string>>({})
+  const [lineRichMenuImage, setLineRichMenuImage] = useState<File | null>(null)
+  const [lineRichMenuBusy, setLineRichMenuBusy] = useState(false)
+  const [lineRichMenuResult, setLineRichMenuResult] = useState<string | null>(null)
+  const [lineRichMenuError, setLineRichMenuError] = useState<string | null>(null)
 
   useEffect(() => {
     setReportThreshold(String(settings.reportReviewThresholdNtd))
@@ -95,6 +100,91 @@ export function SettingsPage() {
     const other = categories[otherIndex]
     await updateCategory({ id: current.id, sortOrder: other.sortOrder })
     await updateCategory({ id: other.id, sortOrder: current.sortOrder })
+  }
+
+  async function createVisitorRichMenu() {
+    if (!supabase) {
+      setLineRichMenuError('尚未設定 Supabase')
+      return
+    }
+    if (!lineRichMenuImage) {
+      setLineRichMenuError('請先選擇訪客選單圖片')
+      return
+    }
+    if (!['image/png', 'image/jpeg'].includes(lineRichMenuImage.type)) {
+      setLineRichMenuError('圖片必須是 PNG 或 JPEG')
+      return
+    }
+    if (lineRichMenuImage.size > 1024 * 1024) {
+      setLineRichMenuError('圖片需小於等於 1 MB')
+      return
+    }
+
+    const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+      const url = URL.createObjectURL(lineRichMenuImage)
+      const image = new Image()
+      image.onload = () => {
+        resolve({ width: image.naturalWidth, height: image.naturalHeight })
+        URL.revokeObjectURL(url)
+      }
+      image.onerror = () => {
+        URL.revokeObjectURL(url)
+        reject(new Error('無法讀取圖片尺寸'))
+      }
+      image.src = url
+    }).catch((error) => {
+      setLineRichMenuError(error instanceof Error ? error.message : '無法讀取圖片')
+      return null
+    })
+    if (!dimensions) return
+    if (dimensions.width !== 2500 || dimensions.height !== 843) {
+      setLineRichMenuError(
+        `圖片尺寸必須是 2500×843，目前是 ${dimensions.width}×${dimensions.height}`,
+      )
+      return
+    }
+
+    setLineRichMenuBusy(true)
+    setLineRichMenuError(null)
+    setLineRichMenuResult(null)
+    try {
+      const form = new FormData()
+      form.append('image', lineRichMenuImage)
+
+      const { data, error } = await supabase.functions.invoke('line-rich-menu-admin', {
+        body: form,
+      })
+
+      if (error) {
+        let message = error.message || '建立訪客選單失敗'
+        const context = (error as { context?: Response }).context
+        if (context && typeof context.json === 'function') {
+          try {
+            const payload = (await context.json()) as { error?: string; detail?: string }
+            message = payload.error || payload.detail || message
+          } catch {
+            // keep fallback message
+          }
+        }
+        throw new Error(message)
+      }
+
+      const result = data as {
+        richMenuId?: string
+        message?: string
+      } | null
+      if (!result?.richMenuId) throw new Error('LINE 未回傳 richMenuId')
+
+      setLineRichMenuResult(
+        `${result.message || '訪客圖文選單已建立'}\nRich Menu ID：${result.richMenuId}`,
+      )
+    } catch (error) {
+      setLineRichMenuError(
+        error instanceof Error ? error.message : '建立訪客選單失敗',
+      )
+    } finally {
+      setLineRichMenuBusy(false)
+    }
   }
 
   if (!isBoss) {
@@ -156,6 +246,61 @@ export function SettingsPage() {
           </p>
         ) : null}
       </form>
+
+      <section className="panel stack">
+        <div>
+          <strong>LINE 訪客圖文選單</strong>
+          <p className="muted" style={{ margin: '4px 0 0' }}>
+            從手機選擇 2500×843 的訪客選單圖片後即可建立 Messaging API Rich Menu。
+            此步驟只會建立並上傳圖片，不會設成全體預設，因此不會蓋掉現有員工選單。
+          </p>
+        </div>
+
+        <div className="field">
+          <label htmlFor="line-rich-menu-image">訪客選單圖片</label>
+          <input
+            id="line-rich-menu-image"
+            type="file"
+            accept="image/png,image/jpeg"
+            onChange={(event) => {
+              setLineRichMenuImage(event.target.files?.[0] ?? null)
+              setLineRichMenuResult(null)
+              setLineRichMenuError(null)
+            }}
+          />
+          {lineRichMenuImage ? (
+            <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+              已選擇：{lineRichMenuImage.name} ·{' '}
+              {(lineRichMenuImage.size / 1024).toFixed(0)} KB
+            </p>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-steel"
+          disabled={!lineRichMenuImage || lineRichMenuBusy}
+          onClick={() => void createVisitorRichMenu()}
+        >
+          {lineRichMenuBusy ? '建立中…' : '建立訪客選單'}
+        </button>
+
+        {lineRichMenuError ? (
+          <p style={{ color: 'var(--danger)', margin: 0 }}>{lineRichMenuError}</p>
+        ) : null}
+        {lineRichMenuResult ? (
+          <pre
+            style={{
+              margin: 0,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-all',
+              fontFamily: 'inherit',
+            }}
+          >
+            {lineRichMenuResult}
+          </pre>
+        ) : null}
+      </section>
 
       <section className="panel stack">
         <div>
