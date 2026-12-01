@@ -55,3 +55,28 @@ APP_BASE_URL=https://plumber-electrician-seven.vercel.app
 Endpoint：`https://plumber-electrician-seven.vercel.app/liff`  
 選單：`…/{ID}/attendance`、`…/location`、`…/expense`  
 Vercel：`VITE_LIFF_ID={ID}`
+
+
+---
+
+## 訪客圖文選單（定案）
+
+未綁定 LINE 帳號一律顯示為「訪客」。
+
+訪客不進網站、不查案件、不顯示案件編號；只透過 LINE 提出需求後等待人工回覆。
+
+版型：橫向小版 3 格（2500 × 843）
+
+| 按鈕 | Action | 預填文字 |
+|---|---|---|
+| 我要報修 | postback + openKeyboard | `時間：\n地點：\n維修內容：` |
+| 我要詢價 | postback + openKeyboard | `施工地點：\n需求內容：\n方便聯絡時間：` |
+| 其他詢問 | postback + openKeyboard | `我想詢問：` |
+
+三個 postback 只負責開啟鍵盤與填入文字，不回覆任何系統訊息。訪客實際送出文字後，Webhook 統一回覆：
+
+> 已收到您的訊息，我們確認後會直接透過 LINE 回覆您。
+
+內部人員仍可在聊天室輸入「註冊」取得 LINE 綁定說明；完成綁定後再切換為對應的內部 Rich Menu。
+
+正式 Rich Menu JSON：`docs/line-visitor-rich-menu.json`
