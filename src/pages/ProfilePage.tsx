@@ -40,6 +40,7 @@ export function ProfilePage() {
   const [showFallback, setShowFallback] = useState(false)
   const [lineLoginError, setLineLoginError] = useState<string | null>(null)
   const [lineFlash, setLineFlash] = useState<string | null>(null)
+  const [syncingLineMenu, setSyncingLineMenu] = useState(false)
   const lineUserId = lineDraft ?? user?.lineUserId ?? ''
   const lineLoginReady = isLineLoginConfigured()
 
@@ -166,6 +167,27 @@ export function ProfilePage() {
           {user.lineUserId ? (
             <div className="stack">
               <span className="badge ok">已綁定 LINE</span>
+              <button
+                className="btn btn-steel"
+                type="button"
+                disabled={syncingLineMenu}
+                onClick={() => {
+                  setLineLoginError(null)
+                  setLineFlash(null)
+                  setSyncingLineMenu(true)
+                  void supabaseRepos
+                    .syncLineRichMenu()
+                    .then((result) => setLineFlash(result.message))
+                    .catch((err) =>
+                      setLineLoginError(
+                        err instanceof Error ? err.message : '同步選單失敗',
+                      ),
+                    )
+                    .finally(() => setSyncingLineMenu(false))
+                }}
+              >
+                {syncingLineMenu ? '同步中…' : '同步 LINE 選單'}
+              </button>
               <button
                 className="btn btn-ghost"
                 type="button"
