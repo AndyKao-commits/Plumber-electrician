@@ -237,13 +237,15 @@ async function handleEvent(
   if (event.type === 'follow') {
     return [
       textMsg(
-        '歡迎加入工程管家。\n請用下方圖文選單操作。\n首次請到網站「個人中心」綁定 LINE。',
+        '歡迎加入。\n目前身分：訪客\n可使用下方選單傳送報修、詢價或其他問題，我們確認後會直接透過 LINE 回覆您。',
       ),
     ]
   }
 
   if (event.type === 'postback') {
-    return handlePostback(admin, lineToken, lineUserId, String(event.postback?.data ?? ''))
+    const postbackData = String(event.postback?.data ?? '')
+    if (isVisitorPrefillPostback(postbackData)) return []
+    return handlePostback(admin, lineToken, lineUserId, postbackData)
   }
 
   if (event.type !== 'message') return []
@@ -271,6 +273,12 @@ async function handleEvent(
     return [textMsg(await handleBind(admin, bindCode, lineUserId))]
   }
 
+  const profileLookup = await findProfile(admin, lineUserId)
+  if (!profileLookup) {
+    const visitorReply = handleVisitorText(text)
+    return visitorReply ? [textMsg(visitorReply)] : []
+  }
+
   // Quote cases: view-only (list / detail / export link) — no LINE editor
   if (/報價管理|報價案件|報價/.test(text) && !/採購/.test(text)) {
     const profile = await requireProfile(admin, lineUserId)
@@ -279,6 +287,36 @@ async function handleEvent(
   }
 
   return handleTextCommand(admin, lineUserId, text)
+}
+
+function isVisitorPrefillPostback(data: string): boolean {
+  const params = parsePostbackData(data)
+  return params.a === 'visitor_prefill'
+}
+
+function handleVisitorText(text: string): string | null {
+  const t = text.trim()
+  if (!t) return null
+
+  if (/^註冊$/.test(t)) {
+    return '內部人員請先登入工程管理系統，在「個人中心」完成 LINE 綁定。若已有綁定碼，也可以直接傳送「綁定 XXXXXX」。'
+  }
+
+  const isRepair =
+    /^時間[：:]/.test(t) &&
+    /(?:^|\n)地點[：:]/.test(t) &&
+    /(?:^|\n)維修內容[：:]/.test(t)
+  const isQuote =
+    /^施工地點[：:]/.test(t) &&
+    /(?:^|\n)需求內容[：:]/.test(t) &&
+    /(?:^|\n)方便聯絡時間[：:]/.test(t)
+  const isOther = /^我想詢問[：:]/.test(t)
+
+  if (isRepair || isQuote || isOther) {
+    return '已收到您的訊息，我們確認後會直接透過 LINE 回覆您。'
+  }
+
+  return null
 }
 
 async function handleTextCommand(
@@ -1471,12 +1509,11 @@ function summarizeDraft(draft: DraftRow): { filled: string; pending: string } {
   }
 }
 
-async function requireProfile(
+async function findProfile(
   admin: Sb | null,
   lineUserId: string,
-): Promise<Profile | { error: string }> {
-  if (!admin) return { error: '伺服器尚未設定資料庫。' }
-  if (!lineUserId) return { error: '讀不到你的 LINE User ID。' }
+): Promise<Profile | null> {
+  if (!admin || !lineUserId) return null
   const { data, error } = await admin
     .from('profiles')
     .select('id, organization_id, name, line_user_id, role, access_template')
@@ -1484,8 +1521,18 @@ async function requireProfile(
     .maybeSingle()
   if (error) {
     console.warn('[line-webhook] profile lookup failed', error.message)
-    return { error: '查詢帳號時出錯。' }
+    return null
   }
+  return data ? (data as Profile) : null
+}
+
+async function requireProfile(
+  admin: Sb | null,
+  lineUserId: string,
+): Promise<Profile | { error: string }> {
+  if (!admin) return { error: '伺服器尚未設定資料庫。' }
+  if (!lineUserId) return { error: '讀不到你的 LINE User ID。' }
+  const data = await findProfile(admin, lineUserId)
   if (!data) {
     return {
       error: '尚未綁定。請先到工程管家「個人中心」按「用 LINE 綁定」。',
