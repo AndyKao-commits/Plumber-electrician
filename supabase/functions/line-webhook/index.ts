@@ -270,7 +270,7 @@ async function handleEvent(
 
   const bindCode = extractBindCode(text)
   if (bindCode) {
-    return [textMsg(await handleBind(admin, bindCode, lineUserId))]
+    return [textMsg(await handleBind(admin, lineToken, bindCode, lineUserId))]
   }
 
   const profileLookup = await findProfile(admin, lineUserId)
@@ -2122,6 +2122,7 @@ function extractBindCode(text: string): string | null {
 
 async function handleBind(
   admin: Sb | null,
+  lineToken: string,
   code: string,
   lineUserId: string,
 ): Promise<string> {
@@ -2152,7 +2153,104 @@ async function handleBind(
   }
 
   const name = result.name ? `，${result.name}` : ''
-  return `綁定成功${name}！可用圖文選單操作上傳照片與待辦。`
+  const profile = await findProfile(admin, lineUserId)
+  if (!profile) {
+    return `綁定成功${name}！帳號已連結；圖文選單會在設定完成後自動切換。`
+  }
+
+  const menu = await syncRichMenuForProfile(admin, lineToken, profile, lineUserId)
+  if (menu.linked) {
+    return `綁定成功${name}！已切換為${menu.label}圖文選單。`
+  }
+
+  console.warn('[line-webhook] rich menu not linked after bind', menu.reason)
+  return `綁定成功${name}！帳號已連結；圖文選單尚未完成設定，稍後會自動套用。`
+}
+
+type OrgRichMenuConfig = {
+  line_visitor_rich_menu_id: string | null
+  line_staff_rich_menu_id: string | null
+  line_admin_work_rich_menu_id: string | null
+  line_admin_manage_rich_menu_id: string | null
+  line_admin_work_alias_id: string | null
+  line_admin_manage_alias_id: string | null
+}
+
+function isAdminProfile(profile: Profile): boolean {
+  return (
+    profile.role === 'boss' ||
+    profile.role === 'owner' ||
+    profile.access_template === 'owner'
+  )
+}
+
+async function getOrgRichMenuConfig(
+  admin: Sb,
+  organizationId: string,
+): Promise<OrgRichMenuConfig | null> {
+  const { data, error } = await admin
+    .from('org_spend_settings')
+    .select(
+      'line_visitor_rich_menu_id, line_staff_rich_menu_id, line_admin_work_rich_menu_id, line_admin_manage_rich_menu_id, line_admin_work_alias_id, line_admin_manage_alias_id',
+    )
+    .eq('organization_id', organizationId)
+    .maybeSingle()
+
+  if (error) {
+    console.warn('[line-webhook] rich menu config lookup failed', error.message)
+    return null
+  }
+  return (data as OrgRichMenuConfig | null) ?? null
+}
+
+async function linkRichMenuToUser(
+  lineToken: string,
+  lineUserId: string,
+  richMenuId: string,
+): Promise<{ ok: boolean; detail?: string }> {
+  const response = await fetch(
+    `https://api.line.me/v2/bot/user/${encodeURIComponent(lineUserId)}/richmenu/${encodeURIComponent(richMenuId)}`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${lineToken}` },
+    },
+  )
+  if (response.ok) return { ok: true }
+  return {
+    ok: false,
+    detail: (await response.text()).slice(0, 300),
+  }
+}
+
+async function syncRichMenuForProfile(
+  admin: Sb,
+  lineToken: string,
+  profile: Profile,
+  lineUserId: string,
+): Promise<{ linked: boolean; label: string; reason?: string }> {
+  const config = await getOrgRichMenuConfig(admin, profile.organization_id)
+  const adminProfile = isAdminProfile(profile)
+  const richMenuId = adminProfile
+    ? config?.line_admin_work_rich_menu_id
+    : config?.line_staff_rich_menu_id
+  const label = adminProfile ? '管理員' : '工作'
+
+  if (!richMenuId) {
+    return {
+      linked: false,
+      label,
+      reason: adminProfile
+        ? 'admin work rich menu not configured'
+        : 'staff rich menu not configured',
+    }
+  }
+
+  const linked = await linkRichMenuToUser(lineToken, lineUserId, richMenuId)
+  return {
+    linked: linked.ok,
+    label,
+    reason: linked.ok ? undefined : linked.detail || 'LINE API link failed',
+  }
 }
 
 // ----- Location footprints (到點打卡／足跡) -----

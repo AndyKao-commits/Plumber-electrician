@@ -80,3 +80,29 @@ Vercel：`VITE_LIFF_ID={ID}`
 內部人員仍可在聊天室輸入「註冊」取得 LINE 綁定說明；完成綁定後再切換為對應的內部 Rich Menu。
 
 正式 Rich Menu JSON：`docs/line-visitor-rich-menu.json`
+
+
+---
+
+## 角色選單路由（2026-12-01 定案）
+
+LINE 身分與 Rich Menu：
+
+| 身分 | Rich Menu |
+|---|---|
+| 未綁定訪客 | 訪客三格選單（Messaging API default） |
+| 師傅 | 共用工作選單（per-user） |
+| 主管 | 與師傅共用工作選單（per-user） |
+| 管理員 | 管理員工作頁（per-user）＋管理頁雙頁切換 |
+
+管理員雙頁使用 LINE Rich Menu Alias + `richmenuswitch`：
+- `admin_work` → 管理員工作頁
+- `admin_manage` → 管理員管理頁
+
+權限仍由網站／後端驗證；Rich Menu 只作為入口，不作為權限判斷。
+
+綁定成功時，Webhook 會依 profile：
+- `boss / owner / access_template=owner` → 管理員工作頁
+- 其餘已綁定內部人員（包含主管、師傅）→ 共用工作選單
+
+若對應 Rich Menu 尚未設定，LINE 綁定本身仍成功，不會因選單設定缺失而阻擋帳號綁定。
