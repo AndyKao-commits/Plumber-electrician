@@ -245,6 +245,7 @@ async function handleEvent(
   if (event.type === 'postback') {
     const postbackData = String(event.postback?.data ?? '')
     if (isVisitorPrefillPostback(postbackData)) return []
+    if (isRichMenuSwitchPostback(postbackData)) return []
     return handlePostback(admin, lineToken, lineUserId, postbackData)
   }
 
@@ -292,6 +293,11 @@ async function handleEvent(
 function isVisitorPrefillPostback(data: string): boolean {
   const params = parsePostbackData(data)
   return params.a === 'visitor_prefill'
+}
+
+function isRichMenuSwitchPostback(data: string): boolean {
+  const params = parsePostbackData(data)
+  return params.richmenu === 'admin_work' || params.richmenu === 'admin_manage'
 }
 
 function handleVisitorText(text: string): string | null {
