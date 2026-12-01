@@ -16,7 +16,10 @@ jobs:
     steps:
       - name: Create and set visitor rich menu
         run: |
-          set -euo pipefail
-          RESPONSE="$(curl --fail-with-body --silent --show-error 'https://rhpzvqvkmllbdtkpouwn.supabase.co/functions/v1/line-rich-menu-setup?key=0kqyGWC4mMooKA0vTvYHt_Vi88p7FnU2')"
-          echo "$RESPONSE"
-          echo "$RESPONSE" | grep -q '"ok":true'
+          set -u
+          TMP="$(mktemp)"
+          HTTP="$(curl --silent --show-error --output "$TMP" --write-out '%{http_code}' 'https://rhpzvqvkmllbdtkpouwn.supabase.co/functions/v1/line-rich-menu-setup?key=0kqyGWC4mMooKA0vTvYHt_Vi88p7FnU2')"
+          cat "$TMP"
+          echo
+          echo "HTTP_STATUS=$HTTP"
+          grep -q '"ok":true' "$TMP"
