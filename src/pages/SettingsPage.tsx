@@ -269,7 +269,8 @@ export function SettingsPage() {
           <strong>LINE 圖文選單管理</strong>
           <p className="muted" style={{ margin: '4px 0 0' }}>
             手機即可建立訪客、師傅／主管共用選單，以及管理員雙頁選單。
-            系統會自動儲存 Rich Menu ID；內部選單建立後也會同步目前已綁定的人員。
+            系統會自動儲存 Rich Menu ID；內部選單建立後會同步目前已綁定的人員。
+            訪客選單建立成功後會自動設為 LINE 全體預設，已綁定內部人員不受影響。
           </p>
         </div>
 
