@@ -4786,6 +4786,39 @@ export const supabaseRepos = {
     }
   },
 
+  async syncLineRichMenu(): Promise<{ message: string; richMenuId: string }> {
+    const { data, error } = await sb().functions.invoke('line-sync-rich-menu', {
+      body: {},
+    })
+    const body = data as {
+      error?: string
+      detail?: string
+      message?: string
+      richMenuId?: string
+    } | null
+    if (error) {
+      const ctx = (error as { context?: Response }).context
+      if (ctx && typeof ctx.json === 'function') {
+        try {
+          const errBody = (await ctx.json()) as { error?: string; detail?: string }
+          throw new AppError(
+            errBody.error || errBody.detail || '無法同步 LINE 圖文選單',
+          )
+        } catch (e) {
+          if (e instanceof AppError) throw e
+        }
+      }
+      throw new AppError(body?.error || '無法同步 LINE 圖文選單')
+    }
+    if (!body?.richMenuId) {
+      throw new AppError(body?.error || 'LINE 圖文選單同步失敗')
+    }
+    return {
+      message: body.message || 'LINE 圖文選單已同步',
+      richMenuId: body.richMenuId,
+    }
+  },
+
   async bindLineUserId(lineUserId: string | null): Promise<AppUser> {
     const trimmed = lineUserId?.trim() || null
 
@@ -4829,6 +4862,13 @@ export const supabaseRepos = {
       )
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法更新 LINE 綁定'))
+
+    try {
+      await this.syncLineRichMenu()
+    } catch (syncError) {
+      console.warn('[line-bind] rich menu sync failed', syncError)
+    }
+
     return mapUser(data)
   },
 
