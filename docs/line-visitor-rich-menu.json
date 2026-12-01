@@ -1,0 +1,56 @@
+{
+  "size": {
+    "width": 2500,
+    "height": 843
+  },
+  "selected": true,
+  "name": "訪客",
+  "chatBarText": "訪客服務",
+  "areas": [
+    {
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 833,
+        "height": 843
+      },
+      "action": {
+        "type": "postback",
+        "label": "我要報修",
+        "data": "a=visitor_prefill&t=repair",
+        "inputOption": "openKeyboard",
+        "fillInText": "時間：\n地點：\n維修內容："
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 0,
+        "width": 834,
+        "height": 843
+      },
+      "action": {
+        "type": "postback",
+        "label": "我要詢價",
+        "data": "a=visitor_prefill&t=quote",
+        "inputOption": "openKeyboard",
+        "fillInText": "施工地點：\n需求內容：\n方便聯絡時間："
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 0,
+        "width": 833,
+        "height": 843
+      },
+      "action": {
+        "type": "postback",
+        "label": "其他詢問",
+        "data": "a=visitor_prefill&t=other",
+        "inputOption": "openKeyboard",
+        "fillInText": "我想詢問："
+      }
+    }
+  ]
+}
