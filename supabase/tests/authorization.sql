@@ -206,7 +206,67 @@ begin
  if not exists(select 1 from public.billing_documents where id=d and status='void' and voided_by=auth.uid() and voided_at is not null) then raise exception 'direct void metadata missing'; end if;
  if not exists(select 1 from public.billing_milestones where id=m and status='planned') then raise exception 'direct void did not reopen milestone'; end if;
 
+ -- Create an independent issued document with only an advance application.
+ insert into public.billing_documents(organization_id,quotation_id,milestone_id,document_number,title,tax_mode,status,amount_after_tax,created_by)
+ values(public.current_user_org_id(),q,m,'CI-DOC-4','CI advance allocation','exclusive','issued',1200,auth.uid()) returning id into d;
+ insert into public.customer_advances(organization_id,quotation_id,advance_number,amount,remaining_amount,created_by)
+ values(public.current_user_org_id(),q,'CI-ADV-1',300,0,auth.uid()) returning id into p;
+ insert into public.advance_applications(organization_id,advance_id,billing_document_id,amount,created_by)
+ values(public.current_user_org_id(),p,d,300,auth.uid());
+ begin
+  perform public.manage_billing_record(q,d,'void_document');
+  raise exception 'advance-backed RPC void allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%已有收款或預收抵充關聯%' then raise; end if;
+ end;
+ begin
+  update public.billing_documents set status='void' where id=d;
+  raise exception 'advance-backed direct void allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%已有收款或預收抵充關聯%' then raise; end if;
+ end;
+ if not exists(select 1 from public.billing_documents where id=d and status='issued') then raise exception 'advance-backed document modified'; end if;
 end $billing$;
+-- Storage metadata operations as actual authenticated roles.
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+do $storage_test$
+declare own_path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg';
+ other_path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000002/receipt-ci.jpg';
+begin
+ insert into storage.objects(bucket_id,name) values('site-photos',own_path);
+ if not exists(select 1 from storage.objects where bucket_id='site-photos' and name=own_path) then raise exception 'own storage object invisible'; end if;
+ begin
+  insert into storage.objects(bucket_id,name) values('site-photos',other_path);
+  raise exception 'other user storage insert allowed';
+ exception when insufficient_privilege then null;
+ end;
+ delete from storage.objects where bucket_id='site-photos' and name=own_path;
+ if not found then raise exception 'unlinked own storage cleanup blocked'; end if;
+ insert into storage.objects(bucket_id,name) values('site-photos',own_path);
+ insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status)
+ values(public.current_user_org_id(),auth.uid(),'c0000000-0000-4000-8000-000000000001',own_path,'app-receipt','linked');
+ insert into public.expense_reports(organization_id,site_id,site_name,item,amount,receipt_photo_path,status,reported_by,reported_by_name)
+ values(public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI site A','CI linked receipt',50,own_path,'pending_review',auth.uid(),'CI worker');
+ delete from storage.objects where bucket_id='site-photos' and name=own_path;
+ if found then raise exception 'linked evidence deletion allowed'; end if;
+end $storage_test$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000002',true);
+do $storage_test$
+begin
+ if exists(select 1 from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg') then raise exception 'other staff receipt visible'; end if;
+end $storage_test$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $storage_test$
+begin
+ if not exists(select 1 from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg') then raise exception 'manager receipt read blocked'; end if;
+ delete from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg';
+ if found then raise exception 'manager deleted linked evidence'; end if;
+end $storage_test$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005',true);
+do $storage_test$
+begin
+ if exists(select 1 from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg') then raise exception 'cross-org storage read allowed'; end if;
+end $storage_test$;
 reset role;
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
