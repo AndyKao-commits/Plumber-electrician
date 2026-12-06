@@ -1711,10 +1711,11 @@ async function deletePhotoBatch(
   }
 
   const ids = list.map((r) => String(r.id))
-  const { error: delError } = await admin
+  const { data: deletedRows, error: delError } = await admin
     .from('photo_uploads')
     .delete()
     .in('id', ids)
+    .select('id')
   if (delError) {
     console.warn('[line-webhook] photo row delete failed', delError.message)
     return {
@@ -1723,7 +1724,8 @@ async function deletePhotoBatch(
       error: '照片資料刪除失敗，請再按一次「取消上傳」重試',
     }
   }
-  return { deleted: ids.length, failed: 0 }
+  const deleted = deletedRows?.length ?? 0
+  return { deleted, failed: ids.length - deleted, ...(deleted !== ids.length ? { error: '部分照片紀錄未刪除，請再試一次' } : {}) }
 }
 
 async function cleanupDraftMedia(
@@ -1757,7 +1759,11 @@ async function cleanupDraftMedia(
       console.warn('[line-webhook] receipt cleanup failed', storageError.message)
       return { ok: false, message: '收據照片刪除失敗，請再取消一次重試' }
     }
-    await admin.from('photo_uploads').delete().in('storage_path', paths)
+    const { error: deleteError } = await admin.from('photo_uploads').delete().in('storage_path', paths)
+    if (deleteError) {
+      console.warn('[line-webhook] receipt metadata cleanup failed', deleteError.message)
+      return { ok: false, message: '收據資料清理失敗，請再取消一次重試' }
+    }
     return { ok: true }
   }
   return { ok: true }
@@ -1864,6 +1870,11 @@ async function storeLineImage(
     })
     if (insertError) {
       console.warn('[line-webhook] insert failed', insertError.message)
+      const { error: cleanupError } = await admin.storage.from('site-photos').remove([path])
+      if (cleanupError) {
+        console.warn('[line-webhook] failed upload cleanup failed', cleanupError.message)
+        return { ok: false, error: '收圖資料寫入失敗，且暫存檔清理失敗，請聯絡管理員。' }
+      }
       return { ok: false, error: '收圖失敗：寫入資料庫失敗。草稿仍保留，可再傳一次。' }
     }
     return { ok: true, path }
