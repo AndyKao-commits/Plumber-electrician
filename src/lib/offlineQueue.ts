@@ -1,6 +1,4 @@
 import {
-  hashRequestPayload,
-  isOfflineAllowed,
   type OfflineAllowedOp,
 } from '@/domain/offlineOps'
 
@@ -56,38 +54,8 @@ export function enqueueOfflineOp(input: {
   payload: Record<string, unknown>
   clientOperationId?: string
 }): OfflineQueueItem {
-  if (!isOfflineAllowed(input.operationType)) {
-    throw new Error('此操作不可離線佇列')
-  }
-  const clientOperationId = input.clientOperationId ?? crypto.randomUUID()
-  const requestHash = hashRequestPayload({
-    type: input.operationType,
-    payload: input.payload,
-  })
-  const now = new Date().toISOString()
-  const all = readAll()
-  const existing = all.find((i) => i.clientOperationId === clientOperationId)
-  if (existing) {
-    if (existing.requestHash !== requestHash) {
-      throw new Error('相同操作識別碼對應不同內容（IDEMPOTENCY_KEY_REUSED）')
-    }
-    return existing
-  }
-  const item: OfflineQueueItem = {
-    clientOperationId,
-    operationType: input.operationType,
-    payload: input.payload,
-    requestHash,
-    status: 'pending',
-    attempts: 0,
-    lastError: null,
-    serverResourceId: null,
-    createdAt: now,
-    updatedAt: now,
-  }
-  all.push(item)
-  writeAll(all)
-  return item
+  void input
+  throw new Error('目前不支援離線操作，請重新連線後再試')
 }
 
 export function updateOfflineQueueItem(
