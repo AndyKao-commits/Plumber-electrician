@@ -6,6 +6,14 @@ unset PGSERVICE PGSERVICEFILE PGHOSTADDR DATABASE_URL
 cd "$(dirname "$0")/../.."
 run() { echo "::group::$1"; psql -X -v ON_ERROR_STOP=1 -f "$1"; echo "::endgroup::"; }
 # The combined installer contains the core schema and a number of historical patches.
+# The legacy installer references quotation_items before its formal-security patch.
+# Build core tables, install the helper functions, then run the quotation dependencies.
+run supabase/schema.sql
+# Extract only the existing helper definitions, not the later trigger loop.
+awk '/^create or replace function public.current_user_org_id\(\)/{emit=1} /^create or replace function public.protect_profile_privileged_columns\(\)/{emit=0} emit' supabase/apply.sql > /tmp/engineering-ci-helpers.sql
+run /tmp/engineering-ci-helpers.sql
+run supabase/migrations/20261111_quotation_items.sql
+run supabase/migrations/20261111_quote_case_export.sql
 run supabase/apply.sql
 # Explicit ordering for remaining historical dependencies; do not replay old patches blindly.
 for name in \
