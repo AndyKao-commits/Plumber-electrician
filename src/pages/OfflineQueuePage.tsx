@@ -11,6 +11,7 @@ const STATUS_LABEL: Record<string, string> = {
   synced: '已同步',
   failed: '失敗',
   conflict: '衝突',
+  correction_submitted: '已提出更正申請（待審核）',
 }
 
 export function OfflineQueuePage() {
@@ -76,7 +77,8 @@ export function OfflineQueuePage() {
                     })()}</p>
                     <p>班次：{typeof item.payload.attendanceId === 'string' ? (item.payload.attendanceId.startsWith('pending-') ? '尚未正式登錄的班次' : item.payload.attendanceId) : '新班次'}</p>
                     {typeof item.payload.siteId === 'string' ? <p>工地：{sites.find(site => site.id === item.payload.siteId)?.name ?? '無法確認工地'}</p> : null}
-                    {item.status !== 'synced' ? <Link className="btn btn-secondary" to={'/attendance?offlineDraft=' + encodeURIComponent(item.clientOperationId)}>檢視並申請更正</Link> : null}
+                    {item.status === 'correction_submitted' ? <Link className="btn btn-secondary" to="/attendance">查看補打卡紀錄</Link> : null}
+                    {item.status !== 'synced' && item.status !== 'correction_submitted' && item.status !== 'syncing' ? <Link className="btn btn-secondary" to={'/attendance?offlineDraft=' + encodeURIComponent(item.clientOperationId)}>檢視並申請更正</Link> : null}
                   </div>
                 ) : null}
                 {item.lastError ? (
