@@ -275,6 +275,10 @@ declare own_path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-400
 begin
  insert into storage.objects(bucket_id,name) values('site-photos',own_path);
  if not exists(select 1 from storage.objects where bucket_id='site-photos' and name=own_path) then raise exception 'own storage object invisible'; end if;
+ update storage.objects set name=own_path||'.renamed' where bucket_id='site-photos' and name=own_path;
+ if found then raise exception 'worker storage rename allowed'; end if;
+ if not exists(select 1 from storage.objects where bucket_id='site-photos' and name=own_path) then raise exception 'storage original object missing'; end if;
+
  begin
   insert into storage.objects(bucket_id,name) values('site-photos',other_path);
   raise exception 'other user storage insert allowed';
@@ -299,6 +303,9 @@ select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001'
 do $storage_test$
 begin
  if not exists(select 1 from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg') then raise exception 'manager receipt read blocked'; end if;
+ update storage.objects set name=name||'.renamed' where bucket_id='site-photos' and name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg';
+ if found then raise exception 'manager evidence rename allowed'; end if;
+
  delete from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg';
  if found then raise exception 'manager deleted linked evidence'; end if;
 end $storage_test$;
