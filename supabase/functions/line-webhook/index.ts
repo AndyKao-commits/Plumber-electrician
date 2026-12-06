@@ -2426,6 +2426,7 @@ async function handleLocationMessage(
   }
 
   const open = await getOpenAttendance(admin, profile.id)
+  if (!open) return [textMsg('請先上班打卡，再紀錄施工地點。')]
   const label = loc.title || loc.address || '目前位置'
   const now = new Date().toISOString()
   const { error } = await admin.from('location_checkins').insert({
@@ -2442,7 +2443,11 @@ async function handleLocationMessage(
   })
   if (error) {
     console.warn('[line-webhook] location insert failed', error.message)
-    return [textMsg('地點紀錄失敗，請稍後再試。')]
+    if (error.message.includes('短時間內已有相同定位紀錄')) {
+      await finalizeDraft(admin, draft.id, 'completed')
+      return [textMsg('已保留先前的定位紀錄，無須重複登錄。')]
+    }
+    return [textMsg('地點紀錄失敗，請確認目前已上班後再試。')]
   }
 
   await finalizeDraft(admin, draft.id, 'completed')
@@ -2500,6 +2505,7 @@ async function saveLocationBySite(
   if (!site) return [textMsg('找不到該工地，請重新選擇。')]
 
   const open = await getOpenAttendance(admin, profile.id)
+  if (!open) return [textMsg('請先上班打卡，再紀錄施工地點。')]
   const now = new Date().toISOString()
   const { error } = await admin.from('location_checkins').insert({
     organization_id: profile.organization_id,
