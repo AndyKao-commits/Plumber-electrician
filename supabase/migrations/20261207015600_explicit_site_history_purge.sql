@@ -128,6 +128,32 @@ begin
    where e.site_id=p_site and a.site_id is not null and a.site_id<>p_site) then
    v_conflict:='代墊同時關聯其他工地，請先檢查';
  end if;
+ if exists(select 1 from public.payment_allocations a
+   join public.customer_payments p on p.id=a.payment_id
+   join public.billing_documents b on b.id=a.billing_document_id
+   join public.quotations qp on qp.id=p.quotation_id
+   join public.quotations qb on qb.id=b.quotation_id
+   where (qp.project_id=p_site and qb.project_id is distinct from p_site)
+      or (qb.project_id=p_site and qp.project_id is distinct from p_site)) then
+   v_conflict:='收款分配同時關聯其他工地，請先檢查';
+ end if;
+ if exists(select 1 from public.advance_applications a
+   join public.customer_advances c on c.id=a.advance_id
+   join public.billing_documents b on b.id=a.billing_document_id
+   join public.quotations qc on qc.id=c.quotation_id
+   join public.quotations qb on qb.id=b.quotation_id
+   where (qc.project_id=p_site and qb.project_id is distinct from p_site)
+      or (qb.project_id=p_site and qc.project_id is distinct from p_site)) then
+   v_conflict:='預收抵充同時關聯其他工地，請先檢查';
+ end if;
+ if exists(select 1 from public.employee_advances a join public.expense_reports e on e.id=a.expense_report_id
+   where a.site_id=p_site and e.site_id is distinct from p_site) then
+   v_conflict:='代墊核銷同時關聯其他工地，請先檢查';
+ end if;
+ if exists(select 1 from public.location_checkins l join public.attendance a on a.id=l.attendance_id
+   where a.site_id=p_site and l.site_id is not null and l.site_id<>p_site) then
+   v_conflict:='地點紀錄同時關聯其他工地，請先檢查';
+ end if;
  if exists(select 1 from public.temporary_locations t where t.merged_into_site_id=p_site and (
    exists(select 1 from public.expense_reports e where e.temporary_location_id=t.id and e.site_id is distinct from p_site)
    or exists(select 1 from public.cash_receipt_reports c where c.temporary_location_id=t.id and c.site_id is distinct from p_site)
