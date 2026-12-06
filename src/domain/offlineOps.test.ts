@@ -1,20 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  assertOfflineOpenShift,
   assertOnlineForOp,
   hashRequestPayload,
   isOfflineAllowed,
   requiresOnline,
 } from './offlineOps'
 import {
-  claimNextPending,
-  isOfflineItemOwnedBy,
-  markAttendanceCorrectionSubmitted,
   enqueueOfflineOp,
   listOfflineQueue,
-  pendingOfflineCount,
-  updateOfflineQueueItem,
 } from '@/lib/offlineQueue'
+import { flushOfflineQueue, startOfflineSyncListeners } from '@/lib/offlineSync'
 
 function installMemoryLocalStorage() {
   const store = new Map<string, string>()
@@ -74,95 +69,18 @@ describe('INT-10 冪等 hash', () => {
   })
 })
 
-describe('本機離線佇列', () => {
-  it('enqueue 去重：同 clientOperationId 同內容回傳既有', () => {
-    const id = '11111111-1111-1111-1111-111111111111'
-    const first = enqueueOfflineOp({
-      clientOperationId: id,
-      operationType: 'manual_todo',
-      payload: { title: 'A' },
-    })
-    const second = enqueueOfflineOp({
-      clientOperationId: id,
-      operationType: 'manual_todo',
-      payload: { title: 'A' },
-    })
-    expect(second.clientOperationId).toBe(first.clientOperationId)
-    expect(listOfflineQueue()).toHaveLength(1)
-    expect(pendingOfflineCount()).toBe(1)
+describe('停用離線操作及保留歷史資料', () => {
+  it.each(['construction_report','manual_todo','attendance_clock_in','attendance_clock_out','attendance_assign_site','location_checkin','expense_report','cash_receipt'] as const)('拒絕新增 %s', operationType => {
+    expect(() => enqueueOfflineOp({ operationType, payload: {} })).toThrow(/不支援離線操作/)
+    expect(listOfflineQueue()).toHaveLength(0)
   })
-
-  it('同 id 不同內容拒絕', () => {
-    const id = '22222222-2222-2222-2222-222222222222'
-    enqueueOfflineOp({
-      clientOperationId: id,
-      operationType: 'manual_todo',
-      payload: { title: 'A' },
-    })
-    expect(() =>
-      enqueueOfflineOp({
-        clientOperationId: id,
-        operationType: 'manual_todo',
-        payload: { title: 'B' },
-      }),
-    ).toThrow(/IDEMPOTENCY/)
-  })
-
-  it('更新狀態後 pending 計數變化', () => {
-    const item = enqueueOfflineOp({
-      operationType: 'construction_report',
-      payload: { siteId: 's1', body: 'ok' },
-    })
-    expect(pendingOfflineCount()).toBe(1)
-    updateOfflineQueueItem(item.clientOperationId, { status: 'synced' })
-    expect(pendingOfflineCount()).toBe(0)
-  })
-})
-
-
-describe('離線出勤班次驗證', () => {
-  const actor = { id: 'worker', organizationId: 'org-a' }
-  const shift = { id: 'shift-1', userId: actor.id, organizationId: actor.organizationId, status: 'clocked_in', clockInAt: '2026-12-06T01:00:00Z' }
-  const time = '2026-12-06T08:00:00Z'
-  it('接受同日有效班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, time)).not.toThrow())
-  it('拒絕無班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, null, time)).toThrow(/有效的班次/))
-  it('拒絕錯誤使用者', () => expect(() => assertOfflineOpenShift(actor, 'other', shift, time)).toThrow())
-  it('拒絕跨組織班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, { ...shift, organizationId: 'org-b' }, time)).toThrow())
-  it('拒絕台灣時區跨日', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, '2026-12-06T16:00:00Z')).toThrow(/跨日/))
-  it('拒絕無效時間', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, 'invalid')).toThrow(/時間不正確/))
-  it('拒絕早於上班的時間', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, '2026-12-06T00:00:00Z')).toThrow(/時間不正確/))
-  it('拒絕已下班班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, { ...shift, status: 'clocked_out', clockOutAt: time }, time)).toThrow())
-})
-
-
-describe('離線草稿申請關聯及身分隔離', () => {
-  const actor = { id: 'worker', organizationId: 'org-a' }
-  const other = { id: 'other', organizationId: 'org-a' }
-  const foreign = { id: 'worker', organizationId: 'org-b' }
-  const createDraft = () => enqueueOfflineOp({ operationType: 'attendance_clock_in', payload: { userId: actor.id, organizationId: actor.organizationId, clockInAt: '2026-12-06T01:00:00Z' } })
-  it('只允許草稿本人與原組織申領', () => {
-    const item = createDraft()
-    expect(isOfflineItemOwnedBy(item, actor)).toBe(true)
-    expect(claimNextPending(other)).toBeNull()
-    expect(claimNextPending(foreign)).toBeNull()
-    expect(claimNextPending(actor)?.clientOperationId).toBe(item.clientOperationId)
-  })
-  it('不將缺少身分欄位的舊草稿分配給目前帳號', () => {
-    enqueueOfflineOp({ operationType: 'manual_todo', payload: { title: 'legacy' } })
-    expect(claimNextPending(actor)).toBeNull()
-  })
-  it('拒絕其他帳號及組織標記更正申請', () => {
-    const item = createDraft()
-    expect(() => markAttendanceCorrectionSubmitted(item.clientOperationId, other, 'correction-1')).toThrow()
-    expect(() => markAttendanceCorrectionSubmitted(item.clientOperationId, foreign, 'correction-1')).toThrow()
-  })
-  it('保留原始資料與申請關聯，不再申領或重複標記', () => {
-    const item = createDraft()
-    const updated = markAttendanceCorrectionSubmitted(item.clientOperationId, actor, 'correction-1')
-    expect(updated.status).toBe('correction_submitted')
-    expect(updated.serverResourceId).toBe('correction-1')
-    expect(updated.payload).toEqual(item.payload)
-    expect(claimNextPending(actor)).toBeNull()
-    expect(() => markAttendanceCorrectionSubmitted(item.clientOperationId, actor, 'correction-2')).toThrow()
+  it('手動同步及啟動監聽均不修改既有紀錄', async () => {
+    const legacy = [{ clientOperationId: 'legacy-1', operationType: 'attendance_clock_in', payload: { userId: 'worker', organizationId: 'org-a' }, requestHash: 'legacy', status: 'pending', attempts: 0, createdAt: '2026-12-06T01:00:00Z', updatedAt: '2026-12-06T01:00:00Z' }]
+    const before = JSON.stringify(legacy)
+    localStorage.setItem('eg.offlineQueue.v1', before)
+    startOfflineSyncListeners()
+    expect(await flushOfflineQueue()).toEqual({ processed: 0, synced: 0, failed: 0, conflict: 0 })
+    expect(() => enqueueOfflineOp({ operationType: 'manual_todo', payload: {} })).toThrow(/不支援離線操作/)
+    expect(localStorage.getItem('eg.offlineQueue.v1')).toBe(before)
   })
 })
