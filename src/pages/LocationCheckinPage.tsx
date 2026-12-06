@@ -62,6 +62,11 @@ export function LocationCheckinPage() {
       setError(null)
       setResult(null)
       try {
+        const open = formal
+          ? await supabaseRepos.getOpenAttendance(user!.id)
+          : localDb.getOpenAttendance(user!.id)
+        if (cancelled || myRun !== runId.current) return
+        if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
         const pos = await readGps()
         if (cancelled || myRun !== runId.current) return
         setPhase('saving')
@@ -76,6 +81,7 @@ export function LocationCheckinPage() {
         } catch {
           /* address optional */
         }
+        if (cancelled || myRun !== runId.current) return
         const saved = formal
           ? await supabaseRepos.createLocationCheckin(user!, {
               label,
@@ -86,6 +92,7 @@ export function LocationCheckinPage() {
             })
           : (() => {
               const open = localDb.getOpenAttendance(user!.id)
+              if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
               const row = {
                 id: crypto.randomUUID(),
                 organizationId: user!.organizationId,
