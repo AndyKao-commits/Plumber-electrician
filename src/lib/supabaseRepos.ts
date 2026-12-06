@@ -2696,59 +2696,11 @@ export const supabaseRepos = {
       requesterId: String(current.user_id),
     })
 
-    const effectiveIn = String(current.proposed_clock_in_at)
-    const effectiveOut = (current.proposed_clock_out_at as string | null) ?? null
-    const effectiveSite =
-      (current.proposed_site_id as string | null) ?? null
-    const attendanceId = (current.attendance_id as string | null) ?? null
-
-    // Approve → overwrite linked attendance (or create one if 漏打補登).
-    if (attendanceId) {
-      const { error: attError } = await sb()
-        .from('attendance')
-        .update({
-          clock_in_at: effectiveIn,
-          clock_out_at: effectiveOut,
-          site_id: effectiveSite,
-          status: effectiveOut ? 'clocked_out' : 'clocked_in',
-        })
-        .eq('id', attendanceId)
-        .eq('organization_id', actor.organizationId)
-      if (attError) {
-        throw new AppError(toUserMessage(attError, '核准後無法覆蓋出勤'))
-      }
-    } else {
-      const { error: createError } = await sb()
-        .from('attendance')
-        .insert({
-          organization_id: actor.organizationId,
-          user_id: current.user_id,
-          clock_in_at: effectiveIn,
-          clock_out_at: effectiveOut,
-          site_id: effectiveSite,
-          status: effectiveOut ? 'clocked_out' : 'clocked_in',
-          job_type: 'project',
-        })
-      if (createError) {
-        throw new AppError(toUserMessage(createError, '核准後無法建立出勤'))
-      }
-    }
-
     const { data, error } = await sb()
-      .from('attendance_corrections')
-      .update({
-        status: 'approved',
-        effective_clock_in_at: effectiveIn,
-        effective_clock_out_at: effectiveOut,
-        effective_site_id: effectiveSite,
-        reviewed_by: actor.id,
-        reviewed_at: new Date().toISOString(),
-      })
-      .eq('id', id)
-      .eq('status', 'pending')
-      .select(ATTENDANCE_CORRECTION_COLS)
+      .rpc('approve_attendance_correction_atomic', { p_correction_id: id })
       .single()
     if (error) throw new AppError(toUserMessage(error, '核准補打卡失敗'))
+    if (!data) throw new AppError('核准補打卡未回傳結果')
 
     const correction = mapAttendanceCorrection(data)
     void safeNotify({
