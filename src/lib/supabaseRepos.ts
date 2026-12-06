@@ -37,9 +37,6 @@ import {
   assertSiteStatusTransition,
 } from '@/domain/siteStatus'
 import {
-  buildSiteDeleteImpact,
-} from '@/domain/siteDeleteImpact'
-import {
   templateToAccessFields,
   withNormalizedFeatures,
 } from '@/domain/roleGroups'
@@ -1643,51 +1640,65 @@ export const supabaseRepos = {
     const sid = requireUuid(siteId, '工地')
     const current = await this.getSite(sid, actor)
     if (!current) throw new AppError('找不到工地')
-    const { data, error } = await sb().rpc('get_site_history_counts', { p_site: sid })
-    if (error) throw new AppError(toUserMessage(error, '無法確認案件關聯資料，暫不可刪除'))
+    const { data, error } = await sb().rpc('get_site_purge_preview', { p_site: sid })
+    if (error) throw new AppError(toUserMessage(error, '無法確認案件關聯資料'))
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError('無法確認案件關聯資料')
-    const counts = data as Record<string, unknown>
-    if (!Object.keys(counts).length || Object.values(counts).some(n => typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) throw new AppError('案件關聯資料檢查異常')
+    const preview = data as Record<string, unknown>
+    if (preview.site_id !== sid || preview.site_name !== current.name ||
+      !preview.counts || typeof preview.counts !== 'object' ||
+      !preview.nested || typeof preview.nested !== 'object' ||
+      !Array.isArray(preview.storage_paths) ||
+      preview.storage_paths.some(path => typeof path !== 'string' || !path.startsWith(actor.organizationId + '/'))) {
+      throw new AppError('案件關聯資料檢查異常')
+    }
+    const counts = preview.counts as Record<string, unknown>
+    const nested = preview.nested as Record<string, unknown>
+    if (Object.values({ ...counts, ...nested }).some(n => typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) {
+      throw new AppError('案件關聯資料檢查異常')
+    }
     const labels: Record<string, string> = {
       attendance: '出勤', attendance_corrections: '出勤更正', cash_receipt_reports: '收款',
       construction_reports: '施工回報', daily_logs: '施工日誌', employee_advances: '員工代墊',
       expense_reports: '支出', location_checkins: '施工地點', photo_uploads: '照片及帳務附件',
       purchases: '採購', quotations: '報價', repair_cases: '維修案件', salary_entries: '薪資',
       site_defects: '缺失紀錄', temporary_locations: '暫存地點',
+      billing_documents: '請款文件', quotation_versions: '報價歷史版本',
+      payment_allocations: '收款分配', advance_applications: '預收抵充',
     }
-    const count = (key: string) => Number(counts[key] ?? 0)
-    const blocked = Object.values(counts).some(n => Number(n) > 0)
+    const reason = typeof preview.block_reason === 'string' ? preview.block_reason : null
     return {
-      ...buildSiteDeleteImpact({
-        siteId: sid, siteName: current.name,
-        photoCount: count('photo_uploads.site_id'),
-        pendingExpenseCount: 0, confirmedExpenseCount: 0,
-        pendingReceiptCount: 0, confirmedReceiptCount: 0,
-        attendanceCount: count('attendance.site_id'),
-        quoteCount: count('quotations.project_id'),
-        defectCount: count('site_defects.site_id'),
-      }),
-      blocked,
-      blockReason: blocked ? '案件仍有關聯歷史資料，請改用結案封存。' : null,
-      handlingLines: Object.entries(counts).map(([key, n]) => `${labels[key.split('.')[0]] || '其他關聯資料'}：${n} 筆`),
+      siteId: sid, siteName: current.name, preview,
+      blocked: Boolean(reason), blockReason: reason,
+      handlingLines: [
+        ...Object.entries(counts).map(([key, n]) => `${labels[key.split('.')[0]] || key}：${n} 筆`),
+        ...Object.entries(nested).map(([key, n]) => `${labels[key] || key}：${n} 筆`),
+        `雲端檔案：${preview.storage_paths.length} 個（將一併刪除）`,
+      ],
     }
   },
 
-  async deleteSite(actor: AppUser, siteId: string): Promise<void> {
+  async deleteSite(actor: AppUser, siteId: string, preview: Record<string, unknown>): Promise<void> {
     assertFeature(actor, 'site_delete')
     const sid = requireUuid(siteId, '工地')
-    const impact = await this.getSiteDeleteImpact(actor, sid)
-    if (impact.blocked) throw new AppError(impact.blockReason || '不可刪除案件')
-    const current = await this.getSite(sid, actor)
-    if (!current) throw new AppError('找不到工地')
-    // One database delete; the guard trigger rechecks linked history.
-    // Membership rows cascade; never remove Storage files or unlink finance first.
-    const { data, error } = await sb().from('sites').delete().eq('id', sid)
-      .eq('organization_id', actor.organizationId).select('id').single()
-    if (error || !data) throw new AppError(toUserMessage(error, '無法刪除案件，請重新整理或改用結案封存'))
-    await this.appendAuditLog(actor, {
-      action: 'site.delete', targetType: 'site', targetId: sid, before: current,
+    if (!preview || preview.site_id !== sid || !Array.isArray(preview.storage_paths)) {
+      throw new AppError('請先重新檢查案件關聯資料')
+    }
+    const paths = preview.storage_paths as unknown[]
+    if (paths.some(path => typeof path !== 'string' || !path.startsWith(actor.organizationId + '/'))) {
+      throw new AppError('雲端檔案路徑異常，已取消刪除')
+    }
+    // Remove actual Storage objects through its API. Database rows are removed
+    // only after the RPC verifies that none of those objects remain.
+    for (let index = 0; index < paths.length; index += 100) {
+      const { error } = await sb().storage.from('site-photos').remove(paths.slice(index, index + 100) as string[])
+      if (error) throw new AppError(toUserMessage(error, '雲端檔案未全部刪除，資料庫仍保留；請重新檢查後重試'))
+    }
+    const { data, error } = await sb().rpc('purge_site_with_history', {
+      p_site: sid, p_site_name: String(preview.site_name), p_preview: preview,
     })
+    if (error || !data || data.deleted !== true) {
+      throw new AppError(toUserMessage(error, '案件資料未刪除；部分雲端檔案可能已移除，請重新檢查後重試'))
+    }
   },
 
   async listRoleGroups(actor: AppUser) {
