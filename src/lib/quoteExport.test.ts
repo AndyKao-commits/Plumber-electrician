@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import type { QuoteExportSnapshot } from '@/domain/types'
 import {
   buildQuoteCsv,
+  buildQuoteTextPdf,
   buildQuotePrintHtml,
   quotePdfFilename,
 } from './quoteExport'
@@ -100,4 +105,45 @@ describe('quote PDF／CSV 版面', () => {
     expect(csv).toContain('報價總金額')
     expect(csv).toContain('廚房配管工程')
   })
+})
+
+describe('actual searchable quote PDF', () => {
+  const font = () => readFileSync('public/fonts/NotoSansTC.ttf').toString('base64')
+  function verify(snapshot: QuoteExportSnapshot, multiple: boolean) {
+    const dir = mkdtempSync(join(tmpdir(), 'quote-pdf-'))
+    try {
+      const pdf = buildQuoteTextPdf(snapshot, font(), { companyName: '測試水電工程', generatedAtLabel: '2026/12/06 12:00' })
+      const file = join(dir, 'quote.pdf')
+      writeFileSync(file, Buffer.from(pdf.output('arraybuffer')))
+      const extracted = execFileSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' })
+      const normalized = extracted.replace(/\s+/g, '')
+      for (const value of ['工程報價單', '廚房配管工程', '王小明', '含保固一年', '報價總金額', 'NT$' + snapshot.total.toLocaleString('zh-TW'), 'NT$' + snapshot.taxAmount.toLocaleString('zh-TW')]) {
+        expect(normalized).toContain(value.replace(/\s+/g, ''))
+      }
+      expect(pdf.getNumberOfPages() > 1).toBe(multiple)
+      if (multiple) {
+        expect(normalized.match(/工程項目/g)?.length).toBeGreaterThan(1)
+        expect(normalized).toContain('最後一筆施工明細')
+      }
+      const bounds = execFileSync('pdftotext', ['-bbox', file, '-'], { encoding: 'utf8' })
+      const words = [...bounds.matchAll(/<word xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)"/g)]
+      expect(words.length).toBeGreaterThan(20)
+      for (const word of words) {
+        expect(Number(word[1])).toBeGreaterThanOrEqual(30)
+        expect(Number(word[3])).toBeLessThanOrEqual(565)
+        expect(Number(word[2])).toBeGreaterThanOrEqual(20)
+        expect(Number(word[4])).toBeLessThanOrEqual(835)
+      }
+      execFileSync('pdftoppm', ['-f', '1', '-l', '1', '-scale-to', '1000', '-png', file, join(dir, 'render')])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+  it('extracts traditional Chinese and exclusive tax from actual single-page PDF', () => verify(baseSnap, false))
+  it('extracts inclusive tax and zero-tax amounts without recomputing snapshot', () => {
+    verify({ ...baseSnap, taxMode: 'inclusive', subtotal: 6000, taxAmount: 286, total: 6000 }, false)
+    verify({ ...baseSnap, taxMode: 'zero', taxAmount: 0, total: 6000 }, false)
+  })
+  it('preserves long descriptions and repeated headers across pages', () => verify({
+    ...baseSnap,
+    items: Array.from({ length: 45 }, (_, i) => ({ ...baseSnap.items[0], lineNo: i + 1, description: i === 44 ? '最後一筆施工明細' : '冷熱水管配置與電路施工'.repeat(8) })),
+  }, true))
 })
