@@ -6,7 +6,9 @@ import { PRODUCT } from '@/domain/rules'
 
 export type QuotePdfOptions = {
   companyName?: string
+  /** Customer contact; never reuse as the company's telephone. */
   contactPhone?: string | null
+  companyPhone?: string | null
   constructionNotes?: string | null
   generatedAtLabel?: string
 }
@@ -41,6 +43,7 @@ export function buildQuotePrintHtml(
 ): string {
   const company = display(options.companyName, PRODUCT.name)
   const phone = display(options.contactPhone, '')
+  const companyPhone = display(options.companyPhone, '')
   const construction = display(options.constructionNotes, '')
   const notes = display(snapshot.notes, '')
   const generated =
@@ -116,7 +119,13 @@ export function buildQuotePrintHtml(
   .footer-block { margin-top: 18px; padding-top: 10px; border-top: 1px solid #e2e8f0; }
   .footer-block p { margin: 4px 0; }
   .muted { color: #718096; font-size: 11px; }
-  tr { page-break-inside: avoid; }
+  tr { page-break-inside: avoid; break-inside: avoid; }
+  @media print {
+    .sheet { width: auto; max-width: none; padding: 0; margin: 0; }
+    .totals, .footer-block { break-inside: avoid; }
+    .section h2 { break-after: avoid; }
+    body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  }
   thead { display: table-header-group; }
 </style>
 </head>
@@ -174,7 +183,7 @@ export function buildQuotePrintHtml(
           : ''
       }
       ${notes ? `<p><strong>報價備註</strong>：${escapeHtml(notes)}</p>` : ''}
-      <p><strong>聯絡資訊</strong>：${escapeHtml(company)}${phone ? `　${escapeHtml(phone)}` : ''}</p>
+      <p><strong>聯絡資訊</strong>：${escapeHtml(company)}${companyPhone ? `　${escapeHtml(companyPhone)}` : ''}</p>
       <p class="muted">版本產生時間：${escapeHtml(generated)}</p>
     </div>
   </div>
