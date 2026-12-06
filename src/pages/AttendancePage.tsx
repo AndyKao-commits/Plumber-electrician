@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { formatDistanceStrict } from 'date-fns'
 import { zhTW } from 'date-fns/locale'
@@ -72,6 +73,8 @@ export function AttendancePage() {
     rejectCorrectionError,
   } = useAttendance(user?.id)
 
+  const [attendanceMessage, setAttendanceMessage] = useState('')
+  const [attendanceError, setAttendanceError] = useState('')
   const [linkAttendanceId, setLinkAttendanceId] = useState('')
   const [proposedIn, setProposedIn] = useState('')
   const [proposedOut, setProposedOut] = useState('')
@@ -159,6 +162,20 @@ export function AttendancePage() {
     setProposedSiteId('')
   }
 
+  const isDraft = Boolean(openShift && (openShift.id.startsWith('pending-') || openShift.note?.includes('離線待驗證')))
+  async function runAttendance(action: () => Promise<unknown>, success: string) {
+    setAttendanceMessage('')
+    setAttendanceError('')
+    const offline = !navigator.onLine
+    try {
+      const result = await action() as { id?: string; note?: string } | undefined
+      const draft = offline || result?.id?.startsWith('pending-') || result?.note?.includes('離線待驗證')
+      setAttendanceMessage(draft ? '離線草稿已暫存，尚未正式登錄，請連線後人工確認。' : success)
+    } catch (error) {
+      setAttendanceError(error instanceof Error ? error.message : '操作失敗，請稍後再試')
+    }
+  }
+
   return (
     <div className="stack fade-up">
       <section className="panel stack">
@@ -168,9 +185,9 @@ export function AttendancePage() {
           <>
             <div className="attendance-day-card is-open">
               <div className="row between" style={{ alignItems: 'center' }}>
-                <span className="badge ok">上班中</span>
+                <span className={isDraft ? "badge" : "badge ok"}>{isDraft ? "上班草稿（待確認）" : "上班中"}</span>
                 <span className="muted">
-                  已打卡{' '}
+                  {isDraft ? '草稿時間距今' : '已打卡'}{' '}
                   {formatDistanceStrict(new Date(openShift.clockInAt), new Date(), {
                     locale: zhTW,
                   })}
@@ -199,10 +216,10 @@ export function AttendancePage() {
                   const siteId = e.target.value
                   if (!siteId) return
                   const site = sites.find((s) => s.id === siteId)
-                  void assignSite({
+                  void runAttendance(() => assignSite({
                     siteId,
                     jobType: site?.kind === 'repair' ? 'repair' : 'project',
-                  })
+                  }), '工地已更新')
                 }}
               >
                 <option value="">選擇工地</option>
@@ -218,7 +235,7 @@ export function AttendancePage() {
               type="button"
               className="btn btn-steel btn-block"
               disabled={isClockingOut}
-              onClick={() => void clockOut()}
+              onClick={() => void runAttendance(clockOut, '已下班')}
             >
               {isClockingOut ? '下班中…' : '下班打卡'}
             </button>
@@ -228,11 +245,14 @@ export function AttendancePage() {
             type="button"
             className="clock-btn in"
             disabled={isClockingIn}
-            onClick={() => void clockIn()}
+            onClick={() => void runAttendance(clockIn, '已上班')}
           >
             {isClockingIn ? '打卡中…' : '一鍵上班'}
           </button>
         )}
+        {attendanceMessage ? <p role="status" style={{ color: attendanceMessage.includes('草稿') ? 'var(--status-warning)' : 'var(--ok)' }}>{attendanceMessage}</p> : null}
+        {attendanceError ? <p role="alert" className="error">{attendanceError}</p> : null}
+        {(isDraft || attendanceMessage.includes('草稿')) ? <Link to="/offline-queue">查看離線草稿與人工確認</Link> : null}
       </section>
 
       {canApproveCorrections && pendingCorrections.length > 0 ? (
