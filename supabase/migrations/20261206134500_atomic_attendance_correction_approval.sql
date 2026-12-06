@@ -1,6 +1,6 @@
 -- Approve exactly one pending correction and its attendance in one transaction.
 create or replace function public.approve_attendance_correction_atomic(p_correction_id uuid)
-returns public.attendance_corrections language plpgsql security invoker set search_path=public,pg_temp as $approval$
+returns public.attendance_corrections language plpgsql security definer set search_path=public,pg_temp as $approval$
 declare
  c public.attendance_corrections%rowtype;
  a public.attendance%rowtype;
@@ -12,6 +12,7 @@ begin
  end if;
  select * into c from public.attendance_corrections where id=p_correction_id and organization_id=v_org for update;
  if not found or c.status <> 'pending' then raise exception '找不到待核准補打卡申請或已處理'; end if;
+ if not exists(select 1 from public.profiles p where p.id=c.user_id and p.organization_id=v_org) then raise exception '申請者不屬於目前組織'; end if;
  if c.user_id=auth.uid() and v_role not in ('boss','owner') then raise exception '只有老闆身分可以自行核准自己的補打卡'; end if;
  if c.proposed_clock_out_at is not null and (c.proposed_clock_out_at < c.proposed_clock_in_at or c.proposed_clock_out_at > public.attendance_day_end(c.proposed_clock_in_at)) then raise exception '補打卡時間不可跨日或倒置'; end if;
  if c.proposed_site_id is not null and not exists(select 1 from public.sites where id=c.proposed_site_id and organization_id=v_org) then raise exception '無權存取該工地'; end if;
