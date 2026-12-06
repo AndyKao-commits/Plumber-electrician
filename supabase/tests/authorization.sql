@@ -360,6 +360,42 @@ do $storage_test$
 begin
  if exists(select 1 from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg') then raise exception 'cross-org storage read allowed'; end if;
 end $storage_test$;
+-- Legacy LINE financial evidence has no receipt filename prefix.
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+do $legacy$
+declare path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/legacy-line-ci.jpg';
+begin
+ insert into storage.objects(bucket_id,name) values('site-photos',path);
+ insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status)
+ values(public.current_user_org_id(),auth.uid(),'c0000000-0000-4000-8000-000000000001',path,'line','linked');
+ insert into public.expense_reports(organization_id,site_id,site_name,item,amount,receipt_photo_path,status,reported_by,reported_by_name)
+ values(public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI site A','CI legacy evidence',50,path,'pending_review',auth.uid(),'CI worker');
+ if not exists(select 1 from storage.objects where name=path) or not exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy owner read blocked'; end if;
+ delete from storage.objects where name=path;
+ if found then raise exception 'legacy evidence deletion allowed'; end if;
+ delete from public.photo_uploads where storage_path=path;
+ if found then raise exception 'legacy metadata deletion allowed'; end if;
+end $legacy$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000002',true);
+do $legacy$
+declare path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/legacy-line-ci.jpg';
+begin
+ if exists(select 1 from storage.objects where name=path) or exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy evidence exposed to other staff'; end if;
+end $legacy$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $legacy$
+declare path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/legacy-line-ci.jpg';
+begin
+ if not exists(select 1 from storage.objects where name=path) or not exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy manager read blocked'; end if;
+ delete from storage.objects where name=path;
+ if found then raise exception 'manager deleted legacy evidence'; end if;
+end $legacy$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005',true);
+do $legacy$
+declare path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/legacy-line-ci.jpg';
+begin
+ if exists(select 1 from storage.objects where name=path) or exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy evidence exposed across organizations'; end if;
+end $legacy$;
 -- Construction photo site assignment and ownership.
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
 insert into public.site_members(organization_id,site_id,user_id)
