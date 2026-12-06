@@ -267,6 +267,49 @@ do $storage_test$
 begin
  if exists(select 1 from storage.objects where name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-ci.jpg') then raise exception 'cross-org storage read allowed'; end if;
 end $storage_test$;
+-- Construction photo site assignment and ownership.
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+insert into public.site_members(organization_id,site_id,user_id)
+values(public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','b0000000-0000-4000-8000-000000000003');
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+do $photo_test$
+declare path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/construction-ci.jpg';
+begin
+ insert into storage.objects(bucket_id,name) values('site-photos',path);
+ insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status)
+ values(public.current_user_org_id(),auth.uid(),'c0000000-0000-4000-8000-000000000001',path,'app','linked');
+ if not exists(select 1 from storage.objects where name=path) then raise exception 'assigned worker cannot read own photo'; end if;
+ begin
+  update public.photo_uploads set uploaded_by='b0000000-0000-4000-8000-000000000004' where storage_path=path;
+  raise exception 'photo ownership changed';
+ exception when raise_exception then
+  if sqlerrm not like '%照片來源及所有權不可修改%' then raise; end if;
+ end;
+end $photo_test$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000004',true);
+do $photo_test$
+declare path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/construction-ci.jpg';
+begin
+ if exists(select 1 from public.photo_uploads where storage_path=path) or exists(select 1 from storage.objects where name=path) then raise exception 'unassigned worker can read construction photo'; end if;
+ begin
+  insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status)
+  values(public.current_user_org_id(),auth.uid(),'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000004/unassigned.jpg','app','linked');
+  raise exception 'unassigned worker inserted construction photo';
+ exception when insufficient_privilege then null;
+ end;
+ delete from storage.objects where name=path;
+ if found then raise exception 'unassigned worker deleted construction photo'; end if;
+end $photo_test$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $photo_test$
+declare path text := 'a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/construction-ci.jpg';
+begin
+ if not exists(select 1 from storage.objects where name=path) then raise exception 'manager cannot read construction photo'; end if;
+ delete from storage.objects where name=path;
+ if not found then raise exception 'manager cannot delete construction photo'; end if;
+ delete from public.photo_uploads where storage_path=path;
+ if not found then raise exception 'manager cannot delete construction metadata'; end if;
+end $photo_test$;
 reset role;
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
