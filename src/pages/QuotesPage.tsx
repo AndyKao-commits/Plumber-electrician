@@ -44,9 +44,9 @@ export function QuotesPage() {
     (hasPermission(effectiveRole, PERMISSIONS.QUOTE_EXPORT) ||
       hasPermission(effectiveRole, PERMISSIONS.QUOTE_PUBLISH))
 
-  const formalSites = sites.filter((s) => s.kind === 'formal')
+  const formalSites = openSites.filter((s) => s.kind === 'formal')
   const visibleQuotes = requestedSiteId ? quotes.filter(q => q.projectId === requestedSiteId) : quotes
-  const linkedSite = formalSites.find(s => s.id === requestedSiteId)
+  const linkedSite = sites.find(s => s.id === requestedSiteId && s.kind === 'formal')
   const contractTotal = useMemo(
     () =>
       effectiveContractAmountWithChangeOrders({
@@ -86,6 +86,7 @@ export function QuotesPage() {
     event.preventDefault()
     setFormError(null)
     if (requestedSiteId && !linkedSite) { setFormError('找不到指定工程或無權存取'); return }
+    if (requestedSiteId && !formalSites.some(s => s.id === requestedSiteId)) { setFormError('已結案工程不可新增報價，請先重開工程'); return }
     const nextProjectId = linkType === 'project' ? selectedProjectId : null
     const nextRepairId = linkType === 'repair' ? selectedRepairId : null
     if (linkType === 'project' && !nextProjectId) {
