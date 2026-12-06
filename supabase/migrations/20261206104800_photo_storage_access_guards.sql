@@ -82,3 +82,9 @@ using (bucket_id<>'site-photos' or public.photo_path_allowed(name,false));
 create policy site_photos_delete_guard on storage.objects as restrictive for delete to authenticated
 using (bucket_id<>'site-photos' or public.photo_path_allowed(name,true));
 notify pgrst,'reload schema';
+
+-- All current upload paths create new UUID objects with upsert:false.
+-- Prevent authenticated clients from overwriting, moving or renaming evidence.
+create policy site_photos_update_guard on storage.objects as restrictive for update to authenticated
+using (bucket_id <> 'site-photos') with check (bucket_id <> 'site-photos');
+notify pgrst,'reload schema';
