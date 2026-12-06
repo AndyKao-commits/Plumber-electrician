@@ -42,3 +42,6 @@ jobs:
           retention-days: 7
       - name: Build
         run: npm run build
+
+      - name: Verify generated online-only service worker
+        run: node scripts/verify-online-only-sw.mjs

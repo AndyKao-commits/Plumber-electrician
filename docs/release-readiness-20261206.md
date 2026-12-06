@@ -100,3 +100,9 @@ Build #152 通過，Database #76 發現管理者代建出勤 RLS 限制；候選
 - 本提交移除 PWA offline navigation fallback、HTML precache 及廣泛的圖片 runtime cache（可能包含施工照片）；只保留靜態 build 資源與安裝設定。未主動刪除歷史資料或既有快取；舊版 SW 更新、線上深連結與安裝相容性須實機驗證。新提交 CI 待確認。
 - 固定政策：不提供離線業務操作、暫存、補送或失敗寫入自動重試；未提交畫面表單可保留，正常連線補打卡仍可使用。剩餘頁面、元件、直接 HTTP、歷史草稿呼叫來源未完整查證。
 - Vercel 工程管家專案無存取權；Supabase、Storage、LINE channel、Webhook、LIFF、Rich Menu 隔離未確認。需管理者授權正確 Vercel 專案、指定已存在且與正式分離的測試資源，否則禁止 M01–M18 實機寫入。不得新增付費服務或改正式環境。
+
+## 2026-12-06 LINE 環境防護與 PWA 產出驗證
+- 基準 2e73acf：158 commits、64 changed files；Build #169、Database #93、LINE Webhook #13 均成功。LINE Login 三組環境回歸測試隨 Build 通過；密碼修改與 LINE 綁定連線防護已提交。
+- 新增 CI 建置產出檢查 scripts/verify-online-only-sw.mjs：直接執行產出 dist/sw.js 的 Workbox 註冊邏輯（隔離 stub），驗證 precache 僅靜態資源、無 runtime route 或 background sync，並驗證 manifest 安裝 metadata。新提交測試待 CI，不宣稱已通過。
+- 手機舊版 SW 更新、安裝、深層連結仍須實機測試。舊佇列及 formalOfflineDrafts 函式仍存在，全部呼叫來源尚未完成掃描；禁止刪除歷史資料。
+- Vercel/Supabase/LINE 測試環境隔離尚未確認，仍禁止實機寫入；其餘發布門檻不變。
