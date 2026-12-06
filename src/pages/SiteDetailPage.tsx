@@ -58,6 +58,7 @@ export function SiteDetailPage() {
   } = useTemporaryLocations(user)
   const { expenses, receipts } = useFieldFinance(user?.id)
   const canDeleteSite = hasFeature(user, 'site_delete')
+  const canViewQuotes = hasFeature(user, 'quotes')
   const queryClient = useQueryClient()
   const { openShift, assignSite, isAssigningSite } = useAttendance(user?.id)
   const formal = isFormalMode()
@@ -368,6 +369,7 @@ export function SiteDetailPage() {
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <input
                 type="date"
+                 style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
                 value={warrantyDraft || site.warrantyUntil || ''}
                 onChange={(e) => setWarrantyDraft(e.target.value)}
               />
@@ -458,6 +460,7 @@ export function SiteDetailPage() {
           <Link className="btn btn-ghost" to={`/expenses`}>
             支出／收款
           </Link>
+          {canViewQuotes && <Link className="btn btn-ghost" to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>報價</Link>}
           <button
             type="button"
             className="btn btn-primary"
@@ -512,6 +515,7 @@ export function SiteDetailPage() {
               <input
                 id="report-from"
                 type="date"
+                 style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
                 value={reportFrom}
                 onChange={(e) => setReportFrom(e.target.value)}
               />
@@ -521,6 +525,7 @@ export function SiteDetailPage() {
               <input
                 id="report-to"
                 type="date"
+                 style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
                 value={reportTo}
                 onChange={(e) => setReportTo(e.target.value)}
               />
@@ -721,75 +726,7 @@ export function SiteDetailPage() {
         )}
       </section>
 
-      <section className="panel stack">
-        <strong>
-          施工報告照片（已選 {selectedReportCount}/{SITE_REPORT_PHOTO_LIMIT}）
-        </strong>
-        {allSitePhotos.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>
-            尚無照片可納入報告
-          </p>
-        ) : (
-          <>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => {
-                  const next: Record<string, boolean> = {}
-                  for (const p of allSitePhotos.slice(0, SITE_REPORT_PHOTO_LIMIT)) {
-                    next[p.id] = true
-                  }
-                  setReportPhotoIds(next)
-                }}
-              >
-                選最近 {Math.min(SITE_REPORT_PHOTO_LIMIT, allSitePhotos.length)} 張
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setReportPhotoIds({})}
-              >
-                清空選取
-              </button>
-            </div>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              {allSitePhotos.slice(0, 80).map((photo) => (
-                <label
-                  key={photo.id}
-                  style={{
-                    position: 'relative',
-                    display: 'block',
-                    width: 88,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(reportPhotoIds[photo.id])}
-                    onChange={() => toggleReportPhoto(photo.id)}
-                    style={{ position: 'absolute', top: 6, left: 6, zIndex: 1 }}
-                  />
-                  <img
-                    src={photo.previewUrl!}
-                    alt=""
-                    style={{
-                      width: 88,
-                      height: 88,
-                      objectFit: 'cover',
-                      borderRadius: 8,
-                      display: 'block',
-                      outline: reportPhotoIds[photo.id]
-                        ? '2px solid var(--steel, #1f3a5f)'
-                        : 'none',
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
-          </>
-        )}
-      </section>
+
 
       {isBoss && siteId ? (
         <section className="panel stack">
@@ -1039,12 +976,13 @@ export function SiteDetailPage() {
         </div>
       ) : null}
 
-      {(quotesQuery.data ?? []).length > 0 ? (
+      {canViewQuotes ? (
         <section className="panel stack">
           <div className="row between">
             <strong>相關報價</strong>
-            <Link to="/quotes">全部</Link>
+            <Link to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>本案報價</Link>
           </div>
+          {!(quotesQuery.data ?? []).length && <p className="muted">尚無相關報價</p>}
           {(quotesQuery.data ?? []).slice(0, 3).map((q) => (
             <Link key={q.id} className="site-link" to={`/quotes/${q.id}`}>
               <h3>{q.title}</h3>
@@ -1126,7 +1064,7 @@ export function SiteDetailPage() {
                 <div className="row between">
                   <strong style={{ margin: 0 }}>{d.title}</strong>
                   <span className="badge">
-                    {d.severity === 'safety' ? '安全' : '一般'} · {d.status}
+                    {d.severity === 'safety' ? '安全' : '一般'} · {{open:'待改善',fixed:'已改善',reinspected:'複驗通過',closed:'已結案'}[d.status]}
                   </span>
                 </div>
                 {d.detail ? (
