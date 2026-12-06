@@ -138,6 +138,27 @@ describe('V1.0 field finance local', () => {
     ).toBe('cancelled')
   })
 
+  it('settles each advance into its own site expense and cancels independently', () => {
+    const b = boss()
+    const w = worker()
+    const site = localDb.getSites()[0]
+    const a = localDb.createEmployeeAdvance(w, { siteId: site.id, item: '材料', amount: 123 })
+    const c = localDb.createEmployeeAdvance(w, { siteId: site.id, item: '雜支', amount: 868 })
+    expect(() => localDb.batchSettleEmployeeAdvances(w, { advanceIds: [a.id] })).toThrow()
+    expect(() => localDb.batchSettleEmployeeAdvances(b, { advanceIds: [a.id, a.id] })).toThrow()
+    const result = localDb.batchSettleEmployeeAdvances(b, { advanceIds: [a.id, c.id] })
+    expect(result.expenses).toHaveLength(2)
+    expect(result.expenses.every(e => e.siteId === site.id && e.status === 'confirmed')).toBe(true)
+    expect(result.expenses.reduce((sum, e) => sum + e.amount, 0)).toBe(991)
+    expect(() => localDb.batchSettleEmployeeAdvances(b, { advanceIds: [a.id] })).toThrow()
+    const first = result.advances.find(x => x.id === a.id)!
+    const second = result.advances.find(x => x.id === c.id)!
+    expect(first.expenseReportId).not.toBe(second.expenseReportId)
+    localDb.cancelEmployeeAdvance(b, { id: a.id })
+    expect(localDb.listExpenseReports().find(e => e.id === first.expenseReportId)?.status).toBe('cancelled')
+    expect(localDb.listExpenseReports().find(e => e.id === second.expenseReportId)?.status).toBe('confirmed')
+  })
+
   it('boss can set daily purchase and emergency limits', () => {
     const b = boss()
     const before = localDb.getOrgSpendSettings()
