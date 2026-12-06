@@ -2,11 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { LiffFrame } from '@/components/LiffFrame'
 import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
-import { getFormalOpenAttendanceDraft } from '@/lib/formalOfflineDrafts'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { formatTaipei } from '@/lib/time'
@@ -57,8 +55,9 @@ export function LiffLocationPage() {
       setError(null)
       setSummary(null)
       try {
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
         const open = formal
-          ? (isBrowserOnline() ? await supabaseRepos.getOpenAttendance(user!.id) : getFormalOpenAttendanceDraft(user!.id))
+          ? await supabaseRepos.getOpenAttendance(user!.id)
           : localDb.getOpenAttendance(user!.id)
         if (cancelled || myRun !== runId.current) return
         if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
@@ -69,37 +68,18 @@ export function LiffLocationPage() {
         const longitude = pos.coords.longitude
         let address: string | null = null
         let label = '目前位置'
-        if (isBrowserOnline()) {
-          try {
-            const geo = await reverseGeocode(latitude, longitude)
-            address = geo?.address ?? null
-            label = geo?.label || address || label
-          } catch {
-            /* address optional */
-          }
-        } else {
-          label = `離線座標 ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+        try {
+          const geo = await reverseGeocode(latitude, longitude)
+          address = geo?.address ?? null
+          label = geo?.label || address || label
+        } catch {
+          /* address optional */
         }
         if (cancelled || myRun !== runId.current) return
         const recordedAt = new Date(pos.timestamp).toISOString()
         let saved: { recordedAt: string; label?: string | null; address?: string | null }
-        if (formal && !isBrowserOnline()) {
-          enqueueOfflineOp({
-            operationType: 'location_checkin',
-            payload: {
-              userId: user!.id,
-              organizationId: user!.organizationId,
-              label,
-              address,
-              latitude,
-              longitude,
-              recordedAt,
-              attendanceId: open.id,
-            },
-          })
-          notifyOfflineQueueChanged()
-          saved = { recordedAt, label, address }
-        } else if (formal) {
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
+        if (formal) {
           saved = await supabaseRepos.createLocationCheckin(user!, {
             label,
             address,
@@ -131,10 +111,8 @@ export function LiffLocationPage() {
         }
         if (cancelled || myRun !== runId.current) return
         const place = saved.address?.trim() || saved.label || label
-        const offlineTag =
-          formal && !isBrowserOnline() ? '已暫存（離線） · ' : ''
         setSummary(
-          `${formatTaipei(saved.recordedAt, 'HH:mm')} · ${offlineTag}${place}`,
+          `${formatTaipei(saved.recordedAt, 'HH:mm')} · ${place}`,
         )
         setPhase('done')
       } catch (err) {
