@@ -41,6 +41,8 @@ export function SiteDetailPage() {
   const navigate = useNavigate()
   const { data: site, isLoading, isError, error } = useSite(siteId)
   const {
+    updateSiteDetails,
+    isUpdatingDetails,
     updateWarranty,
     isUpdatingWarranty,
     updateSiteStatus,
@@ -64,6 +66,14 @@ export function SiteDetailPage() {
   const { photos } = usePhotos(siteId)
   const isBoss = isBossLike(user)
   const addressNavUrl = site?.address ? mapsNavigationUrl(site.address) : null
+  const [detailsDraft, setDetailsDraft] = useState<{ name: string; customerName: string; address: string } | null>(null)
+  const [detailsError, setDetailsError] = useState('')
+  const [detailsSaved, setDetailsSaved] = useState(false)
+  useEffect(() => {
+    setDetailsDraft(null)
+    setDetailsError('')
+    setDetailsSaved(false)
+  }, [siteId])
   const [memberDraft, setMemberDraft] = useState<string[]>([])
   const { reports } = useReports(siteId)
   const {
@@ -297,6 +307,42 @@ export function SiteDetailPage() {
             '尚未填寫客戶或地址'
           )}
         </p>
+        {formal && isBoss && !detailsDraft ? (
+          <button type="button" className="btn btn-ghost" onClick={() => {
+            setDetailsSaved(false)
+            setDetailsError('')
+            setDetailsDraft({ name: site.name, customerName: site.customerName || '', address: site.address || '' })
+          }}>編輯工地</button>
+        ) : null}
+        {formal && isBoss && detailsDraft ? (
+          <form className="stack" onSubmit={async (event) => {
+            event.preventDefault()
+            if (isUpdatingDetails || !detailsDraft.name.trim()) return
+            setDetailsError('')
+            try {
+              await updateSiteDetails({ siteId: site.id, ...detailsDraft })
+              setDetailsDraft(null)
+              setDetailsSaved(true)
+            } catch (e) {
+              setDetailsError(toUserMessage(e, '無法更新工地資料'))
+            }
+          }}>
+            <strong>編輯工地資料</strong>
+            <div className="field"><label htmlFor="edit-site-name">工地名稱</label>
+              <input id="edit-site-name" required disabled={isUpdatingDetails} value={detailsDraft.name} onChange={(e) => setDetailsDraft({ ...detailsDraft, name: e.target.value })} /></div>
+            <div className="field"><label htmlFor="edit-site-customer">客戶名稱</label>
+              <input id="edit-site-customer" disabled={isUpdatingDetails} value={detailsDraft.customerName} onChange={(e) => setDetailsDraft({ ...detailsDraft, customerName: e.target.value })} /></div>
+            <div className="field"><label htmlFor="edit-site-address">工地地址</label>
+              <input id="edit-site-address" disabled={isUpdatingDetails} value={detailsDraft.address} onChange={(e) => setDetailsDraft({ ...detailsDraft, address: e.target.value })} /></div>
+            <p className="muted">儲存後將更新導航地址，不影響既有報價及施工紀錄。</p>
+            {detailsError ? <p role="alert" style={{ color: 'var(--danger)' }}>{detailsError}</p> : null}
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-ghost" disabled={isUpdatingDetails} onClick={() => { setDetailsDraft(null); setDetailsError('') }}>取消</button>
+              <button type="submit" className="btn btn-primary" disabled={isUpdatingDetails || !detailsDraft.name.trim()}>{isUpdatingDetails ? '儲存中…' : '儲存變更'}</button>
+            </div>
+          </form>
+        ) : null}
+        {detailsSaved ? <p role="status">工地資料已更新</p> : null}
         {isBoss ? (
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             {site.status !== 'closed' ? (

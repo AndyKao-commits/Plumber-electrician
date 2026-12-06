@@ -1602,6 +1602,34 @@ export const supabaseRepos = {
     return site
   },
 
+  async updateSiteDetails(
+    actor: AppUser,
+    siteId: string,
+    input: { name: string; customerName: string; address: string },
+  ): Promise<SiteProject> {
+    if (!isBossLike(actor)) throw new AppError('僅管理員可編輯工地資料')
+    const sid = requireUuid(siteId, '工地')
+    const current = await this.getSite(sid, actor)
+    if (!current) throw new AppError('找不到工地')
+    assertSameOrganization(actor.organizationId, current.organizationId)
+    const name = input.name.trim()
+    if (!name) throw new AppError('請輸入工地名稱')
+    const { data, error } = await sb()
+      .from('sites')
+      .update({
+        name,
+        customer_name: input.customerName.trim() || null,
+        address: input.address.trim() || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', sid)
+      .eq('organization_id', current.organizationId)
+      .select('id, organization_id, name, kind, status, address, customer_name, notes, warranty_until, created_at, updated_at, version')
+      .single()
+    if (error) throw new AppError(toUserMessage(error, '無法更新工地資料'))
+    return mapSite(data)
+  },
+
   async updateSiteWarranty(
     actor: AppUser,
     siteId: string,

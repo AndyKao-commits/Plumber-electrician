@@ -8,6 +8,13 @@ describe('mapsNavigationUrl', () => {
     expect(url).toContain(encodeURIComponent('台北市內湖區成功路'))
   })
 
+  it('uses the updated address rather than the previous destination', () => {
+    const previous = mapsNavigationUrl('台北市錦州街')
+    const updated = mapsNavigationUrl('新北市板橋區文化路')
+    expect(updated).not.toBe(previous)
+    expect(updated).toContain(encodeURIComponent('新北市板橋區文化路'))
+  })
+
   it('returns null for blank address', () => {
     expect(mapsNavigationUrl('   ')).toBeNull()
   })
