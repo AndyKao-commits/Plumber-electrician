@@ -30,6 +30,8 @@ import {
   quotePdfFilename,
 } from '@/lib/quoteExport'
 import { formatTaipei } from '@/lib/time'
+import { supabaseRepos } from '@/lib/supabaseRepos'
+import { isFormalMode } from '@/lib/dataMode'
 import { BillingPanel } from '@/pages/BillingPanel'
 import { ChangeOrdersPanel } from '@/pages/ChangeOrdersPanel'
 import { FinanceSummaryPanel } from '@/pages/FinanceSummaryPanel'
@@ -147,9 +149,15 @@ export function QuoteDetailPage() {
     }
   }, [search, quote, canExport])
 
-  function pdfOptions() {
+  async function pdfOptions() {
+    if (!quote || !user || !canExport || quote.organizationId !== user.organizationId) {
+      throw new Error('無權匯出此報價')
+    }
+    const companyName = isFormalMode()
+      ? await supabaseRepos.getQuoteOrganizationName(quote.organizationId)
+      : '工程管家（示範）'
     return {
-      companyName: '偉豐水電工程',
+      companyName,
       contactPhone: quote?.customerPhone ?? null,
       constructionNotes: quote?.constructionNotes ?? null,
     }
@@ -164,12 +172,12 @@ export function QuoteDetailPage() {
   }
 
   async function renderPdfDownload(snapshot: QuoteExportSnapshot) {
-    const blob = await generateQuotePdfBlob(snapshot, pdfOptions())
+    const blob = await generateQuotePdfBlob(snapshot, await pdfOptions())
     downloadBlob(quotePdfFilename(snapshot), blob)
   }
 
   async function renderPrint(snapshot: QuoteExportSnapshot) {
-    const html = buildQuotePrintHtml(snapshot, pdfOptions())
+    const html = buildQuotePrintHtml(snapshot, await pdfOptions())
     await printHtmlDocument(html)
   }
 
