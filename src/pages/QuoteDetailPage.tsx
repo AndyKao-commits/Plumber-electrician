@@ -672,10 +672,11 @@ export function QuoteDetailPage() {
                     {item.description}
                   </strong>
                   {canEdit ? (
-                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <div className="quote-item-actions">
                       <button
                         type="button"
                         className="btn btn-ghost"
+                        aria-label="向上移動細項"
                         disabled={busy || index === 0}
                         onClick={() => {
                           const ids = items.map((i) => i.id)
@@ -691,6 +692,7 @@ export function QuoteDetailPage() {
                       <button
                         type="button"
                         className="btn btn-ghost"
+                        aria-label="向下移動細項"
                         disabled={busy || index === items.length - 1}
                         onClick={() => {
                           const ids = items.map((i) => i.id)
