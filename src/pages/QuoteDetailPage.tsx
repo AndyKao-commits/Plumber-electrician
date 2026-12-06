@@ -67,6 +67,7 @@ export function QuoteDetailPage() {
     createBillingMilestone,
     createBillingDocument,
     issueBillingDocument,
+    manageBillingRecord,
     payments,
     paymentAllocations,
     advances,
@@ -834,11 +835,12 @@ export function QuoteDetailPage() {
         changeOrders={changeOrders}
         milestones={billingMilestones}
         documents={billingDocuments}
-        userRole={user?.role || 'member'}
+        userRole={effectiveRole}
         saving={busy}
         createBillingMilestone={createBillingMilestone}
         createBillingDocument={createBillingDocument}
         issueBillingDocument={issueBillingDocument}
+        manageBillingRecord={manageBillingRecord}
         onError={setActionError}
         onSuccess={setActionSuccess}
       />
