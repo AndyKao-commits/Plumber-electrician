@@ -267,6 +267,52 @@ begin
  if not exists(select 1 from public.organizations where id=public.current_user_org_id() and name='CI organization B') then raise exception 'second organization heading unavailable'; end if;
  if exists(select 1 from public.organizations where id='a0000000-0000-4000-8000-000000000001') or exists(select 1 from public.quotations where quote_number='CI-BILLING') then raise exception 'cross-org export source exposed'; end if;
 end $quote_export$;
+-- Online attendance correction: actual authenticated inserts and uniqueness.
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+do $correction$
+declare op uuid := 'e0000000-0000-4000-8000-000000000001';
+begin
+ insert into public.attendance_corrections(organization_id,user_id,client_operation_id,proposed_clock_in_at,reason,status)
+ values(public.current_user_org_id(),auth.uid(),op,'2026-12-06T01:00:00Z','CI online correction','pending');
+ begin
+  insert into public.attendance_corrections(organization_id,user_id,client_operation_id,proposed_clock_in_at,reason,status)
+  values(public.current_user_org_id(),auth.uid(),op,'2026-12-06T01:00:00Z','CI online correction','pending');
+  raise exception 'duplicate correction accepted';
+ exception when unique_violation then null;
+ end;
+ if (select count(*) from public.attendance_corrections where client_operation_id=op) <> 1 then raise exception 'correction uniqueness failed'; end if;
+ begin
+  insert into public.attendance_corrections(organization_id,user_id,proposed_clock_in_at,reason,status)
+  values(public.current_user_org_id(),auth.uid(),'2026-12-06T01:00:00Z','CI forbidden approval','approved');
+  raise exception 'worker inserted approved correction';
+ exception when insufficient_privilege then null;
+ end;
+ begin
+  insert into public.attendance_corrections(organization_id,user_id,proposed_clock_in_at,proposed_site_id,reason,status)
+  values(public.current_user_org_id(),auth.uid(),'2026-12-06T01:00:00Z','c0000000-0000-4000-8000-000000000002','CI foreign site','pending');
+  raise exception 'foreign correction site accepted';
+ exception when insufficient_privilege then null;
+ end;
+ update public.attendance_corrections set status='approved' where client_operation_id=op;
+ if found then raise exception 'worker self approval allowed'; end if;
+end $correction$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005',true);
+do $correction$
+begin
+ if exists(select 1 from public.attendance_corrections where client_operation_id='e0000000-0000-4000-8000-000000000001') then raise exception 'foreign correction visible'; end if;
+end $correction$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $correction$
+begin
+ begin
+  update public.attendance_corrections set client_operation_id=null where client_operation_id='e0000000-0000-4000-8000-000000000001';
+  raise exception 'correction key mutation accepted';
+ exception when raise_exception then
+  if sqlerrm not like '%補打卡申請識別不可修改%' then raise; end if;
+ end;
+ update public.attendance_corrections set status='approved' where client_operation_id='e0000000-0000-4000-8000-000000000001';
+ if not found then raise exception 'owner correction approval blocked'; end if;
+end $correction$;
 -- Storage metadata operations as actual authenticated roles.
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
 do $storage_test$
