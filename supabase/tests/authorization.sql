@@ -127,9 +127,35 @@ begin
  exception when raise_exception then
   if sqlerrm not like '%代墊已核銷%' then raise; end if;
  end;
+ begin
+  update public.expense_reports set status='cancelled' where id=first_expense;
+  raise exception 'direct settlement cancellation allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%請先透過代墊取消核銷%' then raise; end if;
+ end;
+ begin
+  update public.expense_reports set amount=1 where id=first_expense;
+  raise exception 'settlement amount modification allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%請先透過代墊取消核銷%' then raise; end if;
+ end;
+ -- A confirmed expense may already be hidden from DELETE by RLS.
+ begin
+  delete from public.expense_reports where id=first_expense;
+  if found then raise exception 'settlement expense deleted'; end if;
+ exception when raise_exception then
+  if sqlerrm not like '%核銷支出有代墊歷史%' then raise; end if;
+ end;
  perform public.cancel_employee_advance_atomic('d0000000-0000-4000-8000-000000000001');
  if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000001' and status='cancelled') then raise exception 'advance cancellation failed'; end if;
  if not exists(select 1 from public.expense_reports where id=first_expense and status='cancelled') then raise exception 'linked expense cancellation failed'; end if;
+ begin
+  delete from public.expense_reports where id=first_expense;
+  if found then raise exception 'cancelled settlement history deleted'; end if;
+ exception when raise_exception then
+  if sqlerrm not like '%核銷支出有代墊歷史%' then raise; end if;
+ end;
+ if not exists(select 1 from public.expense_reports where id=first_expense and status='cancelled') then raise exception 'settlement history missing'; end if;
  if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000002' and status='settled') or not exists(select 1 from public.expense_reports where id=second_expense and status='confirmed') then raise exception 'independent settlement was incorrectly cancelled'; end if;
 end $$;
 -- Real billing lifecycle, not a simulated RPC.
