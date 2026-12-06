@@ -6,9 +6,14 @@ import {
   requiresOnline,
 } from './offlineOps'
 import {
+  claimNextPending,
+  removeSyncedOfflineItems,
+  markAttendanceCorrectionSubmitted,
   enqueueOfflineOp,
   listOfflineQueue,
 } from '@/lib/offlineQueue'
+import { upsertFormalAttendanceDraft, patchFormalAttendanceDraft, removeFormalAttendanceDraft, removeFormalAttendanceDraftByClientOp, listFormalAttendanceDrafts } from '@/lib/formalOfflineDrafts'
+import type { AttendanceRecord } from '@/domain/types'
 import { flushOfflineQueue, startOfflineSyncListeners } from '@/lib/offlineSync'
 
 function installMemoryLocalStorage() {
@@ -80,5 +85,31 @@ describe('停用離線操作及保留歷史資料', () => {
     expect(await flushOfflineQueue()).toEqual({ processed: 0, synced: 0, failed: 0, conflict: 0 })
     expect(() => enqueueOfflineOp({ operationType: 'manual_todo', payload: {} })).toThrow(/不支援離線操作/)
     expect(localStorage.getItem('eg.offlineQueue.v1')).toBe(before)
+  })
+})
+
+describe('歷史離線資料不可自動領取或清理', () => {
+  it('保留待處理及已同步紀錄，正常人工更正仍可標記', () => {
+    const actor = { id: 'worker', organizationId: 'org-a' }
+    const pending = { clientOperationId: 'legacy-1', operationType: 'attendance_clock_in', payload: { userId: actor.id, organizationId: actor.organizationId }, requestHash: 'legacy', status: 'pending', attempts: 0, createdAt: '2020-01-01T00:00:00Z', updatedAt: '2020-01-01T00:00:00Z' }
+    const before = JSON.stringify([pending, { ...pending, clientOperationId: 'legacy-2', status: 'synced' }])
+    localStorage.setItem('eg.offlineQueue.v1', before)
+    expect(claimNextPending(actor)).toBeNull()
+    expect(removeSyncedOfflineItems(0)).toBe(0)
+    expect(localStorage.getItem('eg.offlineQueue.v1')).toBe(before)
+    expect(markAttendanceCorrectionSubmitted('legacy-1', actor, 'correction-1').status).toBe('correction_submitted')
+    expect(listOfflineQueue()).toHaveLength(2)
+    expect(listOfflineQueue().find(row => row.clientOperationId === 'legacy-2')).toMatchObject({ status: 'synced', attempts: 0 })
+  })
+  it('禁止新增、修改及刪除正式歷史草稿', () => {
+    const record = { id: 'pending-legacy-1', userId: 'worker', clockInAt: '2020-01-01T00:00:00Z', status: 'clocked_in' } as AttendanceRecord
+    const before = JSON.stringify([record])
+    localStorage.setItem('eg.formalOfflineAttendance.v1', before)
+    expect(() => upsertFormalAttendanceDraft(record)).toThrow(/不支援離線操作/)
+    expect(patchFormalAttendanceDraft('worker', { id: record.id })).toBeNull()
+    removeFormalAttendanceDraft(record.id)
+    removeFormalAttendanceDraftByClientOp('legacy-1')
+    expect(localStorage.getItem('eg.formalOfflineAttendance.v1')).toBe(before)
+    expect(listFormalAttendanceDrafts('worker')).toEqual([record])
   })
 })

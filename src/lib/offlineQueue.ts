@@ -80,30 +80,15 @@ export function updateOfflineQueueItem(
   return updated
 }
 
+/** Historical records are retained; automatic cleanup and replay are disabled. */
 export function removeSyncedOfflineItems(olderThanMs = 1000 * 60 * 60 * 24): number {
-  const cutoff = Date.now() - olderThanMs
-  const before = readAll()
-  const after = before.filter((i) => {
-    if (i.status !== 'synced') return true
-    return new Date(i.updatedAt).getTime() > cutoff
-  })
-  writeAll(after)
-  return before.length - after.length
+  void olderThanMs
+  return 0
 }
 
 export function claimNextPending(actor?: { id: string; organizationId: string }): OfflineQueueItem | null {
-  const all = readAll()
-  const next = all.find(
-    (i) =>
-      (i.status === 'pending' || i.status === 'failed') &&
-      i.attempts < MAX_ATTEMPTS &&
-      (!actor || isOfflineItemOwnedBy(i, actor)),
-  )
-  if (!next) return null
-  return updateOfflineQueueItem(next.clientOperationId, {
-    status: 'syncing',
-    attempts: next.attempts + 1,
-  })
+  void actor
+  return null
 }
 
 export function isBrowserOnline(): boolean {
