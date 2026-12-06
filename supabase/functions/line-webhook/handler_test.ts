@@ -1,4 +1,4 @@
-import { webhookHandler } from './handler.ts'
+import { webhookHandler, acquireEventLease } from './handler.ts'
 function equal(a: unknown, b: unknown) { if (a !== b) throw new Error(`expected ${b}, received ${a}`) }
 async function signed(body: string) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('test-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
@@ -48,4 +48,25 @@ Deno.test('HTTP signature and routing regression', async (t) => {
     globalThis.fetch=originalFetch
     keys.forEach((k,i)=>old[i]===undefined?Deno.env.delete(k):Deno.env.set(k,old[i]!))
   }
+})
+
+Deno.test('lease acquired immediately', async () => {
+  let calls = 0
+  equal(await acquireEventLease(async () => { calls++; return true }, 3, 0), true)
+  equal(calls, 1)
+})
+Deno.test('lease retries briefly during concurrent request', async () => {
+  let calls = 0
+  equal(await acquireEventLease(async () => ++calls === 3, 4, 0), true)
+  equal(calls, 3)
+})
+Deno.test('busy lease fails closed after bounded retries', async () => {
+  let calls = 0
+  equal(await acquireEventLease(async () => { calls++; return false }, 3, 0), false)
+  equal(calls, 3)
+})
+Deno.test('lease database error is not treated as success', async () => {
+  let rejected = false
+  try { await acquireEventLease(async () => { throw new Error('database unavailable') }, 3, 0) } catch { rejected = true }
+  equal(rejected, true)
 })

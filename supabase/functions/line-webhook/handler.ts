@@ -230,13 +230,24 @@ export async function webhookHandler(req: Request): Promise<Response> {
 
 // The production entrypoint starts the server below; tests import the handler module directly.
 
+export async function acquireEventLease(claim: () => Promise<boolean>, attempts = 21, delayMs = 500): Promise<boolean> {
+  for (let i = 0; i < attempts; i++) {
+    if (await claim()) return true
+    if (i + 1 < attempts) await new Promise(resolve => setTimeout(resolve, delayMs))
+  }
+  return false
+}
+
 async function handleSerializedEvent(admin: Sb | null, token: string, event: LineEvent): Promise<LineMessage[]> {
   const userId = String(event.source?.userId ?? '').trim()
   if (!admin || !userId || (event.source?.type && event.source.type !== 'user') || event.type === 'follow') return handleEvent(admin, token, event)
   const lease = crypto.randomUUID()
-  const { data, error } = await admin.rpc('claim_line_event_lease', { p_user_id: userId, p_token: lease })
-  if (error) throw new Error('event lease unavailable')
-  if (data !== true) return [textMsg('上一個操作正在處理，請稍後重新操作。若是照片，請確認收到張數後再補傳。')]
+  const acquired = await acquireEventLease(async () => {
+    const { data, error } = await admin.rpc('claim_line_event_lease', { p_user_id: userId, p_token: lease })
+    if (error) throw new Error('event lease unavailable')
+    return data === true
+  })
+  if (!acquired) return [textMsg('上一個操作正在處理，請稍後重新操作。若是照片，請確認收到張數後再補傳。')]
   try {
     return await handleEvent(admin, token, event)
   } finally {
