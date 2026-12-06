@@ -190,6 +190,7 @@ export function AttendancePage() {
         if (!draft || !isOfflineItemOwnedBy(draft, user) || !draft.operationType.startsWith('attendance_') || draft.status === 'correction_submitted' || draft.status === 'synced') throw new Error('此草稿已處理或無權申請')
       }
       const correction = await applyCorrection({
+        clientOperationId: offlineDraftId || null,
         attendanceId: linkAttendanceId && !linkAttendanceId.startsWith('pending-') ? linkAttendanceId : null,
         proposedClockInAt: taipeiLocalToIso(proposedIn),
         proposedClockOutAt: proposedOut ? taipeiLocalToIso(proposedOut) : null,
