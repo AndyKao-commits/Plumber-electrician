@@ -1422,7 +1422,8 @@ export const supabaseRepos = {
       .single()
     let row = updated.data
     let updError = updated.error
-    if (updError && /role_group_name|access_template|column/i.test(updError.message)) {
+    if (updError && (updError.code === '42703' || updError.code === 'PGRST204') &&
+      /\b(role_group_name|role_group_id|access_template|features|permission_overrides)\b/.test(updError.message)) {
       const fallback = await sb()
         .from('profiles')
         .update(payload)
