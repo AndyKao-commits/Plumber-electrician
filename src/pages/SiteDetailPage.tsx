@@ -93,6 +93,7 @@ export function SiteDetailPage() {
   const [reportFrom, setReportFrom] = useState('')
   const [reportTo, setReportTo] = useState('')
   const [temporaryLocationToMerge, setTemporaryLocationToMerge] = useState('')
+  const [checkingDelete, setCheckingDelete] = useState(false)
 
   const quotesQuery = useQuery({
     queryKey: ['quotes', 'site', siteId],
@@ -393,34 +394,40 @@ export function SiteDetailPage() {
           <button
             type="button"
             className="btn btn-danger"
-            disabled={isDeletingSite}
+            disabled={isDeletingSite || checkingDelete}
             onClick={() => {
               void (async () => {
+                setCheckingDelete(true)
                 try {
                   const impact = await getSiteDeleteImpact(site.id)
                   if (impact.blocked) {
-                    window.alert(
-                      `${impact.blockReason || '不可刪除'}\n\n可改按「結案」封存案件。`,
-                    )
+                    window.alert(impact.blockReason || '無法刪除案件')
                     return
                   }
                   const lines = [
-                    `將刪除案件「${impact.siteName}」`,
+                    `將永久刪除案件「${impact.siteName}」及以下關聯歷史資料：`,
                     '',
                     ...impact.handlingLines,
                     '',
-                    '此操作無法復原。確定繼續？',
+                    '包含帳務、出勤、報價歷史及雲端附件；此操作無法復原。確定繼續？',
                   ]
                   if (!window.confirm(lines.join('\n'))) return
-                  await deleteSite(site.id)
+                  const enteredName = window.prompt(`請輸入完整案件名稱「${impact.siteName}」以確認永久刪除`)
+                  if (enteredName !== impact.siteName) {
+                    if (enteredName !== null) window.alert('案件名稱不符，已取消刪除')
+                    return
+                  }
+                  await deleteSite(site.id, 'preview' in impact ? impact.preview as Record<string, unknown> : undefined)
                   navigate('/sites')
                 } catch (e) {
                   window.alert((e as Error).message)
+                } finally {
+                  setCheckingDelete(false)
                 }
               })()
             }}
           >
-            {isDeletingSite ? '刪除中…' : '刪除整個案件'}
+            {isDeletingSite || checkingDelete ? '檢查／刪除中…' : '永久刪除整個案件'}
           </button>
         ) : null}
       </section>
