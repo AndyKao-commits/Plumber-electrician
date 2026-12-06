@@ -2702,7 +2702,7 @@ export const supabaseRepos = {
     if (error) throw new AppError(toUserMessage(error, '核准補打卡失敗'))
     if (!data) throw new AppError('核准補打卡未回傳結果')
 
-    const correction = mapAttendanceCorrection(data)
+    const correction = mapAttendanceCorrection(data as Record<string, unknown>)
     void safeNotify({
       recipientIds: [correction.userId],
       eventType: 'attendance.correction_approved',
