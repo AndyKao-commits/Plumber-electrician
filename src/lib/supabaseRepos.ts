@@ -5857,10 +5857,16 @@ export const supabaseRepos = {
       longitude?: number | null
       note?: string | null
       source?: LocationCheckin['source']
+      expectedAttendanceId?: string
+      recordedAt?: string
     },
   ): Promise<LocationCheckin> {
     const open = await this.getOpenAttendance(actor.id)
     if (!open) throw new AppError('請先上班打卡，再紀錄施工地點')
+    if (input.expectedAttendanceId && open.id !== input.expectedAttendanceId) throw new AppError('原始定位班次已變更，請人工確認草稿')
+    const recordedAt = input.recordedAt ?? new Date().toISOString()
+    const stamp = Date.parse(recordedAt)
+    if (!Number.isFinite(stamp) || stamp > Date.now() || stamp < Date.parse(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString()) throw new AppError('定位時間不屬於目前班次，請人工確認草稿')
     const source = input.source ?? 'manual'
     if (source === 'web_gps') {
       const { data: recent, error: recentError } = await sb()
@@ -5869,7 +5875,8 @@ export const supabaseRepos = {
         .eq('user_id', actor.id)
         .eq('attendance_id', open.id)
         .eq('source', 'web_gps')
-        .gte('recorded_at', new Date(Date.now() - 60_000).toISOString())
+        .gte('recorded_at', new Date(stamp - 60_000).toISOString())
+        .lte('recorded_at', new Date(stamp + 60_000).toISOString())
         .order('recorded_at', { ascending: false })
         .limit(5)
       if (recentError) throw new AppError(toUserMessage(recentError, '無法檢查重複定位'))
@@ -5884,7 +5891,7 @@ export const supabaseRepos = {
       .insert({
         organization_id: actor.organizationId,
         user_id: actor.id,
-        recorded_at: new Date().toISOString(),
+        recorded_at: recordedAt,
         source,
         site_id: input.siteId || null,
         label: input.label?.trim() || null,
