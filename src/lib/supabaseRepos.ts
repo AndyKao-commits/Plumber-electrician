@@ -6096,6 +6096,8 @@ export const supabaseRepos = {
     if (!siteId) {
       throw new AppError('請先選擇工地，再上傳照片（工地檔案只顯示該工地）')
     }
+    const allowedSites = await this.listSites(me)
+    if (!allowedSites.some(site => site.id === siteId)) throw new AppError('無權存取此工地')
     const mime = input.file.type || 'image/jpeg'
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/${crypto.randomUUID()}.${ext}`
@@ -6125,7 +6127,11 @@ export const supabaseRepos = {
         'id, organization_id, uploaded_by, site_id, photo_type, storage_path, content_type, byte_size, source, status, created_at',
       )
       .single()
-    if (error) throw new AppError(toUserMessage(error, '無法寫入照片紀錄'))
+    if (error) {
+      const { error: cleanupError } = await sb().storage.from('site-photos').remove([path])
+      if (cleanupError) throw new AppError('照片資料寫入失敗，且暫存檔清理失敗，請聯絡管理員')
+      throw new AppError(toUserMessage(error, '無法寫入照片紀錄，請重新上傳'))
+    }
 
     return {
       id: String(data.id),
