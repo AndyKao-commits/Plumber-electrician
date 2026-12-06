@@ -150,6 +150,9 @@ begin
    and organization_id=public.current_user_org_id() for update;
  if not found then raise exception '找不到案件'; end if;
  v_preview:=public.get_site_purge_preview(p_site);
+ if not exists(select 1 from private.site_purge_grants where actor_id=auth.uid() and site_id=p_site and expires_at>now() and preview=v_preview) then
+   raise exception '刪除確認已失效，請重新檢查案件';
+ end if;
  if v_preview->>'block_reason' is not null then raise exception '%',v_preview->>'block_reason'; end if;
  if p_site_name is distinct from v_preview->>'site_name' then raise exception '案件名稱不符，已取消刪除'; end if;
  if p_preview is distinct from v_preview then raise exception '案件關聯資料已變更，請重新檢查後確認'; end if;
@@ -225,8 +228,87 @@ begin
  delete from public.sites where id=p_site and organization_id=v_org;
  if not found then raise exception '刪除案件失敗'; end if;
  delete from private.site_purge_context where transaction_id=txid_current();
+ delete from private.site_purge_grants where actor_id=auth.uid() and site_id=p_site;
  return jsonb_build_object('deleted',true,'site_id',p_site);
 end $$;
 revoke all on function public.purge_site_with_history(uuid,text,jsonb) from public,anon;
 grant execute on function public.purge_site_with_history(uuid,text,jsonb) to authenticated;
+
+-- Five-minute, actor-bound approval for deleting linked Storage files before
+-- the database transaction. Only paths from a fresh, closed-site preview qualify.
+create table if not exists private.site_purge_grants (
+  actor_id uuid not null,
+  site_id uuid not null,
+  preview jsonb not null,
+  expires_at timestamptz not null,
+  primary key(actor_id,site_id)
+);
+revoke all on private.site_purge_grants from public,anon,authenticated;
+
+create or replace function private.site_purge_path_allowed(p_path text)
+returns boolean language sql stable security definer set search_path=public,private,pg_temp as $
+ select exists (
+   select 1 from private.site_purge_grants g
+   join public.sites s on s.id=g.site_id and s.organization_id=public.current_user_org_id()
+   where g.actor_id=auth.uid() and g.expires_at>now()
+   and s.status='closed' and g.preview->'storage_paths' ? p_path
+   and public.current_user_feature_enabled('site_delete')
+ )
+$;
+revoke all on function private.site_purge_path_allowed(text) from public,anon,authenticated;
+
+create or replace function public.prepare_site_purge(p_site uuid,p_preview jsonb)
+returns boolean language plpgsql security definer set search_path=public,private,pg_temp as $
+declare v_preview jsonb; v_paths text[];
+begin
+ if auth.uid() is null or not public.current_user_feature_enabled('site_delete') then
+   raise exception '無權永久刪除案件';
+ end if;
+ v_preview:=public.get_site_purge_preview(p_site);
+ if v_preview->>'block_reason' is not null then raise exception '%',v_preview->>'block_reason'; end if;
+ if p_preview is distinct from v_preview then raise exception '案件關聯資料已變更，請重新檢查後確認'; end if;
+ select coalesce(array_agg(value),'{}'::text[]) into v_paths from jsonb_array_elements_text(v_preview->'storage_paths') value;
+ if exists(select 1 from public.photo_uploads where storage_path=any(v_paths) and site_id is not null and site_id<>p_site)
+   or exists(select 1 from public.expense_reports where receipt_photo_path=any(v_paths) and site_id is distinct from p_site)
+   or exists(select 1 from public.cash_receipt_reports where proof_photo_path=any(v_paths) and site_id is distinct from p_site)
+   or exists(select 1 from public.employee_advances where receipt_photo_path=any(v_paths)
+      and site_id is distinct from p_site and expense_report_id not in
+      (select id from public.expense_reports where site_id=p_site)) then
+   raise exception '檔案同時被其他案件引用，已取消刪除';
+ end if;
+ insert into private.site_purge_grants(actor_id,site_id,preview,expires_at)
+ values(auth.uid(),p_site,v_preview,now()+interval '5 minutes')
+ on conflict(actor_id,site_id) do update set preview=excluded.preview,expires_at=excluded.expires_at;
+ return true;
+end $;
+revoke all on function public.prepare_site_purge(uuid,jsonb) from public,anon;
+grant execute on function public.prepare_site_purge(uuid,jsonb) to authenticated;
+
+-- Keep ordinary photo/finance evidence protections; the approved manager
+-- may delete only the exact files listed for the one pending site purge.
+create or replace function public.photo_path_allowed(p_path text, p_write boolean default false)
+returns boolean language plpgsql stable security definer set search_path=public,private,pg_temp as $
+declare own_path boolean; manager boolean; finance boolean;
+begin
+ if auth.uid() is null or split_part(p_path,'/',1) is distinct from public.current_user_org_id()::text then return false; end if;
+ if p_write and private.site_purge_path_allowed(p_path) then return true; end if;
+ own_path:=split_part(p_path,'/',2)=auth.uid()::text;
+ manager:=coalesce(public.current_user_is_boss_like(),false);
+ finance:=public.photo_path_is_finance(p_path);
+ if finance then
+  if p_write then
+   if exists(select 1 from public.expense_reports e where e.receipt_photo_path=p_path)
+    or exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=p_path)
+    or exists(select 1 from public.employee_advances a where a.receipt_photo_path=p_path) then return false; end if;
+  end if;
+  return own_path or manager;
+ end if;
+ if own_path and not exists(select 1 from public.photo_uploads p where p.storage_path=p_path) then return true; end if;
+ if not public.current_user_feature_enabled('photos') then return false; end if;
+ if p_write and not (own_path or manager) then return false; end if;
+ return exists(select 1 from public.photo_uploads p where p.storage_path=p_path and p.organization_id=public.current_user_org_id()
+  and (public.photo_site_allowed(p.site_id) or (p.site_id is null and (own_path or manager))))
+  or (own_path and not exists(select 1 from public.photo_uploads p where p.storage_path=p_path));
+end $;
+
 notify pgrst,'reload schema';
