@@ -81,7 +81,7 @@ export function LiffLocationPage() {
           label = `離線座標 ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
         }
         if (cancelled || myRun !== runId.current) return
-        const recordedAt = new Date().toISOString()
+        const recordedAt = new Date(pos.timestamp).toISOString()
         let saved: { recordedAt: string; label?: string | null; address?: string | null }
         if (formal && !isBrowserOnline()) {
           enqueueOfflineOp({
@@ -94,6 +94,7 @@ export function LiffLocationPage() {
               latitude,
               longitude,
               recordedAt,
+              attendanceId: open.id,
             },
           })
           notifyOfflineQueueChanged()
@@ -105,6 +106,8 @@ export function LiffLocationPage() {
             latitude,
             longitude,
             source: 'web_gps',
+            expectedAttendanceId: open.id,
+            recordedAt,
           })
         } else {
           const open = localDb.getOpenAttendance(user!.id)
