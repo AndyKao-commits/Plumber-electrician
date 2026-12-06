@@ -48,3 +48,10 @@
 - PDF Artifact 15989932678（Build #143）：13頁渲染總覽，未稅6300、含稅6000、零稅6000、45筆長明細47250；繁中擷取與字型、分頁檢查通過。正式抬頭與手機下載仍須實機驗收。
 - 補打卡核准目前分兩次寫入，原子交易及並行核准仍為發布阻礙。
 - 舊 LINE 附件無 receipt 前綴的關聯證據測試已新增，待新版 CI。
+
+## 2026-12-06 集中修正增補
+- 基準 3d57f230：PR #120 共149筆提交；Build #161、Database #85、LINE Webhook #5 均成功。證據僅適用該 SHA。
+- 3d57f230：全域 Mutation networkMode always、retry false；2fa772c：所有操作要求連線，保留歷史識別碼；7db7409：分類回歸測試更新。新候選 CI 待確認。
+- 離線路由已轉向出勤；新增佇列拒絕、同步 no-op、重連監聽不送出。Vite PWA 配置未見 Background Sync。個別 Mutation、全站寫入入口與舊版已安裝 Service Worker 尚未完整掃描，不能宣稱無重播。
+- Database CI 為 localhost 獨立容器，migration 腳本限制 CI；LINE 測試無外部網路權限。Vercel Preview、Supabase 與 LINE 實機環境尚未核實，且 vite.config.ts 和 supabaseConfig.ts 存在正式 URL 回退；禁止實機寫入直到隔離核實。
+- PDF 樣本及 webhook 安全測試沿用既有證據，不手動重跑；正式手機下載仍屬實機驗收。
