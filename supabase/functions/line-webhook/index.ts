@@ -254,6 +254,15 @@ async function handleEvent(
   const msgType = String(event.message?.type ?? '')
   const text = String(event.message?.text ?? '').trim()
 
+  // Public customer service never requires employee binding for ordinary attachments.
+  // Do not expose personal workflows in a group or room.
+  if (event.source?.type !== 'user') return []
+
+  if (msgType === 'image' || msgType === 'location') {
+    const profile = await findProfile(admin, lineUserId)
+    if (!profile) return [textMsg('已收到您的訊息，我們確認後會直接透過 LINE 回覆您。')]
+  }
+
   if (msgType === 'image') {
     return handleImageEvent(admin, lineToken, lineUserId, String(event.message?.id ?? ''))
   }
@@ -304,9 +313,11 @@ function handleVisitorText(text: string): string | null {
   const t = text.trim()
   if (!t) return null
 
-  if (/^註冊$/.test(t)) {
+  if (/^(註冊|綁定|綁定帳號|帳號綁定|綁定教學|帳號綁定教學|啟用工程管理服務)$/.test(t)) {
     return '內部人員請先登入工程管理系統，在「個人中心」完成 LINE 綁定。若已有綁定碼，也可以直接傳送「綁定 XXXXXX」。'
   }
+
+  if (/^(網站|進入網站|開啟網站|工程管家)$/.test(t)) return `工程管家網站：${appBaseUrl()}`
 
   const isRepair =
     /^時間[：:]/.test(t) &&
@@ -322,7 +333,7 @@ function handleVisitorText(text: string): string | null {
     return '已收到您的訊息，我們確認後會直接透過 LINE 回覆您。'
   }
 
-  return null
+  return '已收到您的訊息，我們確認後會直接透過 LINE 回覆您。'
 }
 
 async function handleTextCommand(
