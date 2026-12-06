@@ -3,8 +3,7 @@ import { isBossLike } from '@/domain/roleGroups'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
 
@@ -66,6 +65,7 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const createExpense = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       siteId?: string | null
       temporaryLocationId?: string | null
@@ -80,47 +80,7 @@ export function useFieldFinance(userId: string | undefined) {
       receiptFiles?: File[]
     }) => {
       if (!user) throw new Error('尚未登入')
-      if (formal && !isBrowserOnline()) {
-        if (input.receiptFiles?.length) {
-          throw new Error(
-            '離線暫存支出不含照片；請先送出金額／項目，連線後再補傳憑證，或連線後再送。',
-          )
-        }
-        enqueueOfflineOp({
-          operationType: 'expense_report',
-          payload: {
-            userId: user.id,
-            userName: user.name,
-            organizationId: user.organizationId,
-            siteId: input.siteId ?? null,
-            temporaryLocationId: input.temporaryLocationId ?? null,
-            misc: Boolean(input.misc),
-            locationText: input.locationText ?? null,
-            item: input.item,
-            expenseCategoryId: input.expenseCategoryId ?? null,
-            spentOn: input.spentOn ?? null,
-            amount: input.amount,
-            note: input.note ?? null,
-          },
-        })
-        notifyOfflineQueueChanged()
-        return {
-          id: `pending-exp-${crypto.randomUUID()}`,
-          organizationId: user.organizationId,
-          siteId: input.misc ? null : (input.siteId ?? null),
-          siteName: input.siteId ? '工地' : '未指定工地',
-          locationText: input.locationText ?? null,
-          item: input.item,
-          expenseCategoryId: input.expenseCategoryId ?? null,
-          spentOn: input.spentOn ?? new Date().toISOString().slice(0, 10),
-          amount: input.amount,
-          note: input.note ?? null,
-          status: 'pending_review' as const,
-          reportedBy: user.id,
-          reportedByName: user.name,
-          reportedAt: new Date().toISOString(),
-        }
-      }
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       let receiptPhotoPath = input.receiptPhotoPath ?? null
       if (formal && input.receiptFiles?.length) {
         const paths: string[] = []
@@ -156,12 +116,14 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const reviewExpense = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       id: string
       decision: 'confirm' | 'return' | 'cancel'
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.reviewExpenseReport(user, input)
         : localDb.reviewExpenseReport(user, input)
@@ -170,8 +132,10 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const cancelExpense = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: { id: string; note?: string | null }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.cancelExpenseReport(user, input)
         : localDb.cancelExpenseReport(user, input)
@@ -180,6 +144,7 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const createReceipt = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       siteId?: string | null
       temporaryLocationId?: string | null
@@ -192,44 +157,7 @@ export function useFieldFinance(userId: string | undefined) {
       proofFiles?: File[]
     }) => {
       if (!user) throw new Error('尚未登入')
-      if (formal && !isBrowserOnline()) {
-        if (input.proofFiles?.length) {
-          throw new Error(
-            '離線狀態無法保存簽收；請連線後完成簽名並送出收款。',
-          )
-        }
-        enqueueOfflineOp({
-          operationType: 'cash_receipt',
-          payload: {
-            userId: user.id,
-            userName: user.name,
-            organizationId: user.organizationId,
-            siteId: input.siteId ?? null,
-            temporaryLocationId: input.temporaryLocationId ?? null,
-            misc: Boolean(input.misc),
-            locationText: input.locationText ?? null,
-            amount: input.amount,
-            sourceNote: input.sourceNote ?? null,
-            receivedOn: input.receivedOn ?? null,
-            quotationId: input.quotationId ?? null,
-          },
-        })
-        notifyOfflineQueueChanged()
-        return {
-          id: `pending-rc-${crypto.randomUUID()}`,
-          organizationId: user.organizationId,
-          siteId: input.misc ? null : (input.siteId ?? null),
-          siteName: input.misc ? '雜項（無工地）' : '工地',
-          locationText: input.locationText ?? null,
-          receivedOn: input.receivedOn ?? new Date().toISOString().slice(0, 10),
-          amount: input.amount,
-          sourceNote: input.sourceNote ?? null,
-          status: 'pending_confirm' as const,
-          reportedBy: user.id,
-          reportedByName: user.name,
-          reportedAt: new Date().toISOString(),
-        }
-      }
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       let proofPhotoPath: string | null = null
       if (formal && input.proofFiles?.length) {
         proofPhotoPath = await supabaseRepos.uploadReceiptPhoto({
@@ -258,12 +186,14 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const confirmReceipt = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       id: string
       decision: 'confirm' | 'return' | 'cancel'
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.confirmCashReceipt(user, input)
         : localDb.confirmCashReceipt(user, input)
@@ -272,8 +202,10 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const linkReceiptQuote = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: { id: string; quotationId: string | null }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.linkCashReceiptQuote(user, input)
         : localDb.linkCashReceiptQuote(user, input)
@@ -282,8 +214,10 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const cancelReceipt = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: { id: string; note?: string | null }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.cancelCashReceipt(user, input)
         : localDb.cancelCashReceipt(user, input)
@@ -292,8 +226,10 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const purgeExpense = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: { id: string }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.purgeExpenseReport(user, input)
         : localDb.purgeExpenseReport(user, input)
@@ -302,8 +238,10 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const purgeReceipt = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: { id: string }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.purgeCashReceipt(user, input)
         : localDb.purgeCashReceipt(user, input)
@@ -312,6 +250,7 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const createAdvance = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       siteId?: string | null
       temporaryLocationId?: string | null
@@ -323,6 +262,7 @@ export function useFieldFinance(userId: string | undefined) {
       receiptFiles?: File[]
     }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       let receiptPhotoPath: string | null = null
       if (formal && input.receiptFiles?.length) {
         receiptPhotoPath = await supabaseRepos.uploadReceiptPhoto({
@@ -350,11 +290,13 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const settleAdvances = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       advanceIds: string[]
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.batchSettleEmployeeAdvances(user, input)
         : localDb.batchSettleEmployeeAdvances(user, input)
@@ -363,8 +305,10 @@ export function useFieldFinance(userId: string | undefined) {
   })
 
   const cancelAdvance = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: { id: string; note?: string | null }) => {
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       return formal
         ? supabaseRepos.cancelEmployeeAdvance(user, input)
         : localDb.cancelEmployeeAdvance(user, input)
