@@ -125,7 +125,7 @@ describe('自己核准自己的採購', () => {
         actorId: 'same',
         requesterId: 'same',
       }),
-    ).toThrow(/只有老闆/)
+    ).toThrow(/只有管理員可以自行核准/)
   })
 })
 
@@ -151,7 +151,7 @@ describe('負向：補打卡核准', () => {
         actorId: 'same',
         requesterId: 'same',
       }),
-    ).toThrow(/只有老闆/)
+    ).toThrow(/只有管理員可以自行核准/)
   })
 })
 
