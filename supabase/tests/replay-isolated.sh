@@ -27,7 +27,7 @@ SQL
 # Empty CI-only legacy petty cash tables conflict with the later PET-001 definitions.
 # Recreate them using the canonical historical migration rather than inventing columns.
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
-do $
+do $guard$
 begin
   if exists(select 1 from public.petty_cash_accounts)
      or exists(select 1 from public.petty_cash_top_up_requests)
@@ -35,7 +35,7 @@ begin
      or exists(select 1 from public.petty_cash_ledger_entries) then
     raise exception 'CI petty cash bootstrap must be empty';
   end if;
-end $;
+end $guard$;
 drop table public.petty_cash_ledger_entries;
 drop table public.petty_cash_disbursements;
 drop table public.petty_cash_top_up_requests;
