@@ -871,7 +871,7 @@ async function resumeDraft(
       title: '繼續上傳',
       body: `工地：${payload.siteName || '—'}\n類型：${
         PHOTO_TYPE_LABELS[String(payload.photoType)] || payload.photoType
-      }\n已收：${payload.photoCount ?? 0} 張\n請直接傳圖`,
+      }\n已收：${await countBatchPhotos(admin, draft)} 張\n請直接傳圖`,
       buttons: [
         { label: '完成上傳', data: 'a=photo_done', style: 'primary' },
         { label: '取消上傳', data: 'a=photo_cancel', style: 'secondary' },
@@ -1033,6 +1033,11 @@ async function selectPhotoType(
       ],
     }),
   ]
+}
+
+export async function refreshPhotoCount(admin: Sb, draft: DraftRow): Promise<void> {
+  const count = await countBatchPhotos(admin, draft)
+  draft.draft_payload = { ...draft.draft_payload, photoCount: count }
 }
 
 async function countBatchPhotos(admin: Sb, draft: DraftRow): Promise<number> {
@@ -1479,6 +1484,7 @@ async function prepareActiveDraft(
   if (draft.profile_id !== profile.id || draft.organization_id !== profile.organization_id) throw new Error('draft ownership mismatch')
 
   const age = classifyAge(draft.last_activity_at)
+  if (age !== 'expired' && draft.flow_type === 'photo_upload') await refreshPhotoCount(admin, draft)
   if (age === 'fresh') return { draft, age }
 
   if (age === 'expired') {
