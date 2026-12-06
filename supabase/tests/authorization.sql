@@ -569,6 +569,10 @@ begin
     or (p->'nested'->>'quotation_versions')::integer<>1 then
    raise exception 'purge preview missed linked history';
  end if;
+ if public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg',true) then
+  raise exception 'finance evidence was deletable without purge approval';
+ end if;
+ if not public.prepare_site_purge(sid,p) then raise exception 'purge preparation failed'; end if;
  begin
   perform public.purge_site_with_history(sid,'wrong name',p);
   raise exception 'wrong name accepted';
@@ -581,10 +585,6 @@ begin
  exception when raise_exception then
   if sqlerrm not like '%關聯資料已變更%' then raise; end if;
  end;
- if public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg',true) then
-  raise exception 'finance evidence was deletable without purge approval';
- end if;
- if not public.prepare_site_purge(sid,p) then raise exception 'purge preparation failed'; end if;
  if not public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg',true) then raise exception 'scoped evidence delete denied'; end if;
  delete from storage.objects where bucket_id='site-photos' and name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg';
  if not found then raise exception 'scoped evidence Storage delete failed'; end if;
