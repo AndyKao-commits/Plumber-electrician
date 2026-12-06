@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# This script is intentionally incompatible with remote database connections.
+[[ "${GITHUB_ACTIONS:-}" == true && "${PGHOST:-}" == 127.0.0.1 && "${PGDATABASE:-}" == postgres && "${PGPORT:-}" == 5432 ]] || { echo "Only the ephemeral CI database is allowed"; exit 1; }
+unset PGSERVICE PGSERVICEFILE PGHOSTADDR DATABASE_URL
+cd "$(dirname "$0")/../.."
+run() { echo "::group::$1"; psql -X -v ON_ERROR_STOP=1 -f "$1"; echo "::endgroup::"; }
+# The combined installer contains the core schema and a number of historical patches.
+run supabase/apply.sql
+# Explicit ordering for remaining historical dependencies; do not replay old patches blindly.
+for name in \
+  20261110_attendance_corrections \
+  20261110_line_bind_code_fix_random \
+  20261110_line_flow_drafts \
+  20261110_sync_operations \
+  20261111_org_spend_settings \
+  20261111_profile_grants_web_gps \
+  20261111_role_groups_and_site_delete \
+  20261111_site_members_profile \
+  20261111_boss_set_member_access_apply \
+  20261111_location_checkins \
+  20261112_attendance_site_visit \
+  20261111_line_flow_phase2 \
+  20261112_boss_access_bypass_profile_guard \
+  20261112_login_id_auth \
+  20261117_boss_delegate_access \
+  20261117_salary_payments_daily_wage \
+  20261120_owner_equivalent_permissions \
+  20261124_attendance_same_day_auto_close \
+  20261130_employee_advances_optional_site \
+  20261130_expense_categories_liff_accounting \
+  20261130_expense_category_org_guard \
+  20261130_temporary_accounting_locations \
+  20261130_fix_temp_location_org_trigger_order \
+  20261130_three_roles_temp_location_admin \
+  20261201_line_rich_menu_role_routing; do
+  run "supabase/migrations/$name.sql"
+done
+# The deployment candidates must all compile and run in order.
+for file in supabase/migrations/20261206*.sql; do run "$file"; done
