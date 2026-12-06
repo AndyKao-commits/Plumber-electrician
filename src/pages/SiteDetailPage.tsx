@@ -2,13 +2,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { hasFeature } from '@/domain/featureAccess'
 import { isBossLike } from '@/domain/roleGroups'
+import { effectiveContractAmountWithChangeOrders } from '@/domain/changeOrders'
 import { SITE_STATUS_LABELS } from '@/domain/siteStatus'
 import type { DefectSeverity } from '@/domain/types'
 import {
   EXPENSE_STATUS_LABELS,
   RECEIPT_STATUS_LABELS,
   computeSiteReceiptProgress,
-  sumAcceptedContractForSite,
 } from '@/domain/fieldFinance'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useAttendance } from '@/hooks/useAttendance'
@@ -104,6 +104,12 @@ export function SiteDetailPage() {
     },
   })
 
+  const changeOrdersQuery = useQuery({
+    queryKey: ['change-orders'],
+    enabled: Boolean(siteId && user?.id),
+    queryFn: async () => formal ? supabaseRepos.listChangeOrders() : localDb.listChangeOrders(),
+  })
+
   const allSitePhotos = useMemo(
     () =>
       photos
@@ -132,16 +138,18 @@ export function SiteDetailPage() {
     .filter((r) => r.status === 'confirmed')
     .reduce((s, r) => s + Number(r.amount || 0), 0)
   const siteReceiptProgress = useMemo(() => {
-    if (!siteId) return null
+    if (!siteId || quotesQuery.isPending || quotesQuery.isError || changeOrdersQuery.isPending || changeOrdersQuery.isError) return null
+    const quotes = (quotesQuery.data ?? []).filter(q => !q.deletedAt && q.workflowStatus === 'accepted')
+    const quoteIds = new Set(quotes.map(q => q.id))
     return computeSiteReceiptProgress({
       siteId,
       receipts: relatedReceipts,
-      contractAmount: sumAcceptedContractForSite(
-        quotesQuery.data ?? [],
-        siteId,
-      ),
+      contractAmount: effectiveContractAmountWithChangeOrders({
+        quotes,
+        changeOrders: (changeOrdersQuery.data ?? []).filter(co => quoteIds.has(co.quotationId)),
+      }),
     })
-  }, [siteId, relatedReceipts, quotesQuery.data])
+  }, [siteId, relatedReceipts, quotesQuery.data, quotesQuery.isPending, quotesQuery.isError, changeOrdersQuery.data, changeOrdersQuery.isPending, changeOrdersQuery.isError])
 
   useEffect(() => {
     if (!site) return
