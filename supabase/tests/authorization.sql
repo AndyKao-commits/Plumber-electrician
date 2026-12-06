@@ -522,6 +522,72 @@ begin
  delete from public.photo_uploads where storage_path=path;
  if not found then raise exception 'manager cannot delete construction metadata'; end if;
 end $photo_test$;
+-- Scoped permanent purge is exercised on synthetic rows inside this rollback.
+reset role;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+insert into public.sites(id,organization_id,name,status) values
+('c0000000-0000-4000-8000-000000000003','a0000000-0000-4000-8000-000000000001','CI purge site','closed');
+insert into public.quotations(id,organization_id,project_id,title,tax_mode) values
+('c1000000-0000-4000-8000-000000000003','a0000000-0000-4000-8000-000000000001','c0000000-0000-4000-8000-000000000003','CI purge quote','exclusive');
+insert into public.quotation_versions(organization_id,quotation_id,version_no,quote_number,snapshot) values
+('a0000000-0000-4000-8000-000000000001','c1000000-0000-4000-8000-000000000003',1,'CI-PURGE','{}'::jsonb);
+insert into public.expense_reports(organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name) values
+('a0000000-0000-4000-8000-000000000001','c0000000-0000-4000-8000-000000000003','CI purge site','CI material',100,'confirmed','b0000000-0000-4000-8000-000000000001','CI owner');
+insert into public.cash_receipt_reports(organization_id,site_id,site_name,amount,status,reported_by,reported_by_name) values
+('a0000000-0000-4000-8000-000000000001','c0000000-0000-4000-8000-000000000003','CI purge site',50,'confirmed','b0000000-0000-4000-8000-000000000001','CI owner');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+do $purge$ begin
+ begin
+  perform public.get_site_purge_preview('c0000000-0000-4000-8000-000000000003');
+  raise exception 'worker saw purge preview';
+ exception when raise_exception then
+  if sqlerrm not like '%無權檢查案件刪除%' then raise; end if;
+ end;
+end $purge$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005',true);
+do $purge$ begin
+ begin
+  perform public.get_site_purge_preview('c0000000-0000-4000-8000-000000000003');
+  raise exception 'cross-org purge preview exposed';
+ exception when raise_exception then
+  if sqlerrm not like '%找不到案件%' then raise; end if;
+ end;
+end $purge$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $purge$
+declare p jsonb; sid uuid := 'c0000000-0000-4000-8000-000000000003';
+begin
+ p:=public.get_site_purge_preview(sid);
+ if (p->'counts'->>'quotations.project_id')::integer<>1
+    or (p->'counts'->>'expense_reports.site_id')::integer<>1
+    or (p->'nested'->>'quotation_versions')::integer<>1 then
+   raise exception 'purge preview missed linked history';
+ end if;
+ begin
+  perform public.purge_site_with_history(sid,'wrong name',p);
+  raise exception 'wrong name accepted';
+ exception when raise_exception then
+  if sqlerrm not like '%案件名稱不符%' then raise; end if;
+ end;
+ begin
+  perform public.purge_site_with_history(sid,'CI purge site',p || '{"version":999}'::jsonb);
+  raise exception 'stale preview accepted';
+ exception when raise_exception then
+  if sqlerrm not like '%關聯資料已變更%' then raise; end if;
+ end;
+ if (public.purge_site_with_history(sid,'CI purge site',p)->>'deleted')::boolean is not true then
+  raise exception 'purge did not complete';
+ end if;
+ if exists(select 1 from public.sites where id=sid)
+  or exists(select 1 from public.quotation_versions where quotation_id='c1000000-0000-4000-8000-000000000003')
+  or exists(select 1 from public.expense_reports where site_id=sid)
+  or exists(select 1 from public.cash_receipt_reports where site_id=sid)
+ then raise exception 'purge left linked history'; end if;
+ if not exists(select 1 from public.sites where id='c0000000-0000-4000-8000-000000000001') then
+  raise exception 'purge affected unrelated site';
+ end if;
+end $purge$;
 reset role;
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
