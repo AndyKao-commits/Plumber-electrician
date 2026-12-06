@@ -1112,6 +1112,16 @@ function mapPurchase(row: Record<string, unknown>): PurchaseRecord {
 }
 
 export const supabaseRepos = {
+  async getQuoteOrganizationName(organizationId: string): Promise<string> {
+    const user = await this.getCurrentUser()
+    if (!user || user.organizationId !== organizationId) {
+      throw new AppError('無權讀取此報價的公司資料')
+    }
+    const { data, error } = await sb().from('organizations').select('name').eq('id', organizationId).single()
+    if (error || !data?.name?.trim()) throw new AppError('無法確認報價公司名稱，請稍後再試')
+    return data.name.trim()
+  },
+
   async getCurrentUser(): Promise<AppUser | null> {
     const client = sb()
     const { data: auth, error: authError } = await client.auth.getUser()
