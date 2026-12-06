@@ -130,6 +130,44 @@ begin
  if not exists(select 1 from public.expense_reports where id=first_expense and status='cancelled') then raise exception 'linked expense cancellation failed'; end if;
  if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000002' and status='settled') or not exists(select 1 from public.expense_reports where id=second_expense and status='confirmed') then raise exception 'independent settlement was incorrectly cancelled'; end if;
 end $$;
+-- Real billing lifecycle, not a simulated RPC.
+do $billing$
+declare q uuid; m uuid; d uuid; m2 uuid; d2 uuid; p uuid;
+begin
+ insert into public.quotations(organization_id,project_id,title,tax_mode,workflow_status,quote_number,created_by)
+ values(public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI billing quote','exclusive','accepted','CI-BILLING',auth.uid()) returning id into q;
+ insert into public.billing_milestones(organization_id,quotation_id,code,title,planned_amount,created_by)
+ values(public.current_user_org_id(),q,'CI-1','CI milestone',1000,auth.uid()) returning id into m;
+ perform public.manage_billing_record(q,m,'edit_milestone','CI revised',1200);
+ if not exists(select 1 from public.billing_milestones where id=m and title='CI revised' and planned_amount=1200) then raise exception 'milestone edit failed'; end if;
+ insert into public.billing_documents(organization_id,quotation_id,milestone_id,document_number,title,tax_mode,status,amount_after_tax,snapshot,created_by)
+ values(public.current_user_org_id(),q,m,'CI-DOC-1','CI invoice','exclusive','issued',1200,'{"ci":true}'::jsonb,auth.uid()) returning id into d;
+ update public.billing_milestones set status='billed' where id=m;
+ perform public.manage_billing_record(q,d,'void_document');
+ if not exists(select 1 from public.billing_documents where id=d and status='void' and amount_after_tax=1200 and snapshot='{"ci":true}'::jsonb and voided_by=auth.uid()) then raise exception 'void failed or changed original snapshot'; end if;
+ if not exists(select 1 from public.billing_milestones where id=m and status='planned') then raise exception 'void did not reopen milestone'; end if;
+ begin
+  perform public.manage_billing_record(q,m,'delete_milestone');
+  raise exception 'historical milestone deletion allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%有歷史文件%' then raise; end if;
+ end;
+ insert into public.billing_milestones(organization_id,quotation_id,code,title,planned_amount,created_by)
+ values(public.current_user_org_id(),q,'CI-2','CI allocated milestone',500,auth.uid()) returning id into m2;
+ insert into public.billing_documents(organization_id,quotation_id,milestone_id,document_number,title,tax_mode,status,amount_after_tax,created_by)
+ values(public.current_user_org_id(),q,m2,'CI-DOC-2','CI allocated invoice','exclusive','issued',500,auth.uid()) returning id into d2;
+ insert into public.customer_payments(organization_id,quotation_id,payment_number,amount,method,created_by)
+ values(public.current_user_org_id(),q,'CI-PAY-1',500,'cash',auth.uid()) returning id into p;
+ insert into public.payment_allocations(organization_id,payment_id,billing_document_id,amount,created_by)
+ values(public.current_user_org_id(),p,d2,500,auth.uid());
+ begin
+  perform public.manage_billing_record(q,d2,'void_document');
+  raise exception 'allocated document void allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%已有收款或預收抵充關聯%' then raise; end if;
+ end;
+ if not exists(select 1 from public.billing_documents where id=d2 and status='issued') then raise exception 'allocated document was modified'; end if;
+end $billing$;
 reset role;
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
