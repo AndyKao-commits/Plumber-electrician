@@ -255,6 +255,7 @@ import type {
   UserRole,
 } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
+import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
 
@@ -2125,7 +2126,7 @@ export const supabaseRepos = {
       .insert(payload)
       .select(SALARY_ENTRY_COLS)
       .single()
-    if (error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
+    if (error && input.source !== 'attendance_daily' && isLegacySalaryColumnError(error)) {
       delete payload.source
       delete payload.attendance_date
       delete payload.day_fraction
@@ -2134,6 +2135,9 @@ export const supabaseRepos = {
         .insert(payload)
         .select(SALARY_ENTRY_COLS_LEGACY)
         .single())
+    }
+    if (error && input.source === 'attendance_daily' && isDailyWageConflict(error)) {
+      throw new DailyWageAlreadyExistsError()
     }
     if (error) throw new AppError(toUserMessage(error, '無法新增薪資項目'))
     const row = mapSalaryEntry(data as Record<string, unknown>)
@@ -2261,8 +2265,7 @@ export const supabaseRepos = {
       dailyRate: setting.baseAmount,
       existingEntries: existing,
     })
-    let created = 0
-    for (const d of drafts) {
+    const created = await createMissingDailyWages(drafts, async (d) => {
       await this.createSalaryEntry(actor, {
         userId: uid,
         userName: input.userName,
@@ -2276,8 +2279,7 @@ export const supabaseRepos = {
         attendanceDate: d.attendanceDate,
         dayFraction: d.dayFraction,
       })
-      created += 1
-    }
+    })
     return { created }
   },
 
