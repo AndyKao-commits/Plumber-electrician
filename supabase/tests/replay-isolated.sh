@@ -9,6 +9,8 @@ run() { echo "::group::$1"; psql -X -v ON_ERROR_STOP=1 -f "$1"; echo "::endgroup
 # The legacy installer references quotation_items before its formal-security patch.
 # Build core tables, install the helper functions, then run the quotation dependencies.
 run supabase/schema.sql
+# The combined installer creates a login_id index before its later ALTER patches.
+run supabase/migrations/20261112_login_id_auth.sql
 # Extract only the existing helper definitions, not the later trigger loop.
 awk '/^create or replace function public.current_user_org_id\(\)/{emit=1} /^create or replace function public.protect_profile_privileged_columns\(\)/{emit=0} emit' supabase/apply.sql > /tmp/engineering-ci-helpers.sql
 run /tmp/engineering-ci-helpers.sql
