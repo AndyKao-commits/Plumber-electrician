@@ -62,7 +62,7 @@ with check (split_part(storage_path,'/',1)=organization_id::text and split_part(
  and (site_id is null or public.photo_site_allowed(site_id))
  and (case when source='app-receipt' or split_part(storage_path,'/',3) like 'receipt-%'
  then source='app-receipt' and split_part(storage_path,'/',3) like 'receipt-%'
- else public.current_user_feature_enabled('photos') end)));
+ else public.current_user_feature_enabled('photos') end));
 
 create or replace function public.guard_photo_identity()
 returns trigger language plpgsql set search_path=public,pg_temp as $$
