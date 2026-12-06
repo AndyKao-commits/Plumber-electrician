@@ -1048,7 +1048,7 @@ async function countBatchPhotos(admin: Sb, draft: DraftRow): Promise<number> {
   return count
 }
 
-async function completePhotoBatch(admin: Sb, draft: DraftRow): Promise<LineMessage[]> {
+export async function completePhotoBatch(admin: Sb, draft: DraftRow): Promise<LineMessage[]> {
   const payload = draft.draft_payload || {}
   const batchId = String(payload.batchId ?? '')
   const expected = batchId ? await countBatchPhotos(admin, draft) : 0
@@ -1070,6 +1070,8 @@ async function completePhotoBatch(admin: Sb, draft: DraftRow): Promise<LineMessa
     .from('photo_uploads')
     .select('id, status')
     .eq('batch_id', batchId)
+    .eq('organization_id', draft.organization_id)
+    .eq('uploaded_by', draft.profile_id)
   if (beforeError) {
     console.warn('[line-webhook] list batch failed', beforeError.message)
     return [
@@ -1092,6 +1094,8 @@ async function completePhotoBatch(admin: Sb, draft: DraftRow): Promise<LineMessa
       .from('photo_uploads')
       .update({ status: 'linked' })
       .eq('batch_id', batchId)
+    .eq('organization_id', draft.organization_id)
+    .eq('uploaded_by', draft.profile_id)
       .eq('status', 'pending')
     if (error) {
       console.warn('[line-webhook] complete batch failed', error.message)
@@ -1114,6 +1118,8 @@ async function completePhotoBatch(admin: Sb, draft: DraftRow): Promise<LineMessa
     .from('photo_uploads')
     .select('id, status')
     .eq('batch_id', batchId)
+    .eq('organization_id', draft.organization_id)
+    .eq('uploaded_by', draft.profile_id)
   if (afterError) throw new Error('batch verification failed')
   const success = (afterRows ?? []).filter((r) => r.status === 'linked').length
   const stillPending = (afterRows ?? []).filter((r) => r.status === 'pending').length
@@ -1747,7 +1753,7 @@ async function listSites(
 /**
  * Hard-delete a photo batch (DB rows + storage). Used by cancel / expire / switch.
  */
-async function deletePhotoBatch(
+export async function deletePhotoBatch(
   admin: Sb,
   batchId: string,
   organizationId: string,
@@ -1887,7 +1893,7 @@ async function cancelDraftWithCleanup(
   ]
 }
 
-async function storeLineImage(
+export async function storeLineImage(
   admin: Sb | null,
   lineToken: string,
   profile: Profile,

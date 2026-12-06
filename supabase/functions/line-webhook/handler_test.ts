@@ -1,4 +1,4 @@
-import { webhookHandler, acquireEventLease, refreshPhotoCount } from './handler.ts'
+import { webhookHandler, acquireEventLease, refreshPhotoCount, storeLineImage, deletePhotoBatch, completePhotoBatch } from './handler.ts'
 function equal(a: unknown, b: unknown) { if (a !== b) throw new Error(`expected ${b}, received ${a}`) }
 async function signed(body: string) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('test-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
@@ -101,4 +101,111 @@ Deno.test('photo count query failure does not fabricate a count', async () => {
   let failed = false
   try { await refreshPhotoCount({from:()=>query} as any,draft as any) } catch { failed = true }
   equal(failed,true); equal(draft.draft_payload.photoCount,9)
+})
+
+function photoFixture(opts: {existing?: any; insertError?: boolean; uploadError?: boolean; removeError?: boolean; deleteError?: boolean; rows?: any[]} = {}) {
+  const rows = [...(opts.rows ?? [])]
+  const uploaded: string[] = [], removed: string[] = [], queries: any[] = []
+  let lookups = 0, inserted = 0
+  const client = {
+    from(table: string) {
+      let mode = 'select', filters: any[] = [], head = false, patch: any = {}
+      const filtered = () => rows.filter(row => filters.every(([key,value,op]) => op==='in' ? value.includes(row[key]) : row[key]===value))
+      const q: any = {
+        select(_columns: string, config?: any) { head=!!config?.head; return q },
+        eq(key: string,value: any) { filters.push([key,value,'eq']); return q },
+        in(key: string,value: any) { filters.push([key,value,'in']); return q },
+        async maybeSingle() { lookups++; return {data:opts.existing ?? filtered()[0] ?? null,error:null} },
+        async insert(row: any) { inserted++; if(opts.insertError) return {error:{message:'insert failed'}}; rows.push({id:'new-'+inserted,...row}); return {error:null} },
+        delete() { mode='delete'; return q },
+        update(value: any) { mode='update'; patch=value; return q },
+        then(resolve: any,reject: any) {
+          queries.push({table,mode,filters})
+          let result: any
+          if(table==='line_flow_drafts') result={error:null}
+          else if(mode==='delete') {
+            if(opts.deleteError) result={error:{message:'delete failed'}}
+            else { for(const row of filtered()) rows.splice(rows.indexOf(row),1); result={error:null} }
+          } else if(mode==='update') {
+            for(const row of filtered()) Object.assign(row,patch)
+            result={error:null}
+          } else result={data:filtered(),count:head?filtered().length:null,error:null}
+          return Promise.resolve(result).then(resolve,reject)
+        }
+      }
+      return q
+    },
+    storage: {from: (_bucket: string)=>({
+      async upload(path: string) { uploaded.push(path); return {error:opts.uploadError?{message:'upload failed'}:null} },
+      async remove(paths: string[]) { removed.push(...paths); return {error:opts.removeError?{message:'remove failed'}:null} }
+    })}
+  }
+  return {client:client as any,rows,uploaded,removed,queries,stats:()=>({lookups,inserted})}
+}
+const photoProfile = {id:'staff',organization_id:'org'} as any
+const photoMeta = {siteId:'site',photoType:'during',batchId:'batch'}
+async function withPhotoDownload(run: ()=>Promise<void>) {
+  const original=globalThis.fetch
+  globalThis.fetch=async()=>new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'image/jpeg'}})
+  try { await run() } finally { globalThis.fetch=original }
+}
+Deno.test('photo upload writes storage and one pending record',async()=>withPhotoDownload(async()=>{
+  const f=photoFixture()
+  const result=await storeLineImage(f.client,'test',photoProfile,'msg',photoMeta)
+  equal(result.ok,true); equal(f.uploaded.length,1); equal(f.rows.length,1)
+  equal(f.rows[0].storage_path,f.uploaded[0]); equal(f.rows[0].status,'pending')
+}))
+Deno.test('redelivered message in same batch does not upload again',async()=>{
+  const f=photoFixture({existing:{storage_path:'existing',batch_id:'batch'}})
+  const result=await storeLineImage(f.client,'test',photoProfile,'msg',photoMeta)
+  equal(result.ok,true); equal(f.uploaded.length,0); equal(f.stats().inserted,0)
+})
+Deno.test('redelivery from another batch does not relink photo',async()=>{
+  const f=photoFixture({existing:{storage_path:'existing',batch_id:'old'}})
+  const result=await storeLineImage(f.client,'test',photoProfile,'msg',photoMeta)
+  equal(result.ok,false); equal(f.uploaded.length,0); equal(f.stats().inserted,0)
+})
+Deno.test('failed metadata insert cleans newly uploaded object',async()=>withPhotoDownload(async()=>{
+  const f=photoFixture({insertError:true})
+  const result=await storeLineImage(f.client,'test',photoProfile,'msg',photoMeta)
+  equal(result.ok,false); equal(f.uploaded.length,1); equal(f.removed[0],f.uploaded[0]); equal(f.rows.length,0)
+}))
+Deno.test('storage upload failure never inserts metadata',async()=>withPhotoDownload(async()=>{
+  const f=photoFixture({uploadError:true})
+  const result=await storeLineImage(f.client,'test',photoProfile,'msg',photoMeta)
+  equal(result.ok,false); equal(f.stats().inserted,0)
+}))
+Deno.test('failed compensating storage deletion never reports successful upload',async()=>withPhotoDownload(async()=>{
+  const f=photoFixture({insertError:true,removeError:true})
+  const result=await storeLineImage(f.client,'test',photoProfile,'msg',photoMeta)
+  equal(result.ok,false); equal(f.removed.length,1)
+}))
+function batchRows() {return [
+  {id:'p',batch_id:'batch',organization_id:'org',uploaded_by:'staff',status:'pending',storage_path:'pending.jpg'},
+  {id:'l',batch_id:'batch',organization_id:'org',uploaded_by:'staff',status:'linked',storage_path:'linked.jpg'},
+  {id:'x',batch_id:'batch',organization_id:'other',uploaded_by:'other',status:'pending',storage_path:'other.jpg'}
+]}
+Deno.test('cancel deletes only owned pending photo and protects linked photos',async()=>{
+  const f=photoFixture({rows:batchRows()})
+  const result=await deletePhotoBatch(f.client,'batch','org','staff')
+  equal(result.deleted,1); equal(f.removed.join(','),'pending.jpg')
+  equal(f.rows.map(r=>r.id).sort().join(','),'l,x')
+})
+Deno.test('cancel storage failure leaves metadata available for retry',async()=>{
+  const f=photoFixture({rows:batchRows(),removeError:true})
+  const result=await deletePhotoBatch(f.client,'batch','org','staff')
+  equal(result.failed,1); equal(f.rows.length,3)
+})
+Deno.test('cancel metadata failure is reported instead of success',async()=>{
+  const f=photoFixture({rows:batchRows(),deleteError:true})
+  const result=await deletePhotoBatch(f.client,'batch','org','staff')
+  equal(result.failed,1); equal(f.rows.length,3)
+})
+Deno.test('complete links only owned pending photos in batch',async()=>{
+  const f=photoFixture({rows:batchRows()})
+  const draft={id:'draft',organization_id:'org',profile_id:'staff',draft_payload:{batchId:'batch',siteName:'工地',photoType:'during'}} as any
+  const result=await completePhotoBatch(f.client,draft)
+  equal(f.rows.find(r=>r.id==='p').status,'linked')
+  equal(f.rows.find(r=>r.id==='x').status,'pending')
+  equal(f.removed.length,0); equal(result[0].altText,'上傳完成')
 })
