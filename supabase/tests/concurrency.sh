@@ -87,4 +87,21 @@ begin
  if not exists(select 1 from public.billing_documents where id='f2000000-0000-4000-8000-000000000002' and status='issued') or (select count(*) from public.advance_applications where billing_document_id='f2000000-0000-4000-8000-000000000002') <> 1 then raise exception 'advance/void inconsistency'; end if;
 end $verify$;
 SQL
+# Concurrent approval of the same missed punch: the second transaction must
+# wait on the request row and fail without creating a second attendance.
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+set role authenticated;
+select set_config('request.jwt.claim.sub','b1000000-0000-4000-8000-000000000002',false);
+insert into public.attendance_corrections(id,organization_id,user_id,proposed_clock_in_at,proposed_clock_out_at,reason,status)
+values('e1000000-0000-4000-8000-000000000011',public.current_user_org_id(),auth.uid(),'2026-11-05T01:00:00Z','2026-11-05T09:00:00Z','CI concurrent correction','pending');
+SQL
+approve="select public.approve_attendance_correction_atomic('e1000000-0000-4000-8000-000000000011');"
+race "$approve" "$approve" '找不到待核准補打卡申請或已處理' attendance_approval
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+do $verify$
+begin
+ if (select count(*) from public.attendance where organization_id='a1000000-0000-4000-8000-000000000001' and user_id='b1000000-0000-4000-8000-000000000002' and clock_in_at='2026-11-05T01:00:00Z' and clock_out_at='2026-11-05T09:00:00Z' and status='clocked_out') <> 1 then raise exception 'concurrent approval attendance count mismatch'; end if;
+ if not exists(select 1 from public.attendance_corrections where id='e1000000-0000-4000-8000-000000000011' and status='approved' and reviewed_by='b1000000-0000-4000-8000-000000000001') then raise exception 'concurrent approval result invalid'; end if;
+end $verify$;
+SQL
 echo 'Concurrent transaction checks passed'
