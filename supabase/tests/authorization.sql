@@ -313,6 +313,55 @@ begin
  update public.attendance_corrections set status='approved',reviewed_by=auth.uid(),reviewed_at=now(),effective_clock_in_at=proposed_clock_in_at,effective_clock_out_at=proposed_clock_out_at,effective_site_id=proposed_site_id where client_operation_id='e0000000-0000-4000-8000-000000000001';
  if not found then raise exception 'owner correction approval blocked'; end if;
 end $correction$;
+-- Exercise the real atomic approval RPC under authenticated identities.
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+insert into public.attendance_corrections(id,organization_id,user_id,proposed_clock_in_at,proposed_clock_out_at,reason,status)
+values('e0000000-0000-4000-8000-000000000011',public.current_user_org_id(),auth.uid(),'2026-11-01T01:00:00Z','2026-11-01T09:00:00Z','CI atomic closed shift','pending'),
+('e0000000-0000-4000-8000-000000000012',public.current_user_org_id(),auth.uid(),'2026-11-02T01:00:00Z',null,'CI historical open shift','pending'),
+('e0000000-0000-4000-8000-000000000013',public.current_user_org_id(),auth.uid(),'2026-11-03T01:00:00Z','2026-11-04T01:00:00Z','CI invalid cross day','pending');
+do $atomic$
+begin
+ begin
+  perform public.approve_attendance_correction_atomic('e0000000-0000-4000-8000-000000000011');
+  raise exception 'worker RPC approval allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%無權核准補打卡%' then raise; end if;
+ end;
+end $atomic$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005',true);
+do $atomic$
+begin
+ begin
+  perform public.approve_attendance_correction_atomic('e0000000-0000-4000-8000-000000000011');
+  raise exception 'foreign RPC approval allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%找不到待核准補打卡申請或已處理%' then raise; end if;
+ end;
+end $atomic$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $atomic$
+declare c public.attendance_corrections%rowtype;
+begin
+ c := public.approve_attendance_correction_atomic('e0000000-0000-4000-8000-000000000011');
+ if c.status <> 'approved' or c.reviewed_by is distinct from auth.uid() or c.effective_clock_out_at is distinct from '2026-11-01T09:00:00Z'::timestamptz then raise exception 'atomic review result invalid'; end if;
+ if (select count(*) from public.attendance where user_id=c.user_id and clock_in_at=c.effective_clock_in_at and clock_out_at=c.effective_clock_out_at and status='clocked_out') <> 1 then raise exception 'atomic attendance missing or duplicated'; end if;
+ begin
+  perform public.approve_attendance_correction_atomic(c.id);
+  raise exception 'repeat RPC approval allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%找不到待核准補打卡申請或已處理%' then raise; end if;
+ end;
+ c := public.approve_attendance_correction_atomic('e0000000-0000-4000-8000-000000000012');
+ if c.effective_clock_out_at is distinct from public.attendance_day_end(c.proposed_clock_in_at) then raise exception 'historical auto-close effective time mismatch'; end if;
+ if not exists(select 1 from public.attendance where user_id=c.user_id and clock_in_at=c.effective_clock_in_at and clock_out_at=c.effective_clock_out_at and status='clocked_out') then raise exception 'historical auto-close missing'; end if;
+ begin
+  perform public.approve_attendance_correction_atomic('e0000000-0000-4000-8000-000000000013');
+  raise exception 'cross-day approval allowed';
+ exception when raise_exception then
+  if sqlerrm not like '%補打卡時間不可跨日或倒置%' then raise; end if;
+ end;
+ if not exists(select 1 from public.attendance_corrections where id='e0000000-0000-4000-8000-000000000013' and status='pending') or exists(select 1 from public.attendance where user_id=c.user_id and clock_in_at='2026-11-03T01:00:00Z') then raise exception 'invalid approval mutated data'; end if;
+end $atomic$;
 -- Storage metadata operations as actual authenticated roles.
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
 do $storage_test$
