@@ -1813,7 +1813,7 @@ async function storeLineImage(
   lineToken: string,
   profile: Profile,
   messageId: string,
-  meta: { siteId: string | null; photoType: string; batchId: string },
+  meta: { siteId: string | null; photoType: string; batchId: string; financeAttachment?: boolean },
 ): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
   if (!admin) return { ok: false, error: '收圖失敗：伺服器尚未設定資料庫。' }
   if (!messageId) return { ok: false, error: '收圖失敗：缺少訊息編號。' }
@@ -1838,7 +1838,7 @@ async function storeLineImage(
       : contentType.includes('webp')
         ? 'webp'
         : 'jpg'
-    const path = `${profile.organization_id}/${profile.id}/${crypto.randomUUID()}.${ext}`
+    const path = `${profile.organization_id}/${profile.id}/${meta.financeAttachment ? 'receipt-' : ''}${crypto.randomUUID()}.${ext}`
 
     const { error: uploadError } = await admin.storage.from('site-photos').upload(path, bytes, {
       contentType,
@@ -1857,7 +1857,7 @@ async function storeLineImage(
       content_type: contentType,
       byte_size: bytes.byteLength,
       line_message_id: messageId,
-      source: 'line',
+      source: meta.financeAttachment ? 'app-receipt' : 'line',
       status: 'pending',
       batch_id: meta.batchId,
       photo_type: meta.photoType,
@@ -3271,6 +3271,7 @@ async function handleCashReceiptImage(
     siteId: payload.siteId ? String(payload.siteId) : null,
     photoType: 'unclassified',
     batchId,
+    financeAttachment: true,
   })
   if (!result.ok) return [textMsg(result.error)]
 
