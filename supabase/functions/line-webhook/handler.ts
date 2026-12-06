@@ -208,7 +208,7 @@ export async function webhookHandler(req: Request): Promise<Response> {
   for (const event of body.events ?? []) {
     if (!event.replyToken) continue
     try {
-      const messages = await handleEvent(admin, token, event)
+      const messages = await handleSerializedEvent(admin, token, event)
       if (messages.length > 0 && (await replyMessages(token, event.replyToken, messages))) {
         replied += 1
       }
@@ -229,6 +229,21 @@ export async function webhookHandler(req: Request): Promise<Response> {
 }
 
 // The production entrypoint starts the server below; tests import the handler module directly.
+
+async function handleSerializedEvent(admin: Sb | null, token: string, event: LineEvent): Promise<LineMessage[]> {
+  const userId = String(event.source?.userId ?? '').trim()
+  if (!admin || !userId || (event.source?.type && event.source.type !== 'user') || event.type === 'follow') return handleEvent(admin, token, event)
+  const lease = crypto.randomUUID()
+  const { data, error } = await admin.rpc('claim_line_event_lease', { p_user_id: userId, p_token: lease })
+  if (error) throw new Error('event lease unavailable')
+  if (data !== true) return [textMsg('上一個操作正在處理，請稍後重新操作。若是照片，請確認收到張數後再補傳。')]
+  try {
+    return await handleEvent(admin, token, event)
+  } finally {
+    const { error: releaseError } = await admin.rpc('release_line_event_lease', { p_user_id: userId, p_token: lease })
+    if (releaseError) console.warn('[line-webhook] event lease release failed')
+  }
+}
 
 async function handleEvent(
   admin: Sb | null,
