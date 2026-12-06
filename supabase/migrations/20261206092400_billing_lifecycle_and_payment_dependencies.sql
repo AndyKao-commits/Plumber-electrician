@@ -185,4 +185,35 @@ begin
 end; $$;
 revoke all on function public.manage_billing_record(uuid,uuid,text,text,numeric) from public,anon;
 grant execute on function public.manage_billing_record(uuid,uuid,text,text,numeric) to authenticated;
+
+-- Enforce document history at the table boundary, including direct API writes.
+create or replace function public.protect_issued_billing_document()
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $billing_guard$
+begin
+ if tg_op='DELETE' then
+  if old.status in ('issued','void') then raise exception '正式或作廢請款文件不可刪除'; end if;
+  return old;
+ end if;
+ if old.status='void' then
+  if new is distinct from old then raise exception '作廢請款文件不可修改'; end if;
+ elsif old.status='issued' then
+  if (to_jsonb(new)-array['status','updated_at','voided_at','voided_by']) is distinct from
+     (to_jsonb(old)-array['status','updated_at','voided_at','voided_by']) then
+   raise exception '正式請款文件內容不可修改';
+  end if;
+  if new.status='void' then
+   if exists(select 1 from public.payment_allocations where billing_document_id=old.id)
+      or exists(select 1 from public.advance_applications where billing_document_id=old.id) then
+    raise exception '已有收款或預收抵充關聯，不可直接處理';
+   end if;
+   new.voided_at:=now();
+   new.voided_by:=auth.uid();
+  elsif new.status is distinct from old.status or new.voided_at is distinct from old.voided_at or new.voided_by is distinct from old.voided_by then
+   raise exception '正式請款文件狀態不可變更';
+  end if;
+ end if;
+ return new;
+end $billing_guard$;
+revoke all on function public.protect_issued_billing_document() from public,anon,authenticated;
+
 notify pgrst,'reload schema';
