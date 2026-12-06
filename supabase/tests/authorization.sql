@@ -31,6 +31,24 @@ end $$;
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
 do $$ begin
  if public.current_user_feature_enabled('quotes') or public.current_user_feature_enabled('site_delete') then raise exception 'worker feature escalation'; end if;
+ -- Verify actual table policies, not only helper return values.
+ if exists(select 1 from public.sites where id='c0000000-0000-4000-8000-000000000002') then raise exception 'cross-org site SELECT allowed'; end if;
+ delete from public.sites where id='c0000000-0000-4000-8000-000000000001';
+ if found then raise exception 'worker site DELETE allowed'; end if;
+ update public.sites set name='unauthorized change' where id='c0000000-0000-4000-8000-000000000002';
+ if found then raise exception 'cross-org site UPDATE allowed'; end if;
+ begin
+  insert into public.employee_advances(organization_id,employee_id,employee_name,item,amount,status)
+  values('a0000000-0000-4000-8000-000000000001',auth.uid(),'CI worker','CI forbidden settlement',100,'settled');
+  raise exception 'worker inserted settled advance';
+ exception when insufficient_privilege then null;
+ end;
+ insert into public.employee_advances(id,organization_id,employee_id,employee_name,item,amount,status)
+ values('d0000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000001',auth.uid(),'CI worker','CI valid advance',100,'open');
+ update public.employee_advances set status='settled' where id='d0000000-0000-4000-8000-000000000001';
+ if found then raise exception 'worker advance UPDATE allowed'; end if;
+ if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000001' and status='open') then raise exception 'worker own advance SELECT failed'; end if;
+
  if not public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-test.jpg',false) then raise exception 'own receipt blocked'; end if;
  if public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000002/receipt-test.jpg',false) then raise exception 'other receipt exposed'; end if;
  begin
