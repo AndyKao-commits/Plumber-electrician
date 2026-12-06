@@ -21,6 +21,8 @@ select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001'
 do $$ begin
  if not public.current_user_feature_enabled('quotes') or not public.current_user_feature_enabled('site_delete') then raise exception 'owner feature regression'; end if;
  if not public.current_user_is_boss_like() then raise exception 'owner role regression'; end if;
+ if not exists(select 1 from public.organizations where id=public.current_user_org_id() and name='CI organization A') then raise exception 'own quote organization heading unavailable'; end if;
+ if exists(select 1 from public.organizations where id='a0000000-0000-4000-8000-000000000002') then raise exception 'cross-org company heading exposed'; end if;
  perform public.get_site_history_counts('c0000000-0000-4000-8000-000000000001');
  if public.photo_path_allowed('a0000000-0000-4000-8000-000000000002/b0000000-0000-4000-8000-000000000005/receipt-test.jpg',false) then raise exception 'cross-org attachment exposure'; end if;
 end $$;
@@ -227,6 +229,18 @@ begin
  end;
  if not exists(select 1 from public.billing_documents where id=d and status='issued') then raise exception 'advance-backed document modified'; end if;
 end $billing$;
+-- Existing quote read authorization also protects export source data.
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+do $quote_export$
+begin
+ if exists(select 1 from public.quotations where quote_number='CI-BILLING') then raise exception 'worker can read unauthorized quote export source'; end if;
+end $quote_export$;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005',true);
+do $quote_export$
+begin
+ if not exists(select 1 from public.organizations where id=public.current_user_org_id() and name='CI organization B') then raise exception 'second organization heading unavailable'; end if;
+ if exists(select 1 from public.organizations where id='a0000000-0000-4000-8000-000000000001') or exists(select 1 from public.quotations where quote_number='CI-BILLING') then raise exception 'cross-org export source exposed'; end if;
+end $quote_export$;
 -- Storage metadata operations as actual authenticated roles.
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
 do $storage_test$
