@@ -36,6 +36,8 @@ begin
   end if;
   return own_path or manager;
  end if;
+ -- Allow the uploader to clean up an object whose metadata insert failed.
+ if own_path and not exists(select 1 from public.photo_uploads p where p.storage_path=p_path) then return true; end if;
  if not public.current_user_feature_enabled('photos') then return false; end if;
  if p_write and not (own_path or manager) then return false; end if;
  return exists(select 1 from public.photo_uploads p where p.storage_path=p_path and p.organization_id=public.current_user_org_id()
@@ -52,13 +54,15 @@ where p.source is distinct from 'app-receipt' and public.photo_path_is_finance(p
 create policy photo_uploads_read_guard on public.photo_uploads as restrictive for select to authenticated
 using (public.photo_path_allowed(storage_path,false));
 create policy photo_uploads_update_guard on public.photo_uploads as restrictive for update to authenticated
-using (public.photo_path_allowed(storage_path,true)) with check (public.photo_path_allowed(storage_path,true));
+using (public.photo_path_allowed(storage_path,true) and source is distinct from 'app-receipt') with check (public.photo_path_allowed(storage_path,true) and source is distinct from 'app-receipt');
 create policy photo_uploads_delete_guard on public.photo_uploads as restrictive for delete to authenticated
 using (public.photo_path_allowed(storage_path,true));
 create policy photo_uploads_insert_guard on public.photo_uploads as restrictive for insert to authenticated
 with check (split_part(storage_path,'/',1)=organization_id::text and split_part(storage_path,'/',2)=auth.uid()::text
- and ((source='app-receipt' and split_part(storage_path,'/',3) like 'receipt-%') or
- (public.current_user_feature_enabled('photos') and (site_id is null or public.photo_site_allowed(site_id)))));
+ and (site_id is null or public.photo_site_allowed(site_id))
+ and (case when source='app-receipt' or split_part(storage_path,'/',3) like 'receipt-%'
+ then source='app-receipt' and split_part(storage_path,'/',3) like 'receipt-%'
+ else public.current_user_feature_enabled('photos') end)));
 
 create or replace function public.guard_photo_identity()
 returns trigger language plpgsql set search_path=public,pg_temp as $$
