@@ -272,7 +272,7 @@ create table if not exists private.site_purge_grants (
 revoke all on private.site_purge_grants from public,anon,authenticated;
 
 create or replace function private.site_purge_path_allowed(p_path text)
-returns boolean language sql stable security definer set search_path=public,private,pg_temp as $
+returns boolean language sql stable security definer set search_path=public,private,pg_temp as $$
  select exists (
    select 1 from private.site_purge_grants g
    join public.sites s on s.id=g.site_id and s.organization_id=public.current_user_org_id()
@@ -280,11 +280,11 @@ returns boolean language sql stable security definer set search_path=public,priv
    and s.status='closed' and g.preview->'storage_paths' ? p_path
    and public.current_user_feature_enabled('site_delete')
  )
-$;
+$$;
 revoke all on function private.site_purge_path_allowed(text) from public,anon,authenticated;
 
 create or replace function public.prepare_site_purge(p_site uuid,p_preview jsonb)
-returns boolean language plpgsql security definer set search_path=public,private,pg_temp as $
+returns boolean language plpgsql security definer set search_path=public,private,pg_temp as $$
 declare v_preview jsonb; v_paths text[];
 begin
  if auth.uid() is null or not public.current_user_feature_enabled('site_delete') then
@@ -306,14 +306,14 @@ begin
  values(auth.uid(),p_site,v_preview,now()+interval '5 minutes')
  on conflict(actor_id,site_id) do update set preview=excluded.preview,expires_at=excluded.expires_at;
  return true;
-end $;
+end $$;
 revoke all on function public.prepare_site_purge(uuid,jsonb) from public,anon;
 grant execute on function public.prepare_site_purge(uuid,jsonb) to authenticated;
 
 -- Keep ordinary photo/finance evidence protections; the approved manager
 -- may delete only the exact files listed for the one pending site purge.
 create or replace function public.photo_path_allowed(p_path text, p_write boolean default false)
-returns boolean language plpgsql stable security definer set search_path=public,private,pg_temp as $
+returns boolean language plpgsql stable security definer set search_path=public,private,pg_temp as $$
 declare own_path boolean; manager boolean; finance boolean;
 begin
  if auth.uid() is null or split_part(p_path,'/',1) is distinct from public.current_user_org_id()::text then return false; end if;
@@ -335,6 +335,6 @@ begin
  return exists(select 1 from public.photo_uploads p where p.storage_path=p_path and p.organization_id=public.current_user_org_id()
   and (public.photo_site_allowed(p.site_id) or (p.site_id is null and (own_path or manager))))
   or (own_path and not exists(select 1 from public.photo_uploads p where p.storage_path=p_path));
-end $;
+end $$;
 
 notify pgrst,'reload schema';
