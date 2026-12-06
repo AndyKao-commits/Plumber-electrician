@@ -16,6 +16,14 @@ awk '/^create or replace function public.current_user_org_id\(\)/{emit=1} /^crea
 run /tmp/engineering-ci-helpers.sql
 run supabase/migrations/20261111_quotation_items.sql
 run supabase/migrations/20261111_quote_case_export.sql
+# The postgres image alone does not run Storage API service migrations.
+# Supply the bucket metadata columns used by the application in this CI-only fixture.
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+alter table storage.buckets
+  add column if not exists public boolean not null default false,
+  add column if not exists file_size_limit bigint,
+  add column if not exists allowed_mime_types text[];
+SQL
 run supabase/apply.sql
 # Explicit ordering for remaining historical dependencies; do not replay old patches blindly.
 for name in \
