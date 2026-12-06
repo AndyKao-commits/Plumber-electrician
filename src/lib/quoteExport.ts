@@ -198,12 +198,12 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
   pdf.setFont('NotoSansTC', 'normal')
   const left = 14, right = 196, bottom = 280
   let y = 16
-  const lineHeight = 5
+  const lineHeight = 5.5
   const company = display(options.companyName, PRODUCT.name)
   const page = () => { pdf.addPage(); y = 16 }
   const ensure = (height: number) => { if (y + height > bottom) page() }
   const wrap = (value: string, width: number): string[] => pdf.splitTextToSize(value, width) as string[]
-  const paragraph = (value: string, size = 10) => {
+  const paragraph = (value: string, size = 11) => {
     pdf.setFontSize(size)
     const height = Math.max(lineHeight, size * 0.3528 * 1.35)
     for (const line of wrap(value, right - left)) {
@@ -216,7 +216,7 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
   paragraph(company, 11)
   paragraph('工程報價單', 17)
   y += 5
-  pdf.setTextColor(28, 36, 48)
+  pdf.setTextColor(18, 26, 36)
   paragraph('報價單編號：' + display(snapshot.quoteNumber) + '    版本：v' + snapshot.versionNo)
   paragraph('報價日期：' + display(snapshot.quoteDate) + '    有效期限：' + display(snapshot.validUntil))
   paragraph('客戶名稱：' + display(snapshot.customerName))
@@ -229,24 +229,24 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
   const row = (lines: string[][], count: number, header = false) => {
     const height = count * lineHeight + 4
     let x = left
-    pdf.setDrawColor(216, 222, 232)
-    pdf.setFontSize(9)
+    pdf.setDrawColor(176, 187, 200)
+    pdf.setFontSize(10)
     for (let c = 0; c < widths.length; c++) {
-      if (header) pdf.setFillColor(237, 242, 247)
+      if (header) pdf.setFillColor(225, 233, 240)
       pdf.rect(x, y, widths[c], height, header ? 'FD' : 'S')
       for (let l = 0; l < lines[c].length; l++) {
         const numeric = c === 3 || c >= 5
-        pdf.text(lines[c][l], numeric ? x + widths[c] - 2 : x + 2, y + 5 + l * lineHeight, { align: numeric ? 'right' : 'left' })
+        pdf.text(lines[c][l], numeric ? x + widths[c] - 2 : x + 2, y + 5.5 + l * lineHeight, { align: numeric ? 'right' : 'left' })
       }
       x += widths[c]
     }
     y += height
   }
-  const tableHeader = () => { pdf.setFontSize(9); const lines = headers.map((v, i) => wrap(v, widths[i] - 4)); row(lines, Math.max(...lines.map(v => v.length)), true) }
+  const tableHeader = () => { pdf.setFontSize(10); const lines = headers.map((v, i) => wrap(v, widths[i] - 4)); row(lines, Math.max(...lines.map(v => v.length)), true) }
   ensure(18)
   tableHeader()
   for (const item of snapshot.items) {
-    pdf.setFontSize(9)
+    pdf.setFontSize(10)
     const values = [String(item.lineNo), QUOTE_ITEM_KIND_LABELS[item.kind] || '工程項目', display(item.description), formatQty(item.qty), display(item.unit), money(item.unitPrice), money(item.amount)]
     const lines = values.map((v, i) => wrap(v, widths[i] - 4))
     const total = Math.max(...lines.map(v => v.length))
@@ -262,13 +262,13 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
     }
   }
   if (!snapshot.items.length) paragraph('尚未建立報價細項')
-  ensure(32)
+  ensure(36)
   y += 5
   for (const [label, amount] of [['小計', snapshot.subtotal], ['折扣', snapshot.discount], ['稅額', snapshot.taxAmount], ['報價總金額', snapshot.total]] as const) {
-    pdf.setFontSize(label === '報價總金額' ? 13 : 10)
+    pdf.setFontSize(label === '報價總金額' ? 14 : 11)
     pdf.text(label, 115, y + 4)
     pdf.text(money(amount), right, y + 4, { align: 'right' })
-    y += 6
+    y += 7
   }
   y += 5
   paragraph('付款方式：' + display(snapshot.paymentTerms, '依約定'))
@@ -278,7 +278,7 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
   paragraph('版本產生時間：' + (options.generatedAtLabel || new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), 9)
   for (let p = 1; p <= pdf.getNumberOfPages(); p++) {
     pdf.setPage(p)
-    pdf.setFontSize(9)
+    pdf.setFontSize(10)
     pdf.text(p + ' / ' + pdf.getNumberOfPages(), right, 289, { align: 'right' })
   }
   return pdf
