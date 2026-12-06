@@ -148,6 +148,7 @@ export function QuoteDetailPage() {
 
   function pdfOptions() {
     return {
+      companyName: '偉豐水電工程',
       contactPhone: quote?.customerPhone ?? null,
       constructionNotes: quote?.constructionNotes ?? null,
     }
@@ -664,13 +665,13 @@ export function QuoteDetailPage() {
           <div className="stack">
             {items.map((item, index) => (
               <div key={item.id} className="site-link stack">
-                <div className="row between">
-                  <strong>
+                <div className="stack" style={{ minWidth: 0, gap: 8 }}>
+                  <strong style={{ overflowWrap: 'anywhere' }}>
                     #{item.lineNo} {QUOTE_ITEM_KIND_LABELS[item.kind]} ·{' '}
                     {item.description}
                   </strong>
                   {canEdit ? (
-                    <div className="row" style={{ gap: 4 }}>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className="btn btn-ghost"
