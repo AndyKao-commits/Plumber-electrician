@@ -106,3 +106,11 @@ Build #152 通過，Database #76 發現管理者代建出勤 RLS 限制；候選
 - 新增 CI 建置產出檢查 scripts/verify-online-only-sw.mjs：直接執行產出 dist/sw.js 的 Workbox 註冊邏輯（隔離 stub），驗證 precache 僅靜態資源、無 runtime route 或 background sync，並驗證 manifest 安裝 metadata。新提交測試待 CI，不宣稱已通過。
 - 手機舊版 SW 更新、安裝、深層連結仍須實機測試。舊佇列及 formalOfflineDrafts 函式仍存在，全部呼叫來源尚未完成掃描；禁止刪除歷史資料。
 - Vercel/Supabase/LINE 測試環境隔離尚未確認，仍禁止實機寫入；其餘發布門檻不變。
+
+## 2026-12-06 PWA 產出驗收及隔離環境證據
+- 基準 0a075b70f1870932c9cd302ca6a9d3b777ac5779，PR #120 160 commits / 65 files。Build #171 (47667431778)、Database #95 (47667431792)、LINE Webhook #15 (47667431756) 全數 success。
+- Build #170 的失敗僅為驗證腳本未允許 manifest.webmanifest；0a075b7 僅允許該安裝 manifest。Build #171 job 146138516632 實際日誌：69 test files、254 tests passed；queryClient.test.ts 2 tests、lineLogin.test.ts 3 tests；第 9 步 Verify generated online-only service worker success，輸出 Online-only Service Worker verified: 9 static precache entries, no runtime routes; manifest present. 產出檢查不替代舊 SW 更新、手機安裝、深連結實測。
+- 本批讀取 PhotosPage、ReportsPage、QuoteDetailPage、SiteDetailPage、LiffFrame 指定關鍵字；直接照片下載及組織/案件查詢為讀取，工地成員寫入使用 Mutation；未發現本批重試覆寫。其餘頁面、元件、lib 呼叫來源及歷史離線資料完整性尚未完成，不能宣告全站清查完成。
+- Supabase 唯讀專案清單僅有正式 andy electrician (rhpzvqvkmllbdtkpouwn)，未發現可存取的獨立測試專案。Vercel 工程管家專案不可存取，LINE 測試資源尚未確認。未對正式環境執行 SQL 或寫入。
+- 現有 supabase/config.toml project_id 與 .env.example URL 指向正式專案，README 未見完整本機隔離流程；Database CI 使用 supabase/postgres:15.8.1.060 且 PGHOST=127.0.0.1。可規劃獨立目錄的本機 Supabase CLI/Docker，使用合成資料、明確本機 URL/key，沿用 migration/RLS/Storage/Edge Functions；不得 link/push/reset 遠端正式庫。手機 HTTPS、GPS、LINE 測試 channel/webhook/LIFF/Rich Menu 仍待配置及驗證。尚未啟動本機堆疊，禁止以可行性取代隔離證據。
+- M01–M18 實機寫入仍不放行；候選程式碼完整清查未結束；其餘正式發布門檻不變。
