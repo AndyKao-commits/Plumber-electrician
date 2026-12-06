@@ -310,7 +310,7 @@ begin
  exception when raise_exception then
   if sqlerrm not like '%補打卡申請識別不可修改%' then raise; end if;
  end;
- update public.attendance_corrections set status='approved' where client_operation_id='e0000000-0000-4000-8000-000000000001';
+ update public.attendance_corrections set status='approved',reviewed_by=auth.uid(),reviewed_at=now(),effective_clock_in_at=proposed_clock_in_at,effective_clock_out_at=proposed_clock_out_at,effective_site_id=proposed_site_id where client_operation_id='e0000000-0000-4000-8000-000000000001';
  if not found then raise exception 'owner correction approval blocked'; end if;
 end $correction$;
 -- Storage metadata operations as actual authenticated roles.
