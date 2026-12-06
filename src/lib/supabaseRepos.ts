@@ -5977,6 +5977,9 @@ export const supabaseRepos = {
         'id, organization_id, uploaded_by, site_id, photo_type, storage_path, content_type, byte_size, source, status, created_at',
       )
       .neq('status', 'discarded')
+      // Finance attachments must not appear in construction galleries or reports.
+      .neq('source', 'app-receipt')
+      .not('storage_path', 'like', '%/receipt-%')
       .order('created_at', { ascending: false })
       .limit(200)
     if (siteId) {
