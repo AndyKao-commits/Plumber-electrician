@@ -141,6 +141,9 @@ async function executeItem(item: OfflineQueueItem): Promise<string | null> {
       if (!formal) throw new AppError('本機示範模式不需離線定位同步')
       const me = await supabaseRepos.getCurrentUser()
       if (!me) throw new AppError('同步定位前請先登入')
+      if (payload.userId !== me.id || payload.organizationId !== me.organizationId) throw new AppError('定位草稿與登入身分不一致')
+      if (typeof payload.attendanceId !== 'string' || !payload.attendanceId || typeof payload.recordedAt !== 'string' || !Number.isFinite(Date.parse(payload.recordedAt))) throw new AppError('舊版定位草稿缺少原始班次或時間，請人工確認，不會自動登錄')
+      if (typeof payload.latitude !== 'number' || !Number.isFinite(payload.latitude) || typeof payload.longitude !== 'number' || !Number.isFinite(payload.longitude)) throw new AppError('定位草稿缺少有效座標')
       const row = await supabaseRepos.createLocationCheckin(me, {
         label: typeof payload.label === 'string' ? payload.label : '目前位置',
         address: typeof payload.address === 'string' ? payload.address : null,
@@ -148,6 +151,8 @@ async function executeItem(item: OfflineQueueItem): Promise<string | null> {
         longitude:
           typeof payload.longitude === 'number' ? payload.longitude : null,
         source: 'web_gps',
+        expectedAttendanceId: payload.attendanceId,
+        recordedAt: payload.recordedAt,
       })
       serverResourceId = row.id
       break
