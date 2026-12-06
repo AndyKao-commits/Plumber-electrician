@@ -79,3 +79,25 @@ function stableStringify(value: unknown): string {
   const keys = Object.keys(obj).sort()
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`
 }
+
+
+/** Validate before queue creation; cached remote state cannot override a closed draft. */
+export function assertOfflineOpenShift(
+  actor: { id: string; organizationId: string } | null | undefined,
+  userId: string,
+  shift: { id: string; userId: string; organizationId: string; status: string; clockInAt: string; clockOutAt?: string | null } | null | undefined,
+  recordedAt: string,
+): void {
+  if (!actor || !shift || actor.id !== userId || shift.userId !== userId ||
+      shift.organizationId !== actor.organizationId || !shift.id ||
+      shift.status !== 'clocked_in' || shift.clockOutAt) {
+    throw new Error('目前沒有有效的班次，無法建立離線出勤草稿')
+  }
+  const start = Date.parse(shift.clockInAt)
+  const end = Date.parse(recordedAt)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+    throw new Error('出勤時間不正確，請人工確認')
+  }
+  const day = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' })
+  if (day(start) !== day(end)) throw new Error('不可跨日打卡，請申請補打卡')
+}
