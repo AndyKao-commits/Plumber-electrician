@@ -1687,6 +1687,8 @@ export const supabaseRepos = {
     if (paths.some(path => typeof path !== 'string' || !path.startsWith(actor.organizationId + '/'))) {
       throw new AppError('雲端檔案路徑異常，已取消刪除')
     }
+    const { error: prepareError } = await sb().rpc('prepare_site_purge', { p_site: sid, p_preview: preview })
+    if (prepareError) throw new AppError(toUserMessage(prepareError, '無法確認案件刪除範圍'))
     // Remove actual Storage objects through its API. Database rows are removed
     // only after the RPC verifies that none of those objects remain.
     for (let index = 0; index < paths.length; index += 100) {
