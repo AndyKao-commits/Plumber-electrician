@@ -48,6 +48,17 @@ do $$ begin
  update public.employee_advances set status='settled' where id='d0000000-0000-4000-8000-000000000001';
  if found then raise exception 'worker advance UPDATE allowed'; end if;
  if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000001' and status='open') then raise exception 'worker own advance SELECT failed'; end if;
+ -- A worker must not execute the privileged settlement RPC.
+ begin
+  perform public.settle_employee_advances_atomic(array['d0000000-0000-4000-8000-000000000001'::uuid]);
+  raise exception 'worker settlement RPC succeeded';
+ exception when raise_exception then
+  if sqlerrm not like '%僅管理員可核銷代墊%' then raise; end if;
+ end;
+ -- A second advance allows independent cancellation to be verified.
+ insert into public.employee_advances(id,organization_id,employee_id,employee_name,site_id,item,amount,status)
+ values('d0000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000001',auth.uid(),'CI worker','c0000000-0000-4000-8000-000000000001','CI second advance',200,'open');
+
 
  if not public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000003/receipt-test.jpg',false) then raise exception 'own receipt blocked'; end if;
  if public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000002/receipt-test.jpg',false) then raise exception 'other receipt exposed'; end if;
@@ -68,6 +79,29 @@ do $$ begin
  exception when raise_exception then
   if sqlerrm not like '%找不到案件%' then raise; end if;
  end;
+end $$;
+-- Exercise manager settlement and cancellation with actual database writes.
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $$
+declare ids uuid[]; first_expense uuid; second_expense uuid;
+begin
+ ids:=public.settle_employee_advances_atomic(array['d0000000-0000-4000-8000-000000000001'::uuid,'d0000000-0000-4000-8000-000000000002'::uuid]);
+ if cardinality(ids) is distinct from 2 then raise exception 'settlement must create two expenses'; end if;
+ select expense_report_id into first_expense from public.employee_advances where id='d0000000-0000-4000-8000-000000000001' and status='settled';
+ select expense_report_id into second_expense from public.employee_advances where id='d0000000-0000-4000-8000-000000000002' and status='settled';
+ if first_expense is null or second_expense is null or first_expense=second_expense then raise exception 'independent expense links missing'; end if;
+ if not exists(select 1 from public.expense_reports where id=first_expense and amount=100 and status='confirmed') then raise exception 'first settlement amount or status incorrect'; end if;
+ if not exists(select 1 from public.expense_reports where id=second_expense and amount=200 and status='confirmed' and site_id='c0000000-0000-4000-8000-000000000001') then raise exception 'second settlement amount, status or site incorrect'; end if;
+ begin
+  perform public.settle_employee_advances_atomic(array['d0000000-0000-4000-8000-000000000001'::uuid]);
+  raise exception 'duplicate settlement succeeded';
+ exception when raise_exception then
+  if sqlerrm not like '%代墊已核銷%' then raise; end if;
+ end;
+ perform public.cancel_employee_advance_atomic('d0000000-0000-4000-8000-000000000001');
+ if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000001' and status='cancelled') then raise exception 'advance cancellation failed'; end if;
+ if not exists(select 1 from public.expense_reports where id=first_expense and status='cancelled') then raise exception 'linked expense cancellation failed'; end if;
+ if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000002' and status='settled') or not exists(select 1 from public.expense_reports where id=second_expense and status='confirmed') then raise exception 'independent settlement was incorrectly cancelled'; end if;
 end $$;
 reset role;
 set local role anon;
