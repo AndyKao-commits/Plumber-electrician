@@ -174,17 +174,19 @@ export function useAttendance(userId: string | undefined) {
       try {
         if (!isBrowserOnline()) {
           const clockInAt = new Date().toISOString()
+          const orgUser = formal ? user : localDb.getUser(userId)
+          if (!orgUser || orgUser.id !== userId) throw new Error('離線出勤身分尚未確認')
           const item = enqueueOfflineOp({
             operationType: 'attendance_clock_in',
             payload: {
               userId,
+              organizationId: orgUser.organizationId,
               latitude: pos.latitude,
               longitude: pos.longitude,
               clockInAt,
             },
           })
           notifyOfflineQueueChanged()
-          const orgUser = formal ? user : localDb.getUser(userId)
           const record: AttendanceRecord = {
             id: `pending-${item.clientOperationId}`,
             organizationId:
@@ -232,9 +234,14 @@ export function useAttendance(userId: string | undefined) {
       try {
         if (!isBrowserOnline()) {
           const clockOutAt = new Date().toISOString()
+          const open = formal ? getFormalOpenAttendanceDraft(userId) ?? openQuery.data : localDb.getOpenAttendance(userId)
+          const actor = formal ? user : localDb.getUser(userId)
+          if (!actor || !open || actor.id !== userId || open.userId !== userId || open.organizationId !== actor.organizationId || open.status !== 'clocked_in' || open.clockOutAt) throw new Error('目前沒有有效的班次，無法建立離線下班草稿')
+          if (new Date(open.clockInAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }) !== new Date(clockOutAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' })) throw new Error('不可跨日打卡，請申請補打卡')
+          if (formal) upsertFormalAttendanceDraft(open)
           enqueueOfflineOp({
             operationType: 'attendance_clock_out',
-            payload: { userId, clockOutAt },
+            payload: { userId, organizationId: actor.organizationId, attendanceId: open.id, clockOutAt },
           })
           notifyOfflineQueueChanged()
           if (!formal) {
@@ -282,9 +289,15 @@ export function useAttendance(userId: string | undefined) {
       const jobType = (input.jobType as JobType | undefined) ?? 'project'
       try {
         if (!isBrowserOnline()) {
+          const open = formal ? getFormalOpenAttendanceDraft(userId) ?? openQuery.data : localDb.getOpenAttendance(userId)
+          const actor = formal ? user : localDb.getUser(userId)
+          const recordedAt = new Date().toISOString()
+          if (!actor || !open || actor.id !== userId || open.userId !== userId || open.organizationId !== actor.organizationId || open.status !== 'clocked_in' || open.clockOutAt) throw new Error('目前沒有有效的班次，無法建立離線工地草稿')
+          if (new Date(open.clockInAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }) !== new Date(recordedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' })) throw new Error('不可跨日切換工地，請人工確認')
+          if (formal) upsertFormalAttendanceDraft(open)
           enqueueOfflineOp({
             operationType: 'attendance_assign_site',
-            payload: { userId, siteId, jobType },
+            payload: { userId, organizationId: actor.organizationId, attendanceId: open.id, recordedAt, siteId, jobType },
           })
           notifyOfflineQueueChanged()
           if (formal) {
