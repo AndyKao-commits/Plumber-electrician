@@ -33,3 +33,6 @@ jobs:
         run: bash supabase/tests/replay-isolated.sh
       - name: Database authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/authorization.sql
+
+      - name: Concurrent accounting transactions
+        run: bash supabase/tests/concurrency.sh
