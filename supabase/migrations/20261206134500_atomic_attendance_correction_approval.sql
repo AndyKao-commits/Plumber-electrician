@@ -17,12 +17,12 @@ begin
  if c.proposed_site_id is not null and not exists(select 1 from public.sites where id=c.proposed_site_id and organization_id=v_org) then raise exception '無權存取該工地'; end if;
  if c.attendance_id is not null then
   update public.attendance set clock_in_at=c.proposed_clock_in_at,clock_out_at=c.proposed_clock_out_at,site_id=c.proposed_site_id,
-   status=case when c.proposed_clock_out_at is null then 'clocked_in' else 'clocked_out' end
+   status=(case when c.proposed_clock_out_at is null then 'clocked_in' else 'clocked_out' end)::public.attendance_status
   where id=c.attendance_id and organization_id=v_org and user_id=c.user_id returning * into a;
   if not found then raise exception '無法更新原出勤紀錄'; end if;
  else
   insert into public.attendance(organization_id,user_id,clock_in_at,clock_out_at,site_id,status,job_type)
-  values(v_org,c.user_id,c.proposed_clock_in_at,c.proposed_clock_out_at,c.proposed_site_id,case when c.proposed_clock_out_at is null then 'clocked_in' else 'clocked_out' end,'project')
+  values(v_org,c.user_id,c.proposed_clock_in_at,c.proposed_clock_out_at,c.proposed_site_id,(case when c.proposed_clock_out_at is null then 'clocked_in' else 'clocked_out' end)::public.attendance_status,'project')
   returning * into a;
  end if;
  update public.attendance_corrections set status='approved',effective_clock_in_at=a.clock_in_at,effective_clock_out_at=a.clock_out_at,effective_site_id=a.site_id,reviewed_by=auth.uid(),reviewed_at=now()
