@@ -1,4 +1,4 @@
-/** Offline-allowed vs must-be-online operations (OPS / INT-10). */
+/** Historical offline operation identifiers are retained for existing records only. */
 
 export const OFFLINE_ALLOWED_OPS = [
   'construction_report',
@@ -29,19 +29,19 @@ export type OnlineRequiredOp = (typeof ONLINE_REQUIRED_OPS)[number]
 
 export type SyncOpType = OfflineAllowedOp | OnlineRequiredOp
 
-const ALLOWED = new Set<string>(OFFLINE_ALLOWED_OPS)
-const BLOCKED = new Set<string>(ONLINE_REQUIRED_OPS)
-
+// All new operations require connectivity; historical types remain readable.
 export function isOfflineAllowed(op: string): op is OfflineAllowedOp {
-  return ALLOWED.has(op)
+  void op
+  return false
 }
 
 export function requiresOnline(op: string): boolean {
-  return BLOCKED.has(op) || !ALLOWED.has(op)
+  void op
+  return true
 }
 
 export function assertOnlineForOp(op: OnlineRequiredOp | string, online: boolean): void {
-  if (!online && (BLOCKED.has(op) || !ALLOWED.has(op))) {
+  if (!online && requiresOnline(op)) {
     throw new Error('此操作需連線後才能完成（不可離線正式生效）')
   }
 }
