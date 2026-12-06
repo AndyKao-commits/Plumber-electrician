@@ -1,17 +1,26 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { clearPostLoginRedirect } from '@/components/RequireAuth'
-import { FEATURE_FLAGS, PRODUCT } from '@/domain/rules'
+import { PRODUCT } from '@/domain/rules'
 import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
 import { useNotices } from '@/hooks/useNotices'
-import { useOfflineQueue } from '@/hooks/useOfflineQueue'
+import { useEffect, useState } from 'react'
 import { useUser } from '@/hooks/useUser'
 
 export function AppShell() {
   const navigate = useNavigate()
   const { user, logout, isLoggingOut } = useUser()
   const { unreadCount } = useNotices(user?.id)
-  const { online, pendingCount, flush, flushing } = useOfflineQueue()
-  const showOffline = FEATURE_FLAGS.offlineFirst && user && (!online || pendingCount > 0)
+  const [online, setOnline] = useState(() => navigator.onLine)
+  useEffect(() => {
+    const refresh = () => setOnline(navigator.onLine)
+    window.addEventListener('online', refresh)
+    window.addEventListener('offline', refresh)
+    refresh()
+    return () => {
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('offline', refresh)
+    }
+  }, [])
   const uiTone = isBossLike(user) ? 'admin' : 'staff'
 
   async function onLogout() {
@@ -52,43 +61,10 @@ export function AppShell() {
         ) : null}
       </header>
 
-      {showOffline ? (
-        <div
-          className="panel"
-          style={{
-            marginBottom: 16,
-            padding: '10px 14px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <div>
-            <strong style={{ fontSize: 14 }}>
-              {!online ? '目前離線' : '有待同步草稿'}
-            </strong>
-            <p className="muted" style={{ margin: '2px 0 0', fontSize: 13 }}>
-              {!online
-                ? '請連線後再同步草稿。'
-                : `${pendingCount} 筆將在連線時自動同步。`}
-            </p>
-          </div>
-          <div className="row" style={{ gap: 8 }}>
-            {online && pendingCount > 0 ? (
-              <button
-                type="button"
-                className="btn btn-steel"
-                disabled={flushing}
-                onClick={() => void flush()}
-              >
-                {flushing ? '同步中' : '同步'}
-              </button>
-            ) : null}
-            <NavLink to="/offline-queue" className="btn btn-ghost">
-              佇列
-            </NavLink>
-          </div>
+      {!online ? (
+        <div className="panel" role="alert" style={{ marginBottom: 16, padding: 16 }}>
+          <strong>目前網路未連線</strong>
+          <p className="muted" style={{ margin: '4px 0 0' }}>請重新連線後再操作，系統不支援離線寫入。</p>
         </div>
       ) : null}
 
