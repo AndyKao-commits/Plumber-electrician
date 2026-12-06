@@ -38,7 +38,6 @@ import {
 } from '@/domain/siteStatus'
 import {
   buildSiteDeleteImpact,
-  deletedSiteFinanceLabel,
 } from '@/domain/siteDeleteImpact'
 import {
   templateToAccessFields,
@@ -1628,121 +1627,54 @@ export const supabaseRepos = {
   },
 
   async getSiteDeleteImpact(actor: AppUser, siteId: string) {
+    assertFeature(actor, 'site_delete')
     const sid = requireUuid(siteId, '工地')
     const current = await this.getSite(sid, actor)
     if (!current) throw new AppError('找不到工地')
-    const photos = await this.listPhotoUploads(sid)
-    const expenses = (await this.listExpenseReports(actor)).filter(
-      (e) => e.siteId === sid,
-    )
-    const receipts = (await this.listCashReceipts(actor)).filter(
-      (r) => r.siteId === sid,
-    )
-    const quotes = (await this.listQuotations()).filter(
-      (q) => q.projectId === sid && !q.deletedAt,
-    )
-    const { data: attRows } = await sb()
-      .from('attendance')
-      .select('id')
-      .eq('site_id', sid)
-    const { data: defectRows } = await sb()
-      .from('defects')
-      .select('id')
-      .eq('site_id', sid)
-    return buildSiteDeleteImpact({
-      siteId: sid,
-      siteName: current.name,
-      photoCount: photos.length,
-      pendingExpenseCount: expenses.filter((e) => e.status === 'pending_review')
-        .length,
-      confirmedExpenseCount: expenses.filter((e) => e.status === 'confirmed')
-        .length,
-      pendingReceiptCount: receipts.filter((r) => r.status === 'pending_confirm')
-        .length,
-      confirmedReceiptCount: receipts.filter((r) => r.status === 'confirmed')
-        .length,
-      attendanceCount: (attRows ?? []).length,
-      quoteCount: quotes.length,
-      defectCount: (defectRows ?? []).length,
-    })
+    const { data, error } = await sb().rpc('get_site_history_counts', { p_site: sid })
+    if (error) throw new AppError(toUserMessage(error, '無法確認案件關聯資料，暫不可刪除'))
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError('無法確認案件關聯資料')
+    const counts = data as Record<string, unknown>
+    if (!Object.keys(counts).length || Object.values(counts).some(n => typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) throw new AppError('案件關聯資料檢查異常')
+    const labels: Record<string, string> = {
+      attendance: '出勤', attendance_corrections: '出勤更正', cash_receipt_reports: '收款',
+      construction_reports: '施工回報', daily_logs: '施工日誌', employee_advances: '員工代墊',
+      expense_reports: '支出', location_checkins: '施工地點', photo_uploads: '照片及帳務附件',
+      purchases: '採購', quotations: '報價', repair_cases: '維修案件', salary_entries: '薪資',
+      site_defects: '缺失紀錄', temporary_locations: '暫存地點',
+    }
+    const count = (key: string) => Number(counts[key] ?? 0)
+    const blocked = Object.values(counts).some(n => Number(n) > 0)
+    return {
+      ...buildSiteDeleteImpact({
+        siteId: sid, siteName: current.name,
+        photoCount: count('photo_uploads.site_id'),
+        pendingExpenseCount: 0, confirmedExpenseCount: 0,
+        pendingReceiptCount: 0, confirmedReceiptCount: 0,
+        attendanceCount: count('attendance.site_id'),
+        quoteCount: count('quotations.project_id'),
+        defectCount: count('site_defects.site_id'),
+      }),
+      blocked,
+      blockReason: blocked ? '案件仍有關聯歷史資料，請改用結案封存。' : null,
+      handlingLines: Object.entries(counts).map(([key, n]) => `${labels[key.split('.')[0]] || '其他關聯資料'}：${n} 筆`),
+    }
   },
 
   async deleteSite(actor: AppUser, siteId: string): Promise<void> {
     assertFeature(actor, 'site_delete')
     const sid = requireUuid(siteId, '工地')
     const impact = await this.getSiteDeleteImpact(actor, sid)
-    if (impact.blocked) {
-      throw new AppError(impact.blockReason || '不可刪除案件')
-    }
+    if (impact.blocked) throw new AppError(impact.blockReason || '不可刪除案件')
     const current = await this.getSite(sid, actor)
     if (!current) throw new AppError('找不到工地')
-
-    // Photos first — if this fails, site remains intact for retry.
-    const photos = await this.listPhotoUploads(sid)
-    if (photos.length > 0) {
-      await this.deletePhotoUploads(photos.map((p) => p.id))
-    }
-
-    const label = deletedSiteFinanceLabel(current.name)
-    const { error: expenseUnlinkError } = await sb()
-      .from('expense_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (
-      expenseUnlinkError &&
-      !/column|relation|schema cache/i.test(expenseUnlinkError.message)
-    ) {
-      throw new AppError(
-        toUserMessage(expenseUnlinkError, '無法解除支出與工地關聯'),
-      )
-    }
-    const { error: receiptUnlinkError } = await sb()
-      .from('cash_receipt_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (
-      receiptUnlinkError &&
-      !/column|relation|schema cache/i.test(receiptUnlinkError.message)
-    ) {
-      throw new AppError(
-        toUserMessage(receiptUnlinkError, '無法解除收款與工地關聯'),
-      )
-    }
-
-    const quotes = (await this.listQuotations()).filter(
-      (q) => q.projectId === sid && !q.deletedAt,
-    )
-    for (const q of quotes) {
-      await this.softDeleteQuotation(actor, q.id, '刪除工地案件')
-    }
-    // Always unlink — including quotes already soft-deleted earlier — or
-    // quotations_project_id_fkey (ON DELETE RESTRICT) blocks site delete.
-    const { error: unlinkError } = await sb()
-      .from('quotations')
-      .update({ project_id: null })
-      .eq('project_id', sid)
-    if (unlinkError) {
-      throw new AppError(
-        toUserMessage(unlinkError, '無法解除報價與工地關聯，請先處理報價後再刪'),
-      )
-    }
-
-    await sb().from('site_members').delete().eq('site_id', sid)
-
-    const { error } = await sb().from('sites').delete().eq('id', sid)
-    if (error) {
-      throw new AppError(
-        toUserMessage(
-          error,
-          '照片可能已刪除，但案件刪除失敗。請重試或改用結案封存。',
-        ),
-      )
-    }
+    // One database delete; the guard trigger rechecks linked history.
+    // Membership rows cascade; never remove Storage files or unlink finance first.
+    const { data, error } = await sb().from('sites').delete().eq('id', sid)
+      .eq('organization_id', actor.organizationId).select('id').single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法刪除案件，請重新整理或改用結案封存'))
     await this.appendAuditLog(actor, {
-      action: 'site.delete',
-      targetType: 'site',
-      targetId: sid,
-      before: current,
+      action: 'site.delete', targetType: 'site', targetId: sid, before: current,
     })
   },
 
