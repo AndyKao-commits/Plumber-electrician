@@ -1,0 +1,31 @@
+name: LINE Webhook Check
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  webhook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Cache webhook dependencies
+        run: deno cache supabase/functions/line-webhook/webhook_test.ts
+      - name: Signed webhook regression (no network permission)
+        run: deno test --cached-only --no-check --allow-env=LINE_CHANNEL_SECRET,LINE_CHANNEL_ACCESS_TOKEN,SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY supabase/functions/line-webhook/webhook_test.ts
+      - name: Local edge entrypoint smoke test
+        run: |
+          deno run --cached-only --allow-net=127.0.0.1:8000,0.0.0.0:8000 --allow-env=LINE_CHANNEL_SECRET,LINE_CHANNEL_ACCESS_TOKEN,SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY supabase/functions/line-webhook/index.ts > /tmp/line-webhook.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/line-webhook.log' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health > /tmp/line-health.json; then
+              python3 -c 'import json; assert json.load(open("/tmp/line-health.json"))["ok"] is True'
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
