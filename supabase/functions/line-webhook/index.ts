@@ -67,6 +67,7 @@ function flowTypeFromPostbackAction(action: string): FlowType | null {
     return 'attendance'
   }
   if (
+    action === 'photo_page' ||
     action === 'photo_site' ||
     action === 'photo_type' ||
     action === 'photo_done' ||
@@ -233,6 +234,8 @@ async function handleEvent(
   event: LineEvent,
 ): Promise<LineMessage[]> {
   const lineUserId = String(event.source?.userId ?? '').trim()
+  // Personal drafts and sensitive results must never be exposed in group chats.
+  if (event.source?.type && event.source.type !== 'user') return []
 
   if (event.type === 'follow') {
     return [
@@ -649,6 +652,11 @@ async function handlePostback(
     return [textMsg('採購申請已改為「記帳」。請從圖文選單重新開始。')]
   }
 
+  if (action === 'photo_page') {
+    if (!gate.draft || gate.draft.flow_type !== 'photo_upload' || gate.draft.current_step !== 'select_site') return [textMsg('請先開始選擇工地。')]
+    return promptSelectSite(admin, profile, gate.draft, Number(params.p || 0))
+  }
+
   if (action === 'photo_site') {
     if (!gate.draft || gate.draft.flow_type !== 'photo_upload') {
       return [textMsg('目前沒有進行中的上傳照片流程。請先點「上傳照片」。')]
@@ -728,6 +736,8 @@ async function handleImageEvent(
     ]
   }
 
+  const allowedSites = await photoSites(admin, profile)
+  if (!allowedSites.some(site => site.id === String(payload.siteId))) return [textMsg('此工地已停用或無存取權限，請取消後重新選擇。')]
   const result = await storeLineImage(admin, lineToken, profile, messageId, {
     siteId: String(payload.siteId),
     photoType: String(payload.photoType),
@@ -745,11 +755,8 @@ async function handleImageEvent(
     ]
   }
 
-  const count = Number(payload.photoCount ?? 0) + 1
-  await touchDraft(admin, gate.draft.id, {
-    current_step: 'receiving',
-    draft_payload: { ...payload, photoCount: count },
-  })
+  const count = await countBatchPhotos(admin, gate.draft)
+  await touchDraft(admin, gate.draft.id, {})
 
   return [
     { ...textMsg(`已收到 ${count} 張照片｜${payload.siteName || '工地'}｜${PHOTO_TYPE_LABELS[String(payload.photoType)] || payload.photoType}`),
@@ -872,20 +879,33 @@ async function handlePhotoText(
 }
 
 async function photoSites(admin: Sb, profile: Profile): Promise<Array<{ id: string; name: string }>> {
-  const sites = await listSites(admin, profile.organization_id)
+  const { data: rows, error: siteError } = await admin.from('sites').select('id, name').eq('organization_id', profile.organization_id).in('status', ['active', 'pending_close', 'warranty']).order('updated_at', { ascending: false }).order('id')
+  if (siteError) throw new Error('site lookup failed')
+  let sites = (rows ?? []).map(s => ({ id: String(s.id), name: String(s.name) }))
+  if (!['boss', 'owner', 'admin'].includes(profile.role || '') && !['owner', 'admin'].includes(profile.access_template || '')) {
+    const { data: memberships, error } = await admin.from('site_members').select('site_id').eq('organization_id', profile.organization_id).eq('user_id', profile.id)
+    if (error) throw new Error('site access lookup failed')
+    const allowed = new Set((memberships ?? []).map(r => String(r.site_id)))
+    if (allowed.size) sites = sites.filter(site => allowed.has(site.id))
+    else {
+      const { count, error: countError } = await admin.from('site_members').select('site_id', { count: 'exact', head: true }).eq('organization_id', profile.organization_id)
+      if (countError || count === null) throw new Error('site access count failed')
+      if (count > 0) sites = []
+    }
+  }
   const { data } = await admin.from('attendance').select('site_id, clock_in_at').eq('user_id', profile.id).eq('organization_id', profile.organization_id).eq('status', 'clocked_in').maybeSingle()
   const current = data && taipeiDateKey(data.clock_in_at) === taipeiDateKey(new Date().toISOString()) ? data.site_id : null
   if (!current) return sites
   const existing = sites.find((site) => site.id === current)
   if (existing) return [existing, ...sites.filter((site) => site.id !== current)]
-  const { data: row } = await admin.from('sites').select('id, name').eq('id', current).eq('organization_id', profile.organization_id).in('status', ['active', 'pending_close', 'warranty']).maybeSingle()
-  return row ? [{ id: String(row.id), name: String(row.name) }, ...sites].slice(0, 10) : sites
+  return sites
 }
 
 async function promptSelectSite(
   admin: Sb,
   profile: Profile,
   draft: DraftRow,
+  requestedPage = 0,
 ): Promise<LineMessage[]> {
   const sites = await photoSites(admin, profile)
   if (sites.length === 0) {
@@ -901,17 +921,19 @@ async function promptSelectSite(
     ]
   }
 
-  await touchDraft(admin, draft.id, { current_step: 'select_site', draft_payload: { ...draft.draft_payload, photoSiteIds: sites.map(site => site.id) } })
+  const page = Number.isSafeInteger(requestedPage) ? Math.max(0, Math.min(requestedPage, Math.ceil(sites.length / 8) - 1)) : 0
+  const visible = sites.slice(page * 8, page * 8 + 8)
+  await touchDraft(admin, draft.id, { current_step: 'select_site', draft_payload: { ...draft.draft_payload, photoSiteIds: visible.map(site => site.id) } })
   const cards: LineMessage[] = []
-  for (let i = 0; i < sites.length; i += 4) {
+  for (let i = 0; i < visible.length; i += 4) {
     cards.push(flexMenu({
       altText: '上傳照片：請選擇工地', eyebrow: '上傳照片', title: '選擇工地',
       body: i === 0 ? '請點選工地名稱，或輸入清單編號。' : '其他工地',
       profile,
-      buttons: sites.slice(i, i + 4).map((site, n) => ({ label: `${i+n+1}. ${site.name}`.slice(0, 20), data: `a=photo_site&id=${site.id}`, style: 'secondary' })),
+      buttons: visible.slice(i, i + 4).map((site, n) => ({ label: `${i+n+1}. ${site.name}`.slice(0, 20), data: `a=photo_site&id=${site.id}`, style: 'secondary' })),
     }))
   }
-  cards.push(textMsg('如不需上傳，請輸入「取消」。'))
+  cards.push(flexMenu({ altText: '工地清單分頁', eyebrow: '上傳照片', title: `第 ${page + 1} / ${Math.ceil(sites.length / 8)} 頁`, body: '可切換頁面或取消。', profile, buttons: [ ...(page > 0 ? [{ label: '上一頁', data: `a=photo_page&p=${page - 1}` }] : []), ...(page + 1 < Math.ceil(sites.length / 8) ? [{ label: '下一頁', data: `a=photo_page&p=${page + 1}` }] : []), { label: '取消', data: 'a=cancel', style: 'secondary' } ] }))
   return cards
 }
 
@@ -983,10 +1005,18 @@ async function selectPhotoType(
   ]
 }
 
+async function countBatchPhotos(admin: Sb, draft: DraftRow): Promise<number> {
+  const batchId = String(draft.draft_payload?.batchId || '')
+  if (!batchId) return 0
+  const { count, error } = await admin.from('photo_uploads').select('id', { count: 'exact', head: true }).eq('batch_id', batchId).eq('organization_id', draft.organization_id).eq('uploaded_by', draft.profile_id).in('status', ['pending', 'linked'])
+  if (error || count === null) throw new Error('batch count failed')
+  return count
+}
+
 async function completePhotoBatch(admin: Sb, draft: DraftRow): Promise<LineMessage[]> {
   const payload = draft.draft_payload || {}
   const batchId = String(payload.batchId ?? '')
-  const expected = Number(payload.photoCount ?? 0)
+  const expected = batchId ? await countBatchPhotos(admin, draft) : 0
   if (!batchId || expected <= 0) {
     return [
       flexMenu({
@@ -1045,10 +1075,11 @@ async function completePhotoBatch(admin: Sb, draft: DraftRow): Promise<LineMessa
     }
   }
 
-  const { data: afterRows } = await admin
+  const { data: afterRows, error: afterError } = await admin
     .from('photo_uploads')
     .select('id, status')
     .eq('batch_id', batchId)
+  if (afterError) throw new Error('batch verification failed')
   const success = (afterRows ?? []).filter((r) => r.status === 'linked').length
   const stillPending = (afterRows ?? []).filter((r) => r.status === 'pending').length
   const receiveFailed = Number(payload.receiveFailed ?? 0)
@@ -1542,8 +1573,7 @@ async function findProfile(
     .eq('line_user_id', lineUserId)
     .maybeSingle()
   if (error) {
-    console.warn('[line-webhook] profile lookup failed', error.message)
-    return null
+    throw new Error('profile lookup failed')
   }
   return data ? (data as Profile) : null
 }
@@ -1637,7 +1667,7 @@ async function touchDraft(
       updated_at: new Date().toISOString(),
     })
     .eq('id', draftId)
-  if (error) console.warn('[line-webhook] touch draft failed', error.message)
+  if (error) throw new Error('draft update failed')
 }
 
 async function finalizeDraft(
@@ -1657,7 +1687,7 @@ async function finalizeDraft(
       updated_at: new Date().toISOString(),
     })
     .eq('id', draftId)
-  if (error) console.warn('[line-webhook] finalize draft failed', error.message)
+  if (error) throw new Error('draft finalization failed')
 }
 
 async function listSites(
@@ -1824,6 +1854,13 @@ async function storeLineImage(
   if (!messageId) return { ok: false, error: '收圖失敗：缺少訊息編號。' }
 
   try {
+    const lookup = async () => {
+      const { data, error } = await admin.from('photo_uploads').select('storage_path, batch_id').eq('organization_id', profile.organization_id).eq('uploaded_by', profile.id).eq('line_message_id', messageId).maybeSingle()
+      if (error) throw new Error('photo lookup failed')
+      return data
+    }
+    const prior = await lookup()
+    if (prior) return prior.batch_id === meta.batchId ? { ok: true, path: prior.storage_path } : { ok: false, error: '此照片已在其他批次接收，請重新傳送。' }
     const contentRes = await fetch(`https://api-data.line.me/v2/bot/message/${messageId}/content`, {
       headers: { Authorization: `Bearer ${lineToken}` },
     })
@@ -1868,7 +1905,14 @@ async function storeLineImage(
       photo_type: meta.photoType,
     })
     if (insertError) {
-      console.warn('[line-webhook] insert failed', insertError.message)
+      // A retry may have succeeded concurrently, or a response may have been lost.
+      // Never delete an object that has a committed metadata row.
+      const existing = await lookup()
+      if (existing?.storage_path !== path) {
+        const { error: cleanupError } = await admin.storage.from('site-photos').remove([path])
+        if (cleanupError) console.warn('[line-webhook] photo cleanup failed', cleanupError.message)
+      }
+      if (existing?.batch_id === meta.batchId) return { ok: true, path: existing.storage_path }
       return { ok: false, error: '收圖失敗：寫入資料庫失敗。草稿仍保留，可再傳一次。' }
     }
     return { ok: true, path }
