@@ -535,6 +535,11 @@ insert into public.expense_reports(organization_id,site_id,site_name,item,amount
 ('a0000000-0000-4000-8000-000000000001','c0000000-0000-4000-8000-000000000003','CI purge site','CI material',100,'confirmed','b0000000-0000-4000-8000-000000000001','CI owner');
 insert into public.cash_receipt_reports(organization_id,site_id,site_name,amount,status,reported_by,reported_by_name) values
 ('a0000000-0000-4000-8000-000000000001','c0000000-0000-4000-8000-000000000003','CI purge site',50,'confirmed','b0000000-0000-4000-8000-000000000001','CI owner');
+insert into storage.objects(bucket_id,name) values('site-photos','a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg');
+insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status) values
+('a0000000-0000-4000-8000-000000000001','b0000000-0000-4000-8000-000000000001','c0000000-0000-4000-8000-000000000003','a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg','app-receipt','linked');
+update public.expense_reports set receipt_photo_path='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg'
+where site_id='c0000000-0000-4000-8000-000000000003';
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
 do $purge$ begin
@@ -576,6 +581,13 @@ begin
  exception when raise_exception then
   if sqlerrm not like '%關聯資料已變更%' then raise; end if;
  end;
+ if public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg',true) then
+  raise exception 'finance evidence was deletable without purge approval';
+ end if;
+ if not public.prepare_site_purge(sid,p) then raise exception 'purge preparation failed'; end if;
+ if not public.photo_path_allowed('a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg',true) then raise exception 'scoped evidence delete denied'; end if;
+ delete from storage.objects where bucket_id='site-photos' and name='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/receipt-purge-ci.jpg';
+ if not found then raise exception 'scoped evidence Storage delete failed'; end if;
  if (public.purge_site_with_history(sid,'CI purge site',p)->>'deleted')::boolean is not true then
   raise exception 'purge did not complete';
  end if;
@@ -583,6 +595,7 @@ begin
   or exists(select 1 from public.quotation_versions where quotation_id='c1000000-0000-4000-8000-000000000003')
   or exists(select 1 from public.expense_reports where site_id=sid)
   or exists(select 1 from public.cash_receipt_reports where site_id=sid)
+  or exists(select 1 from public.photo_uploads where site_id=sid)
  then raise exception 'purge left linked history'; end if;
  if not exists(select 1 from public.sites where id='c0000000-0000-4000-8000-000000000001') then
   raise exception 'purge affected unrelated site';
