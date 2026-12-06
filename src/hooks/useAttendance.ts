@@ -359,6 +359,7 @@ export function useAttendance(userId: string | undefined) {
 
   const applyCorrection = useMutation({
     mutationFn: async (input: {
+      clientOperationId?: string | null
       attendanceId?: string | null
       proposedClockInAt: string
       proposedClockOutAt?: string | null
