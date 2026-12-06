@@ -56,6 +56,11 @@ export function LiffLocationPage() {
       setError(null)
       setSummary(null)
       try {
+        const open = formal
+          ? await supabaseRepos.getOpenAttendance(user!.id)
+          : localDb.getOpenAttendance(user!.id)
+        if (cancelled || myRun !== runId.current) return
+        if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
         const pos = await readGps()
         if (cancelled || myRun !== runId.current) return
         setPhase('saving')
@@ -74,6 +79,7 @@ export function LiffLocationPage() {
         } else {
           label = `離線座標 ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
         }
+        if (cancelled || myRun !== runId.current) return
         const recordedAt = new Date().toISOString()
         let saved: { recordedAt: string; label?: string | null; address?: string | null }
         if (formal && !isBrowserOnline()) {
@@ -101,6 +107,7 @@ export function LiffLocationPage() {
           })
         } else {
           const open = localDb.getOpenAttendance(user!.id)
+          if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
           const row = {
             id: crypto.randomUUID(),
             organizationId: user!.organizationId,
