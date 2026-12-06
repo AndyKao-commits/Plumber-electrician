@@ -49,17 +49,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        navigateFallback: '/index.html',
-        runtimeCaching: [
-          {
-            urlPattern: ({ request }) => request.destination === 'image',
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'images',
-              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 },
-            },
-          },
-        ],
+        // Online-only: cache build assets, never business images or offline navigation.
+        navigateFallback: null,
+        globPatterns: ['**/*.{js,css,svg,woff,woff2,ico}'],
+        runtimeCaching: [],
       },
     }),
   ],

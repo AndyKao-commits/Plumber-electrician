@@ -92,3 +92,11 @@ Build #152 通過，Database #76 發現管理者代建出勤 RLS 限制；候選
 - 本次查閱 useAttendance、useFieldFinance、useReports、useQuotes、usePhotos 五個 hook（50 個 useMutation 呼叫），另查 queryClient、offlineQueue、formalOfflineDrafts、offlineSync。照片操作未見明確斷網 guard，故新增共用 MutationCache.onMutate 拒絕斷網操作，並新增實際 Mutation 執行、重連、人工重試及查詢測試；待本提交 CI。
 - 全站掃描工具呼叫數上限仍存在，未完成其餘 hook、page、component、lib 的呼叫來源查核；不可宣稱全站無重播。舊草稿與佇列清理函式仍存在，本次不刪除歷史資料。
 - Vercel 工程管家專案不可存取，Supabase / LINE 實機隔離尚無證據；禁止實機寫入，需核對正式 URL 別名、環境識別與實際部署相容性。M01–M18、schema 比對、備份回復及發布授權仍待完成。
+
+## 2026-12-06 Online-only 最終清查增補
+- 基準 553bb4f：156 commits、60 changed files；Build #167、Database #91、LINE Webhook #11 全數成功。前一基準 a58eff6 的 Build #166 亦成功，包含 QueryClient Mutation 斷網／重連測試。網站定位前及寫入前已加入斷網 guard；手機 GPS 仍待實測。
+- 已完成 24 個 Hook 指定關鍵字掃描，計 114 個 useMutation 呼叫；另查 HomePage、ProfilePage、SettingsPage、TeamPage、AccessPage、TodosPage、LiffAttendancePage、LiffExpensePage、LiffLocationPage、LocationCheckinPage、AttendancePage、LiffHubPage、LineBindCallbackPage。此為部分靜態檢查，不代表全部寫入路徑行為驗證。
+- package-lock.json：Supabase JS / PostgREST / Storage / Auth / Functions 2.119.0；vite-plugin-pwa 2.0.0、Workbox 7.4.1。官方 PostgREST 文件 https://supabase.com/docs/guides/api/automatic-retries-in-supabase-js 說明 GET/HEAD/OPTIONS 可重試，POST/PATCH/PUT/DELETE 不自動重試；Storage、Auth、直接 fetch、RPC 語意及精確版本原始碼尚待核對。
+- 本提交移除 PWA offline navigation fallback、HTML precache 及廣泛的圖片 runtime cache（可能包含施工照片）；只保留靜態 build 資源與安裝設定。未主動刪除歷史資料或既有快取；舊版 SW 更新、線上深連結與安裝相容性須實機驗證。新提交 CI 待確認。
+- 固定政策：不提供離線業務操作、暫存、補送或失敗寫入自動重試；未提交畫面表單可保留，正常連線補打卡仍可使用。剩餘頁面、元件、直接 HTTP、歷史草稿呼叫來源未完整查證。
+- Vercel 工程管家專案無存取權；Supabase、Storage、LINE channel、Webhook、LIFF、Rich Menu 隔離未確認。需管理者授權正確 Vercel 專案、指定已存在且與正式分離的測試資源，否則禁止 M01–M18 實機寫入。不得新增付費服務或改正式環境。
