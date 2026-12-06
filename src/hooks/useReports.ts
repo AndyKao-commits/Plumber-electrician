@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export const reportKeys = {
@@ -21,29 +20,13 @@ export function useReports(siteId?: string) {
   })
 
   const createMutation = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       siteId: string
       body?: string
       photoUploadId?: string | null
     }) => {
-      if (!isBrowserOnline()) {
-        if (input.photoUploadId) {
-          throw new Error('離線時無法附已上傳照片，請先只送文字回報，或恢復網路後再附圖')
-        }
-        const item = enqueueOfflineOp({
-          operationType: 'construction_report',
-          payload: {
-            siteId: input.siteId,
-            body: input.body ?? '',
-            photoUploadId: null,
-          },
-        })
-        notifyOfflineQueueChanged()
-        return {
-          queued: true as const,
-          clientOperationId: item.clientOperationId,
-        }
-      }
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再送出回報')
       const report = await supabaseRepos.createConstructionReport(input)
       return { queued: false as const, report }
     },
