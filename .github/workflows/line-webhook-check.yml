@@ -1,0 +1,20 @@
+name: LINE Webhook Check
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  webhook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: HTTP webhook regression
+        run: deno test --no-check --allow-env --allow-net=esm.sh supabase/functions/line-webhook/handler_test.ts
+      - name: Check production entrypoint syntax
+        run: deno cache --no-check supabase/functions/line-webhook/index.ts
