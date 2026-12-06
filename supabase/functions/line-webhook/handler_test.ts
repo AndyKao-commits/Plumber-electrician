@@ -40,6 +40,17 @@ Deno.test('HTTP signature and routing regression', async (t) => {
       const body = JSON.stringify({events:['綁定','上傳照片','報價'].map(text=>({type:'message',replyToken:'test',source:{type:'group',userId:'test'},message:{type:'text',text}}))})
       equal((await request(body)).status,200); equal(replies.length,before)
     })
+    await t.step('missing source type or user ID is ignored', async () => {
+      const before = replies.length
+      const body = JSON.stringify({events:[{type:'message',replyToken:'test',source:{userId:'test'},message:{type:'text',text:'綁定'}},{type:'message',replyToken:'test',source:{type:'user'},message:{type:'text',text:'綁定'}}]})
+      equal((await request(body)).status,200); equal(replies.length,before)
+    })
+    await t.step('visitor location keeps customer-service reply', async () => {
+      const before = replies.length
+      const body = JSON.stringify({events:[{type:'message',replyToken:'test',source:{type:'user',userId:'test'},message:{type:'location',latitude:25,longitude:121}}]})
+      equal((await request(body)).status,200); equal(replies.length,before+1)
+      equal(replies.at(-1).messages[0].text,'已收到您的訊息，我們確認後會直接透過 LINE 回覆您。')
+    })
     await t.step('welcome remains unchanged', async () => {
       await request(JSON.stringify({events:[{type:'follow',replyToken:'test',source:{type:'user',userId:'test'}}]}))
       equal(replies.at(-1).messages[0].text,'歡迎加入。\n可使用下方選單傳送報修、詢價或其他問題，我們確認後會直接透過 LINE 回覆您。')

@@ -263,7 +263,7 @@ async function handleEvent(
 ): Promise<LineMessage[]> {
   const lineUserId = String(event.source?.userId ?? '').trim()
   // Personal drafts and sensitive results must never be exposed in group chats.
-  if (event.source?.type && event.source.type !== 'user') return []
+  if (event.source?.type !== 'user' || !lineUserId) return []
 
   if (event.type === 'follow') {
     return [
@@ -290,6 +290,8 @@ async function handleEvent(
   }
 
   if (msgType === 'location') {
+    const profile = await findProfile(admin, lineUserId)
+    if (!profile) return [textMsg('已收到您的訊息，我們確認後會直接透過 LINE 回覆您。')]
     return handleLocationMessage(admin, lineUserId, {
       title: String(event.message?.title ?? '').trim(),
       address: String(event.message?.address ?? '').trim(),
