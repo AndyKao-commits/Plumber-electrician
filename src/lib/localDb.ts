@@ -4612,57 +4612,40 @@ export const localDb = {
   batchSettleEmployeeAdvances(
     actor: { id: string; name: string; role: AppUser['role'] },
     input: { advanceIds: string[]; note?: string | null },
-  ): { expense: ExpenseReport; advances: EmployeeAdvance[] } {
-    assertCanSettleAdvances({
-      actorRole: permissionRoleOf(actor),
-      selectedIds: input.advanceIds,
-    })
+  ): { expense: ExpenseReport; expenses: ExpenseReport[]; advances: EmployeeAdvance[] } {
+    assertCanSettleAdvances({ actorRole: permissionRoleOf(actor), selectedIds: input.advanceIds })
     const all = read(KEYS.employeeAdvances, emptyEmployeeAdvances)
-    const selected = all.filter(
-      (a) => input.advanceIds.includes(a.id) && a.status === 'open',
-    )
-    if (selected.length === 0) throw new Error('沒有可核銷的代墊')
-    const total = selected.reduce((s, a) => s + a.amount, 0)
-    const names = [...new Set(selected.map((a) => a.employeeName))].join('、')
-    const expense = this.createExpenseReport(actor, {
-      misc: true,
-      item: buildSettleExpenseItem(selected.length),
-      amount: total,
-      note:
-        input.note?.trim() ||
-        `核銷 ${selected.length} 筆代墊（${names}）`,
-    })
-    // Force confirmed for settle even if threshold would leave pending
-    const expenses = read(KEYS.expenseReports, emptyExpenseReports)
-    const expIdx = expenses.findIndex((e) => e.id === expense.id)
-    if (expIdx >= 0) {
-      expenses[expIdx] = {
-        ...expenses[expIdx],
-        status: 'confirmed',
-        reviewedBy: actor.id,
-        reviewedAt: new Date().toISOString(),
-        reviewNote: '代墊批量核銷',
-        siteName: '代墊核銷',
-      }
-      write(KEYS.expenseReports, expenses)
-    }
+    const selected = all.filter(a => input.advanceIds.includes(a.id) && a.status === 'open')
+    if (!selected.length || selected.length !== input.advanceIds.length) throw new Error('代墊已核銷、重複選取或不存在')
+    const existingExpenses = read(KEYS.expenseReports, emptyExpenseReports)
     const now = new Date().toISOString()
-    const next = all.map((a) =>
-      selected.some((s) => s.id === a.id)
-        ? {
-            ...a,
-            status: 'settled' as const,
-            settledAt: now,
-            settledBy: actor.id,
-            expenseReportId: expense.id,
-          }
-        : a,
-    )
+    const expenses: ExpenseReport[] = selected.map(a => ({
+      id: `expense-${crypto.randomUUID()}`,
+      organizationId: a.organizationId,
+      siteId: a.siteId ?? null,
+      siteName: a.siteName || '未指定工地',
+      locationText: a.locationText ?? null,
+      item: buildSettleExpenseItem(1),
+      amount: a.amount,
+      note: input.note?.trim() || `核銷代墊（${a.employeeName}）`,
+      receiptPhotoPath: null,
+      status: 'confirmed',
+      reportedBy: actor.id,
+      reportedByName: actor.name,
+      reportedAt: now,
+      spentOn: taipeiDateString(),
+      reviewedBy: actor.id,
+      reviewedAt: now,
+      reviewNote: '代墊核銷',
+    }))
+    const byAdvance = new Map(selected.map((a, i) => [a.id, expenses[i]]))
+    const next = all.map(a => {
+      const expense = byAdvance.get(a.id)
+      return expense ? { ...a, status: 'settled' as const, settledAt: now, settledBy: actor.id, expenseReportId: expense.id } : a
+    })
+    write(KEYS.expenseReports, [...expenses, ...existingExpenses])
     write(KEYS.employeeAdvances, next)
-    return {
-      expense: expenses[expIdx] ?? expense,
-      advances: next.filter((a) => selected.some((s) => s.id === a.id)),
-    }
+    return { expense: expenses[0], expenses, advances: next.filter(a => byAdvance.has(a.id)) }
   },
 
   cancelEmployeeAdvance(
@@ -4676,6 +4659,7 @@ export const localDb = {
     assertCanCancelAdvance({ actorRole: permissionRoleOf(actor), status: current.status })
 
     if (current.status === 'settled' && current.expenseReportId) {
+      if (all.filter(a => a.status === 'settled' && a.expenseReportId === current.expenseReportId).length > 1) throw new Error('此為舊版合併核銷，不可單獨取消')
       const linked = this.listExpenseReports().find(
         (e) => e.id === current.expenseReportId,
       )
