@@ -83,3 +83,10 @@
 - Supabase 唯讀專案清單僅有正式 andy electrician (rhpzvqvkmllbdtkpouwn)，未發現可存取的獨立測試專案。Vercel 工程管家專案不可存取，LINE 測試資源尚未確認。未對正式環境執行 SQL 或寫入。
 - 現有 supabase/config.toml project_id 與 .env.example URL 指向正式專案，README 未見完整本機隔離流程；Database CI 使用 supabase/postgres:15.8.1.060 且 PGHOST=127.0.0.1。可規劃獨立目錄的本機 Supabase CLI/Docker，使用合成資料、明確本機 URL/key，沿用 migration/RLS/Storage/Edge Functions；不得 link/push/reset 遠端正式庫。手機 HTTPS、GPS、LINE 測試 channel/webhook/LIFF/Rich Menu 仍待配置及驗證。尚未啟動本機堆疊，禁止以可行性取代隔離證據。
 - M01–M18 實機寫入仍不放行；候選程式碼完整清查未結束；其餘正式發布門檻不變。
+
+## 2026-12-07 驗收政策更新與正式發布前證據
+- 使用者已明確確認：沿用正式 Supabase、現有 LINE 官方帳號及 Vercel 工程管家專案；不需要本機驗收或獨立 Supabase/LINE 測試環境，不新增付費服務。本節取代先前文件中要求建立本機或隔離測試環境的門檻；不代表授權合併、部署、重大資料變更或重設正式資料庫。
+- c079b3f：163 commits / 67 files，Build #174、Database #98、LINE #18 全數成功。69 test files、256 tests passed；221 tracked source files 掃描，legacy 25、lifecycle 35、transport 458、retry 20、environment 24 命中行。歷史離線函式命中僅相關模組及測試，領取及自動清除停用、正式歷史草稿唯讀，保留人工更正標記。關鍵字掃描不等同完整行為審查。
+- d0ada4f 全站斷網時隱藏及 inert 業務畫面、保留已掛載表單；背景 Effect 不因此停止。886ad78：網站/LIFF 定位 Effect 改依身分與手動 nonce、圖文選單圖片驗證與呼叫期間提交鎖、RPC 通知連線檢查。Build #175 (47671086910) job 146150112881：69 files / 257 tests passed、lineNotify 2 tests、來源掃描及 PWA 產出檢查成功；LINE #19 success，Database #99 初次查詢執行中。定位與圖文選單尚需線上操作驗證；其餘 API/背景路徑判讀未完成。
+- 正式 Supabase rhpzvqvkmllbdtkpouwn 唯讀 list_migrations 回傳 6 筆，最新 20261206090406 restore_finance_extension_tables_with_manager_guards；候選 Git Tree 共 77 個 migration SQL，最新 20261206134500 atomic_attendance_correction_approval。登記差異不等於未套用，禁止直接補跑全部 SQL；須以實際 schema/RPC/RLS/constraints/Storage policies 與 migration 逐項比對，備份與回復方案核准後另行授權必要變更。
+- 發布順序：完成剩餘程式判讀與 CI → 候選 SHA 凍結 → 正式 Schema 差異與備份回復核對 → 取得明確發布授權 → 合併與部署 → 使用可辨識且經核准的測試紀錄進行 M01–M18 線上驗收。正式環境不得重設、刪除歷史或任意變更現有 LINE Rich Menu/推播；維持 Reply-only。破壞性驗收僅限經授權的測試資料，不操作真實業務紀錄。Vercel 工程管家專案存取仍待確認；尚未凍結、合併、部署或執行正式寫入。
