@@ -86,3 +86,9 @@ Build #152 通過，Database #76 發現管理者代建出勤 RLS 限制；候選
 - [ ] 核對個別 Mutation 覆寫、Service Worker 及全站寫入入口；實機證據記錄裝置、角色、環境、SHA、預期、實際、資料筆數。
 
 判定：CI 隔離配置已查證，實機環境隔離未查證；暫不放行實機寫入。正式發布另須完整 M01–M18、schema 差異核對、備份回復演練及明確授權。
+
+## 2026-12-06 環境防護及 Mutation 回歸增補
+- 基準 6a93213：PR 154 commits，Build #165、Database #89、LINE Webhook #9 全數通過。環境設定 guard 與單元測試已通過基準 CI；實際部署未驗證。
+- 本次查閱 useAttendance、useFieldFinance、useReports、useQuotes、usePhotos 五個 hook（50 個 useMutation 呼叫），另查 queryClient、offlineQueue、formalOfflineDrafts、offlineSync。照片操作未見明確斷網 guard，故新增共用 MutationCache.onMutate 拒絕斷網操作，並新增實際 Mutation 執行、重連、人工重試及查詢測試；待本提交 CI。
+- 全站掃描工具呼叫數上限仍存在，未完成其餘 hook、page、component、lib 的呼叫來源查核；不可宣稱全站無重播。舊草稿與佇列清理函式仍存在，本次不刪除歷史資料。
+- Vercel 工程管家專案不可存取，Supabase / LINE 實機隔離尚無證據；禁止實機寫入，需核對正式 URL 別名、環境識別與實際部署相容性。M01–M18、schema 比對、備份回復及發布授權仍待完成。

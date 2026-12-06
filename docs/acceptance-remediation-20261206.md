@@ -55,3 +55,9 @@
 - 離線路由已轉向出勤；新增佇列拒絕、同步 no-op、重連監聽不送出。Vite PWA 配置未見 Background Sync。個別 Mutation、全站寫入入口與舊版已安裝 Service Worker 尚未完整掃描，不能宣稱無重播。
 - Database CI 為 localhost 獨立容器，migration 腳本限制 CI；LINE 測試無外部網路權限。Vercel Preview、Supabase 與 LINE 實機環境尚未核實，且 vite.config.ts 和 supabaseConfig.ts 存在正式 URL 回退；禁止實機寫入直到隔離核實。
 - PDF 樣本及 webhook 安全測試沿用既有證據，不手動重跑；正式手機下載仍屬實機驗收。
+
+## 2026-12-06 環境防護及 Mutation 回歸增補
+- 基準 6a93213：PR 154 commits，Build #165、Database #89、LINE Webhook #9 全數通過。環境設定 guard 與單元測試已通過基準 CI；實際部署未驗證。
+- 本次查閱 useAttendance、useFieldFinance、useReports、useQuotes、usePhotos 五個 hook（50 個 useMutation 呼叫），另查 queryClient、offlineQueue、formalOfflineDrafts、offlineSync。照片操作未見明確斷網 guard，故新增共用 MutationCache.onMutate 拒絕斷網操作，並新增實際 Mutation 執行、重連、人工重試及查詢測試；待本提交 CI。
+- 全站掃描工具呼叫數上限仍存在，未完成其餘 hook、page、component、lib 的呼叫來源查核；不可宣稱全站無重播。舊草稿與佇列清理函式仍存在，本次不刪除歷史資料。
+- Vercel 工程管家專案不可存取，Supabase / LINE 實機隔離尚無證據；禁止實機寫入，需核對正式 URL 別名、環境識別與實際部署相容性。M01–M18、schema 比對、備份回復及發布授權仍待完成。
