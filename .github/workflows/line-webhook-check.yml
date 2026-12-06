@@ -16,6 +16,8 @@ jobs:
         run: deno cache supabase/functions/line-webhook/webhook_test.ts
       - name: Signed webhook regression (no network permission)
         run: deno test --cached-only --no-check --allow-env=LINE_CHANNEL_SECRET,LINE_CHANNEL_ACCESS_TOKEN,SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY supabase/functions/line-webhook/webhook_test.ts
+      - name: Disabled legacy push regression (no permissions)
+        run: deno test supabase/functions/line-push/line_push_test.ts
       - name: Local edge entrypoint smoke test
         run: |
           deno run --cached-only --allow-net=127.0.0.1:8000,0.0.0.0:8000 --allow-env=LINE_CHANNEL_SECRET,LINE_CHANNEL_ACCESS_TOKEN,SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY supabase/functions/line-webhook/index.ts > /tmp/line-webhook.log 2>&1 &
