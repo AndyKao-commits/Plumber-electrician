@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { clearPostLoginRedirect } from '@/components/RequireAuth'
-import { FEATURE_FLAGS, PRODUCT, ROLES } from '@/domain/rules'
-import { isBossLike } from '@/domain/roleGroups'
+import { FEATURE_FLAGS, PRODUCT } from '@/domain/rules'
+import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
 import { useNotices } from '@/hooks/useNotices'
 import { useOfflineQueue } from '@/hooks/useOfflineQueue'
 import { useUser } from '@/hooks/useUser'
@@ -31,7 +31,7 @@ export function AppShell() {
           <strong>{PRODUCT.name}</strong>
           {user ? (
             <span>
-              {user.name} · {ROLES[user.role].label}
+              {user.name} · {roleLevelNameOf(user)}
             </span>
           ) : null}
         </div>
