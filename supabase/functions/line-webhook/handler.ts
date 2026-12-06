@@ -1448,16 +1448,16 @@ async function prepareActiveDraft(
   if (!admin) return { draft: null, age: 'none' }
   const draft = await getActiveDraft(admin, profile.line_user_id || '')
   if (!draft) return { draft: null, age: 'none' }
+  if (draft.profile_id !== profile.id || draft.organization_id !== profile.organization_id) throw new Error('draft ownership mismatch')
 
   const age = classifyAge(draft.last_activity_at)
   if (age === 'fresh') return { draft, age }
 
   if (age === 'expired') {
     const cleanup = await cleanupDraftMedia(admin, draft)
+    if (!cleanup.ok) throw new Error('expired draft cleanup failed')
     await finalizeDraft(admin, draft.id, 'expired')
-    const extra = cleanup.ok
-      ? ''
-      : `\n（提醒：部分暫存媒體未能自動清除：${cleanup.message || '請到網站照片頁檢查'}）`
+    const extra = ''
     return {
       draft: null,
       age: 'expired',
@@ -1477,7 +1477,7 @@ async function prepareActiveDraft(
         updated_at: new Date().toISOString(),
       })
       .eq('id', draft.id)
-    if (error) console.warn('[line-webhook] mark paused failed', error.message)
+    if (error) throw new Error('draft pause failed')
     draft.flow_status = 'paused'
   }
 
@@ -1607,8 +1607,7 @@ async function getActiveDraft(admin: Sb, lineUserId: string): Promise<DraftRow |
     .limit(1)
     .maybeSingle()
   if (error) {
-    console.warn('[line-webhook] get draft failed', error.message)
-    return null
+    throw new Error('draft lookup failed')
   }
   if (!data) return null
   return {
@@ -1717,12 +1716,17 @@ async function listSites(
 async function deletePhotoBatch(
   admin: Sb,
   batchId: string,
+  organizationId: string,
+  profileId: string,
 ): Promise<{ deleted: number; failed: number; error?: string }> {
   if (!batchId) return { deleted: 0, failed: 0 }
   const { data: rows, error: loadError } = await admin
     .from('photo_uploads')
     .select('id, storage_path')
     .eq('batch_id', batchId)
+    .eq('organization_id', organizationId)
+    .eq('uploaded_by', profileId)
+    .eq('status', 'pending')
   if (loadError) {
     console.warn('[line-webhook] load batch failed', loadError.message)
     return { deleted: 0, failed: 0, error: '無法讀取待刪照片' }
@@ -1752,6 +1756,9 @@ async function deletePhotoBatch(
     .from('photo_uploads')
     .delete()
     .in('id', ids)
+    .eq('organization_id', organizationId)
+    .eq('uploaded_by', profileId)
+    .eq('status', 'pending')
   if (delError) {
     console.warn('[line-webhook] photo row delete failed', delError.message)
     return {
@@ -1771,7 +1778,7 @@ async function cleanupDraftMedia(
   if (draft.flow_type === 'photo_upload') {
     const batchId = String(payload.batchId ?? '')
     if (!batchId) return { ok: true }
-    const result = await deletePhotoBatch(admin, batchId)
+    const result = await deletePhotoBatch(admin, batchId, draft.organization_id, draft.profile_id)
     if (result.failed > 0 || result.error) {
       return {
         ok: false,
@@ -1794,7 +1801,8 @@ async function cleanupDraftMedia(
       console.warn('[line-webhook] receipt cleanup failed', storageError.message)
       return { ok: false, message: '收據照片刪除失敗，請再取消一次重試' }
     }
-    await admin.from('photo_uploads').delete().in('storage_path', paths)
+    const { error: rowError } = await admin.from('photo_uploads').delete().in('storage_path', paths).eq('organization_id', draft.organization_id).eq('uploaded_by', draft.profile_id).eq('status', 'pending')
+    if (rowError) return { ok: false, message: '收據資料清除失敗，請再取消一次重試' }
     return { ok: true }
   }
   return { ok: true }
@@ -1831,7 +1839,7 @@ async function cancelDraftWithCleanup(
         altText: '已取消並刪除照片',
         eyebrow: '上傳照片',
         title: '已取消並刪除照片',
-        body: '此批次照片資料與雲端檔案已清除，可再從圖文選單重新開始',
+        body: '此批次尚未完成的暫存照片已清除；已正式儲存的照片會保留。',
       }),
     ]
   }
