@@ -75,6 +75,17 @@ export function useSites() {
     },
   })
 
+  const detailsMutation = useMutation({
+    mutationFn: async (input: { siteId: string; name: string; customerName: string; address: string }) => {
+      if (!formal || !user) throw new Error('請登入正式系統後編輯工地')
+      return supabaseRepos.updateSiteDetails(user, input.siteId, input)
+    },
+    onSuccess: (site) => {
+      queryClient.setQueryData(siteKeys.detail(site.id), site)
+      void queryClient.invalidateQueries({ queryKey: siteKeys.all })
+    },
+  })
+
   const warrantyMutation = useMutation({
     mutationFn: async (input: { siteId: string; warrantyUntil: string | null }) => {
       if (!formal || !user) throw new Error('正式模式才能更新保固')
@@ -130,6 +141,8 @@ export function useSites() {
     createSite: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     createError: createMutation.error,
+    updateSiteDetails: detailsMutation.mutateAsync,
+    isUpdatingDetails: detailsMutation.isPending,
     updateWarranty: warrantyMutation.mutateAsync,
     isUpdatingWarranty: warrantyMutation.isPending,
     updateSiteStatus: statusMutation.mutateAsync,
