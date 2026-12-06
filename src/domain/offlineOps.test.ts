@@ -7,6 +7,9 @@ import {
   requiresOnline,
 } from './offlineOps'
 import {
+  claimNextPending,
+  isOfflineItemOwnedBy,
+  markAttendanceCorrectionSubmitted,
   enqueueOfflineOp,
   listOfflineQueue,
   pendingOfflineCount,
@@ -129,4 +132,37 @@ describe('離線出勤班次驗證', () => {
   it('拒絕無效時間', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, 'invalid')).toThrow(/時間不正確/))
   it('拒絕早於上班的時間', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, '2026-12-06T00:00:00Z')).toThrow(/時間不正確/))
   it('拒絕已下班班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, { ...shift, status: 'clocked_out', clockOutAt: time }, time)).toThrow())
+})
+
+
+describe('離線草稿申請關聯及身分隔離', () => {
+  const actor = { id: 'worker', organizationId: 'org-a' }
+  const other = { id: 'other', organizationId: 'org-a' }
+  const foreign = { id: 'worker', organizationId: 'org-b' }
+  const createDraft = () => enqueueOfflineOp({ operationType: 'attendance_clock_in', payload: { userId: actor.id, organizationId: actor.organizationId, clockInAt: '2026-12-06T01:00:00Z' } })
+  it('只允許草稿本人與原組織申領', () => {
+    const item = createDraft()
+    expect(isOfflineItemOwnedBy(item, actor)).toBe(true)
+    expect(claimNextPending(other)).toBeNull()
+    expect(claimNextPending(foreign)).toBeNull()
+    expect(claimNextPending(actor)?.clientOperationId).toBe(item.clientOperationId)
+  })
+  it('不將缺少身分欄位的舊草稿分配給目前帳號', () => {
+    enqueueOfflineOp({ operationType: 'manual_todo', payload: { title: 'legacy' } })
+    expect(claimNextPending(actor)).toBeNull()
+  })
+  it('拒絕其他帳號及組織標記更正申請', () => {
+    const item = createDraft()
+    expect(() => markAttendanceCorrectionSubmitted(item.clientOperationId, other, 'correction-1')).toThrow()
+    expect(() => markAttendanceCorrectionSubmitted(item.clientOperationId, foreign, 'correction-1')).toThrow()
+  })
+  it('保留原始資料與申請關聯，不再申領或重複標記', () => {
+    const item = createDraft()
+    const updated = markAttendanceCorrectionSubmitted(item.clientOperationId, actor, 'correction-1')
+    expect(updated.status).toBe('correction_submitted')
+    expect(updated.serverResourceId).toBe('correction-1')
+    expect(updated.payload).toEqual(item.payload)
+    expect(claimNextPending(actor)).toBeNull()
+    expect(() => markAttendanceCorrectionSubmitted(item.clientOperationId, actor, 'correction-2')).toThrow()
+  })
 })
