@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { listOfflineQueue } from '@/lib/offlineQueue'
+import { listOfflineQueue, isOfflineItemOwnedBy, markAttendanceCorrectionSubmitted } from '@/lib/offlineQueue'
 import { listFormalAttendanceDrafts } from '@/lib/formalOfflineDrafts'
 import { useQuery } from '@tanstack/react-query'
 import { formatDistanceStrict } from 'date-fns'
@@ -77,6 +77,10 @@ export function AttendancePage() {
     rejectCorrectionError,
   } = useAttendance(user?.id)
 
+  const prefilledDraft = useRef('')
+  const submittingCorrection = useRef(false)
+  const [correctionMessage, setCorrectionMessage] = useState('')
+  const [correctionError, setCorrectionError] = useState('')
   const [attendanceMessage, setAttendanceMessage] = useState('')
   const [attendanceError, setAttendanceError] = useState('')
   const [linkAttendanceId, setLinkAttendanceId] = useState('')
@@ -138,7 +142,9 @@ export function AttendancePage() {
 
   useEffect(() => {
     if (!offlineDraftId || !user) return
-    const item = listOfflineQueue().find(i => i.clientOperationId === offlineDraftId && i.payload.userId === user.id && i.payload.organizationId === user.organizationId && i.operationType.startsWith('attendance_') && i.status !== 'synced')
+    const key = user.organizationId + ':' + user.id + ':' + offlineDraftId
+    if (prefilledDraft.current === key) return
+    const item = listOfflineQueue().find(i => i.clientOperationId === offlineDraftId && i.payload.userId === user.id && i.payload.organizationId === user.organizationId && i.operationType.startsWith('attendance_') && i.status !== 'synced' && i.status !== 'correction_submitted')
     if (!item) return
     const p = item.payload
     const id = typeof p.attendanceId === 'string' ? p.attendanceId : ''
@@ -147,6 +153,8 @@ export function AttendancePage() {
     const validTime = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? isoToTaipeiLocal(value) : ''
     const originalIn = validTime(p.clockInAt) || validTime(record?.clockInAt)
     const originalOut = validTime(p.clockOutAt) || validTime(record?.clockOutAt)
+    if (id && !record) return
+    prefilledDraft.current = key
     setLinkAttendanceId(id.startsWith('pending-') || !history.some(h => h.id === id && h.userId === user.id && h.organizationId === user.organizationId) ? '' : id)
     setProposedIn(originalIn)
     setProposedOut(originalOut)
@@ -171,18 +179,35 @@ export function AttendancePage() {
 
   async function onSubmitCorrection(event: FormEvent) {
     event.preventDefault()
-    await applyCorrection({
-      attendanceId: linkAttendanceId && !linkAttendanceId.startsWith('pending-') ? linkAttendanceId : null,
-      proposedClockInAt: taipeiLocalToIso(proposedIn),
-      proposedClockOutAt: proposedOut ? taipeiLocalToIso(proposedOut) : null,
-      proposedSiteId: proposedSiteId || null,
-      reason,
-    })
-    setReason('')
-    setLinkAttendanceId('')
-    setProposedIn('')
-    setProposedOut('')
-    setProposedSiteId('')
+    if (submittingCorrection.current) return
+    setCorrectionError('')
+    setCorrectionMessage('')
+    submittingCorrection.current = true
+    try {
+      if (!user || !navigator.onLine) throw new Error('請登入並連線後送出更正申請')
+      if (offlineDraftId) {
+        const draft = listOfflineQueue().find(i => i.clientOperationId === offlineDraftId)
+        if (!draft || !isOfflineItemOwnedBy(draft, user) || !draft.operationType.startsWith('attendance_') || draft.status === 'correction_submitted' || draft.status === 'synced') throw new Error('此草稿已處理或無權申請')
+      }
+      const correction = await applyCorrection({
+        attendanceId: linkAttendanceId && !linkAttendanceId.startsWith('pending-') ? linkAttendanceId : null,
+        proposedClockInAt: taipeiLocalToIso(proposedIn),
+        proposedClockOutAt: proposedOut ? taipeiLocalToIso(proposedOut) : null,
+        proposedSiteId: proposedSiteId || null,
+        reason,
+      })
+      if (offlineDraftId) markAttendanceCorrectionSubmitted(offlineDraftId, user, correction.id)
+      setCorrectionMessage('更正申請已送出，尚待核准')
+      setReason('')
+      setLinkAttendanceId('')
+      setProposedIn('')
+      setProposedOut('')
+      setProposedSiteId('')
+    } catch (error) {
+      setCorrectionError(error instanceof Error ? error.message : '更正申請失敗')
+    } finally {
+      submittingCorrection.current = false
+    }
   }
 
   const isDraft = Boolean(openShift && (openShift.id.startsWith('pending-') || openShift.note?.includes('離線待驗證')))
@@ -435,6 +460,8 @@ export function AttendancePage() {
           >
             {isApplyingCorrection ? '送出中…' : '送出更正申請'}
           </button>
+          {correctionMessage ? <p role="status">{correctionMessage}</p> : null}
+          {correctionError ? <p role="alert" className="error">{correctionError}</p> : null}
           {applyCorrectionError ? (
             <p className="error">{(applyCorrectionError as Error).message}</p>
           ) : null}
