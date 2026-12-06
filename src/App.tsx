@@ -5,6 +5,7 @@ import { AdvancedErpGate } from '@/components/AdvancedErpGate'
 import { AppShell } from '@/components/AppShell'
 import { RequireAuth } from '@/components/RequireAuth'
 import { queryClient } from '@/lib/queryClient'
+import { backendConfigState } from '@/lib/supabaseConfig'
 import { AnalyticsPage } from '@/pages/AnalyticsPage'
 import { AttendancePage } from '@/pages/AttendancePage'
 import { ComplaintsPage } from '@/pages/ComplaintsPage'
@@ -54,6 +55,9 @@ function Advanced({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  if (backendConfigState() === 'blocked') {
+    return <main role="alert" style={{ padding: 16 }}><h1>系統連線設定異常</h1><p>目前無法安全連線，已停止所有操作。請聯絡管理者確認環境設定。</p></main>
+  }
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
