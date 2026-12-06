@@ -31,7 +31,6 @@ import { QuotesPage } from '@/pages/QuotesPage'
 import { SiteDetailPage } from '@/pages/SiteDetailPage'
 import { SitesPage } from '@/pages/SitesPage'
 import { TeamPage } from '@/pages/TeamPage'
-import { OfflineQueuePage } from '@/pages/OfflineQueuePage'
 import { AuditPage } from '@/pages/AuditPage'
 import { ExpensesPage } from '@/pages/ExpensesPage'
 import { PettyCashPage } from '@/pages/PettyCashPage'
@@ -125,7 +124,7 @@ export default function App() {
             <Route path="/inventory" element={<Advanced><InventoryPage /></Advanced>} />
             <Route path="/petty-cash" element={<Advanced><PettyCashPage /></Advanced>} />
             <Route path="/suppliers" element={<Advanced><SuppliersPage /></Advanced>} />
-            <Route path="/offline-queue" element={<Protected><OfflineQueuePage /></Protected>} />
+            <Route path="/offline-queue" element={<Navigate to="/attendance" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
