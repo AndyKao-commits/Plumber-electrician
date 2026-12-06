@@ -217,4 +217,21 @@ begin
 end $billing_guard$;
 revoke all on function public.protect_issued_billing_document() from public,anon,authenticated;
 
+-- Serialize new payment/advance allocations with document voids using the same row lock.
+create or replace function public.guard_billing_allocation_target()
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $allocation_guard$
+declare d public.billing_documents%rowtype;
+begin
+ select * into d from public.billing_documents where id=new.billing_document_id for update;
+ if not found or d.organization_id is distinct from new.organization_id or d.status is distinct from 'issued' then
+  raise exception '僅正式且未作廢的請款文件可分配收款';
+ end if;
+ return new;
+end $allocation_guard$;
+revoke all on function public.guard_billing_allocation_target() from public,anon,authenticated;
+create trigger trg_guard_billing_allocation_target before insert or update on public.payment_allocations
+for each row execute function public.guard_billing_allocation_target();
+create trigger trg_guard_billing_allocation_target before insert or update on public.advance_applications
+for each row execute function public.guard_billing_allocation_target();
+
 notify pgrst,'reload schema';
