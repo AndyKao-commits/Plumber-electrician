@@ -9,13 +9,13 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url))
 /** Allow Cursor app secrets (SUPABASE_*) and local Vite (.env.local VITE_*) alike. */
 const supabaseUrl =
   process.env.SUPABASE_URL ||
-  process.env.VITE_SUPABASE_URL ||
-  'https://rhpzvqvkmllbdtkpouwn.supabase.co'
+  process.env.VITE_SUPABASE_URL || ''
 const supabaseAnonKey =
   process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || ''
 
 export default defineConfig({
   define: {
+    'import.meta.env.VITE_DEPLOYMENT_ENV': JSON.stringify(process.env.VERCEL_ENV || process.env.VITE_DEPLOYMENT_ENV || ''),
     'import.meta.env.SUPABASE_URL': JSON.stringify(supabaseUrl),
     'import.meta.env.SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
     'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(
@@ -49,17 +49,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        navigateFallback: '/index.html',
-        runtimeCaching: [
-          {
-            urlPattern: ({ request }) => request.destination === 'image',
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'images',
-              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 },
-            },
-          },
-        ],
+        // Online-only: cache build assets, never business images or offline navigation.
+        navigateFallback: null,
+        globPatterns: ['**/*.{js,css,svg,woff,woff2,ico}'],
+        runtimeCaching: [],
       },
     }),
   ],

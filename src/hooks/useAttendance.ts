@@ -5,14 +5,7 @@ import type { AttendanceCorrection, AttendanceRecord, JobType } from '@/domain/t
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import {
-  getFormalOpenAttendanceDraft,
-  listFormalAttendanceDrafts,
-  patchFormalAttendanceDraft,
-  upsertFormalAttendanceDraft,
-} from '@/lib/formalOfflineDrafts'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { noticeKeys } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
@@ -24,6 +17,10 @@ export const attendanceKeys = {
   corrections: (userId: string) =>
     [...attendanceKeys.all, 'corrections', userId] as const,
   pendingCorrections: ['attendance', 'pending-corrections'] as const,
+}
+
+function requireConnection(): void {
+  if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
 }
 
 async function getPosition(): Promise<{
@@ -56,16 +53,8 @@ export function useAttendance(userId: string | undefined) {
       if (!userId) return null
       try {
         if (!formal) return localDb.getOpenAttendance(userId)
-        if (!isBrowserOnline()) {
-          return getFormalOpenAttendanceDraft(userId)
-        }
-        try {
-          const remote = await supabaseRepos.getOpenAttendance(userId)
-          if (remote) return remote
-          return getFormalOpenAttendanceDraft(userId)
-        } catch {
-          return getFormalOpenAttendanceDraft(userId)
-        }
+        requireConnection()
+        return await supabaseRepos.getOpenAttendance(userId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法讀取出勤狀態'))
       }
@@ -84,20 +73,8 @@ export function useAttendance(userId: string | undefined) {
             .filter((a) => a.userId === userId)
             .sort((a, b) => b.clockInAt.localeCompare(a.clockInAt))
         }
-        const drafts = listFormalAttendanceDrafts(userId)
-        if (!isBrowserOnline()) return drafts
-        try {
-          const remote = await supabaseRepos.listAttendance(userId)
-          const remoteIds = new Set(remote.map((r) => r.id))
-          const pendingOnly = drafts.filter(
-            (d) => d.id.startsWith('pending-') && !remoteIds.has(d.id),
-          )
-          return [...pendingOnly, ...remote].sort((a, b) =>
-            b.clockInAt.localeCompare(a.clockInAt),
-          )
-        } catch {
-          return drafts
-        }
+        requireConnection()
+        return await supabaseRepos.listAttendance(userId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法讀取出勤紀錄'))
       }
@@ -170,36 +147,10 @@ export function useAttendance(userId: string | undefined) {
   const clockIn = useMutation({
     mutationFn: async () => {
       if (!userId) throw new Error('尚未登入')
+      requireConnection()
       const pos = await getPosition()
       try {
-        if (!isBrowserOnline()) {
-          const clockInAt = new Date().toISOString()
-          const item = enqueueOfflineOp({
-            operationType: 'attendance_clock_in',
-            payload: {
-              userId,
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-              clockInAt,
-            },
-          })
-          notifyOfflineQueueChanged()
-          const orgUser = formal ? user : localDb.getUser(userId)
-          const record: AttendanceRecord = {
-            id: `pending-${item.clientOperationId}`,
-            organizationId:
-              orgUser?.organizationId ?? localDb.orgId,
-            userId,
-            status: 'clocked_in',
-            clockInAt,
-            latitude: pos.latitude,
-            longitude: pos.longitude,
-            note: '離線待驗證',
-          }
-          if (formal) upsertFormalAttendanceDraft(record)
-          else localDb.saveAttendance(record)
-          return record
-        }
+        requireConnection()
         if (formal) {
           return await supabaseRepos.clockIn({
             userId,
@@ -230,34 +181,7 @@ export function useAttendance(userId: string | undefined) {
     mutationFn: async () => {
       if (!userId) throw new Error('尚未登入')
       try {
-        if (!isBrowserOnline()) {
-          const clockOutAt = new Date().toISOString()
-          enqueueOfflineOp({
-            operationType: 'attendance_clock_out',
-            payload: { userId, clockOutAt },
-          })
-          notifyOfflineQueueChanged()
-          if (!formal) {
-            const open = localDb.getOpenAttendance(userId)
-            if (!open) throw new Error('目前沒有進行中的班次')
-            const closed = {
-              ...open,
-              status: 'clocked_out' as const,
-              clockOutAt,
-              note: open.note ? `${open.note}；離線下班待驗證` : '離線待驗證',
-            }
-            localDb.saveAttendance(closed)
-            return closed
-          }
-          const closed = patchFormalAttendanceDraft(userId, {
-            matchOpen: true,
-            status: 'clocked_out',
-            clockOutAt,
-            note: '離線待驗證',
-          })
-          if (!closed) throw new Error('目前沒有進行中的班次（離線草稿）')
-          return closed
-        }
+        requireConnection()
         if (formal) return await supabaseRepos.clockOut(userId)
         const open = localDb.getOpenAttendance(userId)
         if (!open) throw new Error('目前沒有進行中的班次')
@@ -281,42 +205,7 @@ export function useAttendance(userId: string | undefined) {
       const siteId = input.siteId
       const jobType = (input.jobType as JobType | undefined) ?? 'project'
       try {
-        if (!isBrowserOnline()) {
-          enqueueOfflineOp({
-            operationType: 'attendance_assign_site',
-            payload: { userId, siteId, jobType },
-          })
-          notifyOfflineQueueChanged()
-          if (formal) {
-            const updated = patchFormalAttendanceDraft(userId, {
-              matchOpen: true,
-              siteId,
-              jobType,
-            })
-            if (!updated) throw new Error('請先上班再選擇工地（離線草稿）')
-            return updated
-          }
-          if (!formal) {
-            const open = localDb.getOpenAttendance(userId)
-            if (!open) throw new Error('請先上班再選擇工地')
-            const updated = { ...open, siteId, jobType }
-            localDb.saveAttendance(updated)
-            const siteName =
-              localDb.getSites().find((s) => s.id === siteId)?.name ?? null
-            localDb.saveLocationCheckin({
-              id: `loc-${crypto.randomUUID()}`,
-              organizationId: open.organizationId,
-              userId,
-              recordedAt: new Date().toISOString(),
-              source: 'attendance_site',
-              siteId,
-              siteName,
-              label: siteName,
-              attendanceId: open.id,
-            })
-            return updated
-          }
-        }
+        requireConnection()
         if (formal) return await supabaseRepos.assignSite(userId, siteId)
         const open = localDb.getOpenAttendance(userId)
         if (!open) throw new Error('請先上班再選擇工地')
@@ -345,6 +234,7 @@ export function useAttendance(userId: string | undefined) {
 
   const applyCorrection = useMutation({
     mutationFn: async (input: {
+      clientOperationId?: string | null
       attendanceId?: string | null
       proposedClockInAt: string
       proposedClockOutAt?: string | null
@@ -353,6 +243,7 @@ export function useAttendance(userId: string | undefined) {
     }) => {
       if (!userId || !user) throw new Error('尚未登入')
       try {
+        requireConnection()
         if (formal) {
           return await supabaseRepos.applyAttendanceCorrection(user, input)
         }
@@ -371,6 +262,7 @@ export function useAttendance(userId: string | undefined) {
     mutationFn: async (correctionId: string) => {
       if (!user) throw new Error('尚未登入')
       try {
+        requireConnection()
         if (formal) {
           return await supabaseRepos.approveAttendanceCorrection(user, correctionId)
         }
@@ -389,6 +281,7 @@ export function useAttendance(userId: string | undefined) {
     mutationFn: async (input: { correctionId: string; reason: string }) => {
       if (!user) throw new Error('尚未登入')
       try {
+        requireConnection()
         if (formal) {
           return await supabaseRepos.rejectAttendanceCorrection(
             user,

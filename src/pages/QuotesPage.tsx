@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { hasPermission, PERMISSIONS } from '@/domain/permissions'
 import { permissionRoleOf } from '@/domain/roleGroups'
 import { sumIssuedBillingAmount } from '@/domain/billing'
@@ -17,6 +17,8 @@ import { formatTaipei } from '@/lib/time'
 
 export function QuotesPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedSiteId = searchParams.get('siteId') || ''
   const { user } = useUser()
   const { sites } = useSites()
   const openSites = useMemo(() => selectOpenSites(sites), [sites])
@@ -42,26 +44,28 @@ export function QuotesPage() {
     (hasPermission(effectiveRole, PERMISSIONS.QUOTE_EXPORT) ||
       hasPermission(effectiveRole, PERMISSIONS.QUOTE_PUBLISH))
 
-  const formalSites = sites.filter((s) => s.kind === 'formal')
+  const formalSites = openSites.filter((s) => s.kind === 'formal')
+  const visibleQuotes = requestedSiteId ? quotes.filter(q => q.projectId === requestedSiteId) : quotes
+  const linkedSite = sites.find(s => s.id === requestedSiteId && s.kind === 'formal')
   const contractTotal = useMemo(
     () =>
       effectiveContractAmountWithChangeOrders({
-        quotes,
-        changeOrders,
+        quotes: visibleQuotes,
+        changeOrders: changeOrders.filter(co => visibleQuotes.some(q => q.id === co.quotationId)),
       }),
-    [quotes, changeOrders],
+    [visibleQuotes, changeOrders],
   )
   const billedTotal = useMemo(
-    () => sumIssuedBillingAmount(billingDocuments),
-    [billingDocuments],
+    () => sumIssuedBillingAmount(billingDocuments.filter(d => visibleQuotes.some(q => q.id === d.quotationId))),
+    [billingDocuments, visibleQuotes],
   )
 
-  const [showCreate, setShowCreate] = useState(false)
+  const [showCreate, setShowCreate] = useState(Boolean(requestedSiteId))
   const [title, setTitle] = useState('')
   const [customerName, setCustomerName] = useState('')
   const [siteAddress, setSiteAddress] = useState('')
   const [linkType, setLinkType] = useState<'project' | 'repair'>('project')
-  const [projectId, setProjectId] = useState('')
+  const [projectId, setProjectId] = useState(requestedSiteId)
   const [repairCaseId, setRepairCaseId] = useState('')
   const [taxMode, setTaxMode] = useState<TaxMode>('exclusive')
   const [formError, setFormError] = useState<string | null>(null)
@@ -81,6 +85,8 @@ export function QuotesPage() {
   async function onCreate(event: FormEvent) {
     event.preventDefault()
     setFormError(null)
+    if (requestedSiteId && !linkedSite) { setFormError('找不到指定工程或無權存取'); return }
+    if (requestedSiteId && !formalSites.some(s => s.id === requestedSiteId)) { setFormError('已結案工程不可新增報價，請先重開工程'); return }
     const nextProjectId = linkType === 'project' ? selectedProjectId : null
     const nextRepairId = linkType === 'repair' ? selectedRepairId : null
     if (linkType === 'project' && !nextProjectId) {
@@ -115,7 +121,8 @@ export function QuotesPage() {
   return (
     <div className="stack fade-up">
       <section className="panel stack">
-        <strong>報價案件</strong>
+        <strong>{requestedSiteId ? `本案報價 · ${linkedSite?.name || '指定工程'}` : '報價案件'}</strong>
+        {requestedSiteId && <Link className="btn btn-ghost" to="/quotes">查看全部報價</Link>}
         <div className="site-link">
           <p>有效合約金額</p>
           <h3>NT${contractTotal.toLocaleString()}</h3>
@@ -134,7 +141,7 @@ export function QuotesPage() {
         ) : null}
       </section>
 
-      {showCreate ? (
+      {showCreate && canCreate ? (
         <section className="panel stack">
           <strong>新增報價案件</strong>
           <form className="stack" onSubmit={(e) => void onCreate(e)}>
@@ -334,11 +341,11 @@ export function QuotesPage() {
       <section className="panel stack">
         <strong>案件列表</strong>
         {isLoading ? <p className="muted">載入中…</p> : null}
-        {quotes.length === 0 ? (
+        {visibleQuotes.length === 0 ? (
           <div className="empty">尚無報價案件</div>
         ) : (
           <div className="stack">
-            {quotes.map((q) => (
+            {visibleQuotes.map((q) => (
               <div key={q.id} className="site-link stack">
                 <div className="row between">
                   <span className="badge steel">

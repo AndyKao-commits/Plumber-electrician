@@ -80,7 +80,7 @@ describe('採購門檻 POL-001/002', () => {
       }),
     ).toThrow(/每日/)
   })
-  it('老闆可自行核准；管理員不可', () => {
+  it('管理員可自行核准；主管不可', () => {
     expect(
       canApprovePurchase({
         actorRole: 'boss',
@@ -94,7 +94,7 @@ describe('採購門檻 POL-001/002', () => {
         actorId: 'u1',
         requesterId: 'u1',
       }),
-    ).toThrow(/只有老闆/)
+    ).toThrow(/只有管理員可以自行核准/)
   })
   it('取消 RELEASE 針對原業務日占額加總', () => {
     expect(
@@ -255,7 +255,7 @@ describe('權限與組織隔離', () => {
         actorId: 'same',
         requesterId: 'same',
       }),
-    ).toThrow(/只有老闆/)
+    ).toThrow(/只有管理員可以自行核准/)
   })
   it('Member 不可發布報價；Admin/Owner 可以', () => {
     expect(hasPermission('employee', PERMISSIONS.QUOTE_PUBLISH)).toBe(false)
@@ -303,6 +303,6 @@ describe('權限與組織隔離', () => {
         actorId: 'same',
         requesterId: 'same',
       }),
-    ).toThrow(/只有老闆/)
+    ).toThrow(/只有管理員可以自行核准/)
   })
 })

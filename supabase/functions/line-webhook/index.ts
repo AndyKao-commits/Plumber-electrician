@@ -155,7 +155,7 @@ const PHOTO_TYPE_LABELS: Record<string, string> = {
   unclassified: '尚未分類',
 }
 
-Deno.serve(async (req) => {
+export async function handleWebhook(req: Request): Promise<Response> {
   const token = Deno.env.get('LINE_CHANNEL_ACCESS_TOKEN') ?? ''
   const secret = Deno.env.get('LINE_CHANNEL_SECRET') ?? ''
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
@@ -225,14 +225,19 @@ Deno.serve(async (req) => {
   }
 
   return json({ ok: true, replied })
-})
+}
+
+if (import.meta.main) Deno.serve(handleWebhook)
 
 async function handleEvent(
   admin: Sb | null,
   lineToken: string,
   event: LineEvent,
 ): Promise<LineMessage[]> {
+  // Personal workflows, including postbacks, must never execute in group/room chats.
+  if (event.source?.type !== 'user') return []
   const lineUserId = String(event.source?.userId ?? '').trim()
+  if (!lineUserId) return []
 
   if (event.type === 'follow') {
     return [
@@ -253,6 +258,13 @@ async function handleEvent(
 
   const msgType = String(event.message?.type ?? '')
   const text = String(event.message?.text ?? '').trim()
+
+  // Public customer service never requires employee binding for ordinary attachments.
+
+  if (msgType === 'image' || msgType === 'location') {
+    const profile = await findProfile(admin, lineUserId)
+    if (!profile) return [textMsg('已收到您的訊息，我們確認後會直接透過 LINE 回覆您。')]
+  }
 
   if (msgType === 'image') {
     return handleImageEvent(admin, lineToken, lineUserId, String(event.message?.id ?? ''))
@@ -304,9 +316,11 @@ function handleVisitorText(text: string): string | null {
   const t = text.trim()
   if (!t) return null
 
-  if (/^註冊$/.test(t)) {
+  if (/^(註冊|綁定|綁定帳號|帳號綁定|綁定教學|帳號綁定教學|啟用工程管理服務)$/.test(t)) {
     return '內部人員請先登入工程管理系統，在「個人中心」完成 LINE 綁定。若已有綁定碼，也可以直接傳送「綁定 XXXXXX」。'
   }
+
+  if (/^(網站|進入網站|開啟網站|工程管家)$/.test(t)) return `工程管家網站：${appBaseUrl()}`
 
   const isRepair =
     /^時間[：:]/.test(t) &&
@@ -322,7 +336,7 @@ function handleVisitorText(text: string): string | null {
     return '已收到您的訊息，我們確認後會直接透過 LINE 回覆您。'
   }
 
-  return null
+  return '已收到您的訊息，我們確認後會直接透過 LINE 回覆您。'
 }
 
 async function handleTextCommand(
@@ -1700,10 +1714,11 @@ async function deletePhotoBatch(
   }
 
   const ids = list.map((r) => String(r.id))
-  const { error: delError } = await admin
+  const { data: deletedRows, error: delError } = await admin
     .from('photo_uploads')
     .delete()
     .in('id', ids)
+    .select('id')
   if (delError) {
     console.warn('[line-webhook] photo row delete failed', delError.message)
     return {
@@ -1712,7 +1727,8 @@ async function deletePhotoBatch(
       error: '照片資料刪除失敗，請再按一次「取消上傳」重試',
     }
   }
-  return { deleted: ids.length, failed: 0 }
+  const deleted = deletedRows?.length ?? 0
+  return { deleted, failed: ids.length - deleted, ...(deleted !== ids.length ? { error: '部分照片紀錄未刪除，請再試一次' } : {}) }
 }
 
 async function cleanupDraftMedia(
@@ -1746,7 +1762,11 @@ async function cleanupDraftMedia(
       console.warn('[line-webhook] receipt cleanup failed', storageError.message)
       return { ok: false, message: '收據照片刪除失敗，請再取消一次重試' }
     }
-    await admin.from('photo_uploads').delete().in('storage_path', paths)
+    const { error: deleteError } = await admin.from('photo_uploads').delete().in('storage_path', paths)
+    if (deleteError) {
+      console.warn('[line-webhook] receipt metadata cleanup failed', deleteError.message)
+      return { ok: false, message: '收據資料清理失敗，請再取消一次重試' }
+    }
     return { ok: true }
   }
   return { ok: true }
@@ -1802,7 +1822,7 @@ async function storeLineImage(
   lineToken: string,
   profile: Profile,
   messageId: string,
-  meta: { siteId: string | null; photoType: string; batchId: string },
+  meta: { siteId: string | null; photoType: string; batchId: string; financeAttachment?: boolean },
 ): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
   if (!admin) return { ok: false, error: '收圖失敗：伺服器尚未設定資料庫。' }
   if (!messageId) return { ok: false, error: '收圖失敗：缺少訊息編號。' }
@@ -1827,7 +1847,7 @@ async function storeLineImage(
       : contentType.includes('webp')
         ? 'webp'
         : 'jpg'
-    const path = `${profile.organization_id}/${profile.id}/${crypto.randomUUID()}.${ext}`
+    const path = `${profile.organization_id}/${profile.id}/${meta.financeAttachment ? 'receipt-' : ''}${crypto.randomUUID()}.${ext}`
 
     const { error: uploadError } = await admin.storage.from('site-photos').upload(path, bytes, {
       contentType,
@@ -1846,13 +1866,18 @@ async function storeLineImage(
       content_type: contentType,
       byte_size: bytes.byteLength,
       line_message_id: messageId,
-      source: 'line',
+      source: meta.financeAttachment ? 'app-receipt' : 'line',
       status: 'pending',
       batch_id: meta.batchId,
       photo_type: meta.photoType,
     })
     if (insertError) {
       console.warn('[line-webhook] insert failed', insertError.message)
+      const { error: cleanupError } = await admin.storage.from('site-photos').remove([path])
+      if (cleanupError) {
+        console.warn('[line-webhook] failed upload cleanup failed', cleanupError.message)
+        return { ok: false, error: '收圖資料寫入失敗，且暫存檔清理失敗，請聯絡管理員。' }
+      }
       return { ok: false, error: '收圖失敗：寫入資料庫失敗。草稿仍保留，可再傳一次。' }
     }
     return { ok: true, path }
@@ -2415,6 +2440,7 @@ async function handleLocationMessage(
   }
 
   const open = await getOpenAttendance(admin, profile.id)
+  if (!open) return [textMsg('請先上班打卡，再紀錄施工地點。')]
   const label = loc.title || loc.address || '目前位置'
   const now = new Date().toISOString()
   const { error } = await admin.from('location_checkins').insert({
@@ -2431,7 +2457,11 @@ async function handleLocationMessage(
   })
   if (error) {
     console.warn('[line-webhook] location insert failed', error.message)
-    return [textMsg('地點紀錄失敗，請稍後再試。')]
+    if (error.message.includes('短時間內已有相同定位紀錄')) {
+      await finalizeDraft(admin, draft.id, 'completed')
+      return [textMsg('已保留先前的定位紀錄，無須重複登錄。')]
+    }
+    return [textMsg('地點紀錄失敗，請確認目前已上班後再試。')]
   }
 
   await finalizeDraft(admin, draft.id, 'completed')
@@ -2489,6 +2519,7 @@ async function saveLocationBySite(
   if (!site) return [textMsg('找不到該工地，請重新選擇。')]
 
   const open = await getOpenAttendance(admin, profile.id)
+  if (!open) return [textMsg('請先上班打卡，再紀錄施工地點。')]
   const now = new Date().toISOString()
   const { error } = await admin.from('location_checkins').insert({
     organization_id: profile.organization_id,
@@ -3254,6 +3285,7 @@ async function handleCashReceiptImage(
     siteId: payload.siteId ? String(payload.siteId) : null,
     photoType: 'unclassified',
     batchId,
+    financeAttachment: true,
   })
   if (!result.ok) return [textMsg(result.error)]
 

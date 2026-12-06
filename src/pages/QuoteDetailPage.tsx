@@ -30,6 +30,8 @@ import {
   quotePdfFilename,
 } from '@/lib/quoteExport'
 import { formatTaipei } from '@/lib/time'
+import { supabaseRepos } from '@/lib/supabaseRepos'
+import { isFormalMode } from '@/lib/dataMode'
 import { BillingPanel } from '@/pages/BillingPanel'
 import { ChangeOrdersPanel } from '@/pages/ChangeOrdersPanel'
 import { FinanceSummaryPanel } from '@/pages/FinanceSummaryPanel'
@@ -67,6 +69,7 @@ export function QuoteDetailPage() {
     createBillingMilestone,
     createBillingDocument,
     issueBillingDocument,
+    manageBillingRecord,
     payments,
     paymentAllocations,
     advances,
@@ -146,8 +149,15 @@ export function QuoteDetailPage() {
     }
   }, [search, quote, canExport])
 
-  function pdfOptions() {
+  async function pdfOptions() {
+    if (!quote || !user || !canExport || quote.organizationId !== user.organizationId) {
+      throw new Error('無權匯出此報價')
+    }
+    const companyName = isFormalMode()
+      ? await supabaseRepos.getQuoteOrganizationName(quote.organizationId)
+      : '工程管家（示範）'
     return {
+      companyName,
       contactPhone: quote?.customerPhone ?? null,
       constructionNotes: quote?.constructionNotes ?? null,
     }
@@ -162,12 +172,12 @@ export function QuoteDetailPage() {
   }
 
   async function renderPdfDownload(snapshot: QuoteExportSnapshot) {
-    const blob = await generateQuotePdfBlob(snapshot, pdfOptions())
+    const blob = await generateQuotePdfBlob(snapshot, await pdfOptions())
     downloadBlob(quotePdfFilename(snapshot), blob)
   }
 
   async function renderPrint(snapshot: QuoteExportSnapshot) {
-    const html = buildQuotePrintHtml(snapshot, pdfOptions())
+    const html = buildQuotePrintHtml(snapshot, await pdfOptions())
     await printHtmlDocument(html)
   }
 
@@ -664,16 +674,17 @@ export function QuoteDetailPage() {
           <div className="stack">
             {items.map((item, index) => (
               <div key={item.id} className="site-link stack">
-                <div className="row between">
-                  <strong>
+                <div className="stack" style={{ minWidth: 0, gap: 8 }}>
+                  <strong style={{ overflowWrap: 'anywhere' }}>
                     #{item.lineNo} {QUOTE_ITEM_KIND_LABELS[item.kind]} ·{' '}
                     {item.description}
                   </strong>
                   {canEdit ? (
-                    <div className="row" style={{ gap: 4 }}>
+                    <div className="quote-item-actions">
                       <button
                         type="button"
                         className="btn btn-ghost"
+                        aria-label="向上移動細項"
                         disabled={busy || index === 0}
                         onClick={() => {
                           const ids = items.map((i) => i.id)
@@ -689,6 +700,7 @@ export function QuoteDetailPage() {
                       <button
                         type="button"
                         className="btn btn-ghost"
+                        aria-label="向下移動細項"
                         disabled={busy || index === items.length - 1}
                         onClick={() => {
                           const ids = items.map((i) => i.id)
@@ -833,11 +845,12 @@ export function QuoteDetailPage() {
         changeOrders={changeOrders}
         milestones={billingMilestones}
         documents={billingDocuments}
-        userRole={user?.role || 'member'}
+        userRole={effectiveRole}
         saving={busy}
         createBillingMilestone={createBillingMilestone}
         createBillingDocument={createBillingDocument}
         issueBillingDocument={issueBillingDocument}
+        manageBillingRecord={manageBillingRecord}
         onError={setActionError}
         onSuccess={setActionSuccess}
       />

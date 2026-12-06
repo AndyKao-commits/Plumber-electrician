@@ -2935,6 +2935,45 @@ export const localDb = {
     return next
   },
 
+  manageBillingRecord(actor: { id: string; role: string }, input: {
+    quotationId: string
+    id: string
+    action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone' | 'delete_milestone'
+    title?: string
+    amount?: number
+  }): void {
+    assertCanManageBilling(permissionRoleOf(actor))
+    const milestones = read(KEYS.billingMilestones, emptyBillingMilestones)
+    const docs = read(KEYS.billingDocuments, emptyBillingDocuments)
+    const now = new Date().toISOString()
+    if (input.action === 'void_document' || input.action === 'delete_draft') {
+      const d = docs.find(x => x.id === input.id && x.quotationId === input.quotationId)
+      if (!d) throw new Error('找不到請款文件')
+      if (read(KEYS.paymentAllocations, emptyPaymentAllocations).some(x => x.billingDocumentId === d.id) ||
+          read(KEYS.advanceApplications, emptyAdvanceApplications).some(x => x.billingDocumentId === d.id)) throw new Error('已有收款或預收抵充關聯')
+      if (input.action === 'void_document' && d.status === 'issued') {
+        write(KEYS.billingDocuments, docs.map(x => x.id === d.id ? { ...x, status: 'void', updatedAt: now } : x))
+        write(KEYS.billingMilestones, milestones.map(x => x.id === d.milestoneId && x.status === 'billed' ? { ...x, status: 'planned', updatedAt: now } : x))
+      } else if (input.action === 'delete_draft' && d.status === 'draft') {
+        write(KEYS.billingDocumentItems, read(KEYS.billingDocumentItems, emptyBillingDocumentItems).filter(x => x.billingDocumentId !== d.id))
+        write(KEYS.billingDocuments, docs.filter(x => x.id !== d.id))
+      } else throw new Error('文件狀態不允許此操作')
+      return
+    }
+    const m = milestones.find(x => x.id === input.id && x.quotationId === input.quotationId)
+    if (!m || m.status !== 'planned') throw new Error('僅待請款節點可操作')
+    if (docs.some(x => x.milestoneId === m.id && x.status !== 'void')) throw new Error('請先處理關聯文件')
+    if (input.action === 'delete_milestone') {
+      if (docs.some(x => x.milestoneId === m.id)) throw new Error('有歷史文件，請改用取消')
+      write(KEYS.billingMilestones, milestones.filter(x => x.id !== m.id))
+    } else if (input.action === 'cancel_milestone') {
+      write(KEYS.billingMilestones, milestones.map(x => x.id === m.id ? { ...x, status: 'cancelled', updatedAt: now } : x))
+    } else if (input.action === 'edit_milestone') {
+      if (!input.title?.trim() || input.amount === undefined || !Number.isFinite(input.amount) || input.amount < 0) throw new Error('請輸入正確名稱及金額')
+      write(KEYS.billingMilestones, milestones.map(x => x.id === m.id ? { ...x, title: input.title!.trim(), plannedAmount: input.amount!, updatedAt: now } : x))
+    }
+  },
+
   listBillingMilestones(quotationId: string): BillingMilestone[] {
     return read(KEYS.billingMilestones, emptyBillingMilestones)
       .filter((m) => m.quotationId === quotationId)
@@ -4573,57 +4612,40 @@ export const localDb = {
   batchSettleEmployeeAdvances(
     actor: { id: string; name: string; role: AppUser['role'] },
     input: { advanceIds: string[]; note?: string | null },
-  ): { expense: ExpenseReport; advances: EmployeeAdvance[] } {
-    assertCanSettleAdvances({
-      actorRole: permissionRoleOf(actor),
-      selectedIds: input.advanceIds,
-    })
+  ): { expense: ExpenseReport; expenses: ExpenseReport[]; advances: EmployeeAdvance[] } {
+    assertCanSettleAdvances({ actorRole: permissionRoleOf(actor), selectedIds: input.advanceIds })
     const all = read(KEYS.employeeAdvances, emptyEmployeeAdvances)
-    const selected = all.filter(
-      (a) => input.advanceIds.includes(a.id) && a.status === 'open',
-    )
-    if (selected.length === 0) throw new Error('沒有可核銷的代墊')
-    const total = selected.reduce((s, a) => s + a.amount, 0)
-    const names = [...new Set(selected.map((a) => a.employeeName))].join('、')
-    const expense = this.createExpenseReport(actor, {
-      misc: true,
-      item: buildSettleExpenseItem(selected.length),
-      amount: total,
-      note:
-        input.note?.trim() ||
-        `核銷 ${selected.length} 筆代墊（${names}）`,
-    })
-    // Force confirmed for settle even if threshold would leave pending
-    const expenses = read(KEYS.expenseReports, emptyExpenseReports)
-    const expIdx = expenses.findIndex((e) => e.id === expense.id)
-    if (expIdx >= 0) {
-      expenses[expIdx] = {
-        ...expenses[expIdx],
-        status: 'confirmed',
-        reviewedBy: actor.id,
-        reviewedAt: new Date().toISOString(),
-        reviewNote: '代墊批量核銷',
-        siteName: '代墊核銷',
-      }
-      write(KEYS.expenseReports, expenses)
-    }
+    const selected = all.filter(a => input.advanceIds.includes(a.id) && a.status === 'open')
+    if (!selected.length || selected.length !== input.advanceIds.length) throw new Error('代墊已核銷、重複選取或不存在')
+    const existingExpenses = read(KEYS.expenseReports, emptyExpenseReports)
     const now = new Date().toISOString()
-    const next = all.map((a) =>
-      selected.some((s) => s.id === a.id)
-        ? {
-            ...a,
-            status: 'settled' as const,
-            settledAt: now,
-            settledBy: actor.id,
-            expenseReportId: expense.id,
-          }
-        : a,
-    )
+    const expenses: ExpenseReport[] = selected.map(a => ({
+      id: `expense-${crypto.randomUUID()}`,
+      organizationId: a.organizationId,
+      siteId: a.siteId ?? null,
+      siteName: a.siteName || '未指定工地',
+      locationText: a.locationText ?? null,
+      item: buildSettleExpenseItem(1),
+      amount: a.amount,
+      note: input.note?.trim() || `核銷代墊（${a.employeeName}）`,
+      receiptPhotoPath: null,
+      status: 'confirmed',
+      reportedBy: actor.id,
+      reportedByName: actor.name,
+      reportedAt: now,
+      spentOn: taipeiDateString(),
+      reviewedBy: actor.id,
+      reviewedAt: now,
+      reviewNote: '代墊核銷',
+    }))
+    const byAdvance = new Map(selected.map((a, i) => [a.id, expenses[i]]))
+    const next = all.map(a => {
+      const expense = byAdvance.get(a.id)
+      return expense ? { ...a, status: 'settled' as const, settledAt: now, settledBy: actor.id, expenseReportId: expense.id } : a
+    })
+    write(KEYS.expenseReports, [...expenses, ...existingExpenses])
     write(KEYS.employeeAdvances, next)
-    return {
-      expense: expenses[expIdx] ?? expense,
-      advances: next.filter((a) => selected.some((s) => s.id === a.id)),
-    }
+    return { expense: expenses[0], expenses, advances: next.filter(a => byAdvance.has(a.id)) }
   },
 
   cancelEmployeeAdvance(
@@ -4637,6 +4659,7 @@ export const localDb = {
     assertCanCancelAdvance({ actorRole: permissionRoleOf(actor), status: current.status })
 
     if (current.status === 'settled' && current.expenseReportId) {
+      if (all.filter(a => a.status === 'settled' && a.expenseReportId === current.expenseReportId).length > 1) throw new Error('此為舊版合併核銷，不可單獨取消')
       const linked = this.listExpenseReports().find(
         (e) => e.id === current.expenseReportId,
       )

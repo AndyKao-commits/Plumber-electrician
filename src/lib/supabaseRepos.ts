@@ -37,10 +37,6 @@ import {
   assertSiteStatusTransition,
 } from '@/domain/siteStatus'
 import {
-  buildSiteDeleteImpact,
-  deletedSiteFinanceLabel,
-} from '@/domain/siteDeleteImpact'
-import {
   templateToAccessFields,
   withNormalizedFeatures,
 } from '@/domain/roleGroups'
@@ -147,7 +143,6 @@ import {
   assertAdvanceItem,
   assertCanCancelAdvance,
   assertCanSettleAdvances,
-  buildSettleExpenseItem,
 } from '@/domain/employeeAdvances'
 import {
   assertBossSalaryAction,
@@ -257,6 +252,7 @@ import type {
   UserRole,
 } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
+import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
 
@@ -1114,6 +1110,16 @@ function mapPurchase(row: Record<string, unknown>): PurchaseRecord {
 }
 
 export const supabaseRepos = {
+  async getQuoteOrganizationName(organizationId: string): Promise<string> {
+    const user = await this.getCurrentUser()
+    if (!user || user.organizationId !== organizationId) {
+      throw new AppError('無權讀取此報價的公司資料')
+    }
+    const { data, error } = await sb().from('organizations').select('name').eq('id', organizationId).single()
+    if (error || !data?.name?.trim()) throw new AppError('無法確認報價公司名稱，請稍後再試')
+    return data.name.trim()
+  },
+
   async getCurrentUser(): Promise<AppUser | null> {
     const client = sb()
     const { data: auth, error: authError } = await client.auth.getUser()
@@ -1413,7 +1419,8 @@ export const supabaseRepos = {
       .single()
     let row = updated.data
     let updError = updated.error
-    if (updError && /role_group_name|access_template|column/i.test(updError.message)) {
+    if (updError && (updError.code === '42703' || updError.code === 'PGRST204') &&
+      /\b(role_group_name|role_group_id|access_template|features|permission_overrides)\b/.test(updError.message)) {
       const fallback = await sb()
         .from('profiles')
         .update(payload)
@@ -1629,122 +1636,71 @@ export const supabaseRepos = {
   },
 
   async getSiteDeleteImpact(actor: AppUser, siteId: string) {
-    const sid = requireUuid(siteId, '工地')
-    const current = await this.getSite(sid, actor)
-    if (!current) throw new AppError('找不到工地')
-    const photos = await this.listPhotoUploads(sid)
-    const expenses = (await this.listExpenseReports(actor)).filter(
-      (e) => e.siteId === sid,
-    )
-    const receipts = (await this.listCashReceipts(actor)).filter(
-      (r) => r.siteId === sid,
-    )
-    const quotes = (await this.listQuotations()).filter(
-      (q) => q.projectId === sid && !q.deletedAt,
-    )
-    const { data: attRows } = await sb()
-      .from('attendance')
-      .select('id')
-      .eq('site_id', sid)
-    const { data: defectRows } = await sb()
-      .from('defects')
-      .select('id')
-      .eq('site_id', sid)
-    return buildSiteDeleteImpact({
-      siteId: sid,
-      siteName: current.name,
-      photoCount: photos.length,
-      pendingExpenseCount: expenses.filter((e) => e.status === 'pending_review')
-        .length,
-      confirmedExpenseCount: expenses.filter((e) => e.status === 'confirmed')
-        .length,
-      pendingReceiptCount: receipts.filter((r) => r.status === 'pending_confirm')
-        .length,
-      confirmedReceiptCount: receipts.filter((r) => r.status === 'confirmed')
-        .length,
-      attendanceCount: (attRows ?? []).length,
-      quoteCount: quotes.length,
-      defectCount: (defectRows ?? []).length,
-    })
-  },
-
-  async deleteSite(actor: AppUser, siteId: string): Promise<void> {
     assertFeature(actor, 'site_delete')
     const sid = requireUuid(siteId, '工地')
-    const impact = await this.getSiteDeleteImpact(actor, sid)
-    if (impact.blocked) {
-      throw new AppError(impact.blockReason || '不可刪除案件')
-    }
     const current = await this.getSite(sid, actor)
     if (!current) throw new AppError('找不到工地')
+    const { data, error } = await sb().rpc('get_site_purge_preview', { p_site: sid })
+    if (error) throw new AppError(toUserMessage(error, '無法確認案件關聯資料'))
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError('無法確認案件關聯資料')
+    const preview = data as Record<string, unknown>
+    if (preview.site_id !== sid || preview.site_name !== current.name ||
+      !preview.counts || typeof preview.counts !== 'object' ||
+      !preview.nested || typeof preview.nested !== 'object' ||
+      !Array.isArray(preview.storage_paths) ||
+      preview.storage_paths.some(path => typeof path !== 'string' || !path.startsWith(actor.organizationId + '/'))) {
+      throw new AppError('案件關聯資料檢查異常')
+    }
+    const counts = preview.counts as Record<string, unknown>
+    const nested = preview.nested as Record<string, unknown>
+    if (Object.values({ ...counts, ...nested }).some(n => typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) {
+      throw new AppError('案件關聯資料檢查異常')
+    }
+    const labels: Record<string, string> = {
+      attendance: '出勤', attendance_corrections: '出勤更正', cash_receipt_reports: '收款',
+      construction_reports: '施工回報', daily_logs: '施工日誌', employee_advances: '員工代墊',
+      expense_reports: '支出', location_checkins: '施工地點', photo_uploads: '照片及帳務附件',
+      purchases: '採購', quotations: '報價', repair_cases: '維修案件', salary_entries: '薪資',
+      site_defects: '缺失紀錄', temporary_locations: '暫存地點',
+      billing_documents: '請款文件', quotation_versions: '報價歷史版本',
+      payment_allocations: '收款分配', advance_applications: '預收抵充',
+    }
+    const reason = typeof preview.block_reason === 'string' ? preview.block_reason : null
+    return {
+      siteId: sid, siteName: current.name, preview,
+      blocked: Boolean(reason), blockReason: reason,
+      handlingLines: [
+        ...Object.entries(counts).map(([key, n]) => `${labels[key.split('.')[0]] || key}：${n} 筆`),
+        ...Object.entries(nested).map(([key, n]) => `${labels[key] || key}：${n} 筆`),
+        `雲端檔案：${preview.storage_paths.length} 個（將一併刪除）`,
+      ],
+    }
+  },
 
-    // Photos first — if this fails, site remains intact for retry.
-    const photos = await this.listPhotoUploads(sid)
-    if (photos.length > 0) {
-      await this.deletePhotoUploads(photos.map((p) => p.id))
+  async deleteSite(actor: AppUser, siteId: string, preview: Record<string, unknown>): Promise<void> {
+    assertFeature(actor, 'site_delete')
+    const sid = requireUuid(siteId, '工地')
+    if (!preview || preview.site_id !== sid || !Array.isArray(preview.storage_paths)) {
+      throw new AppError('請先重新檢查案件關聯資料')
     }
-
-    const label = deletedSiteFinanceLabel(current.name)
-    const { error: expenseUnlinkError } = await sb()
-      .from('expense_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (
-      expenseUnlinkError &&
-      !/column|relation|schema cache/i.test(expenseUnlinkError.message)
-    ) {
-      throw new AppError(
-        toUserMessage(expenseUnlinkError, '無法解除支出與工地關聯'),
-      )
+    const paths = preview.storage_paths as unknown[]
+    if (paths.some(path => typeof path !== 'string' || !path.startsWith(actor.organizationId + '/'))) {
+      throw new AppError('雲端檔案路徑異常，已取消刪除')
     }
-    const { error: receiptUnlinkError } = await sb()
-      .from('cash_receipt_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (
-      receiptUnlinkError &&
-      !/column|relation|schema cache/i.test(receiptUnlinkError.message)
-    ) {
-      throw new AppError(
-        toUserMessage(receiptUnlinkError, '無法解除收款與工地關聯'),
-      )
+    const { error: prepareError } = await sb().rpc('prepare_site_purge', { p_site: sid, p_preview: preview })
+    if (prepareError) throw new AppError(toUserMessage(prepareError, '無法確認案件刪除範圍'))
+    // Remove actual Storage objects through its API. Database rows are removed
+    // only after the RPC verifies that none of those objects remain.
+    for (let index = 0; index < paths.length; index += 100) {
+      const { error } = await sb().storage.from('site-photos').remove(paths.slice(index, index + 100) as string[])
+      if (error) throw new AppError(toUserMessage(error, '雲端檔案未全部刪除，資料庫仍保留；請重新檢查後重試'))
     }
-
-    const quotes = (await this.listQuotations()).filter(
-      (q) => q.projectId === sid && !q.deletedAt,
-    )
-    for (const q of quotes) {
-      await this.softDeleteQuotation(actor, q.id, '刪除工地案件')
-    }
-    // Always unlink — including quotes already soft-deleted earlier — or
-    // quotations_project_id_fkey (ON DELETE RESTRICT) blocks site delete.
-    const { error: unlinkError } = await sb()
-      .from('quotations')
-      .update({ project_id: null })
-      .eq('project_id', sid)
-    if (unlinkError) {
-      throw new AppError(
-        toUserMessage(unlinkError, '無法解除報價與工地關聯，請先處理報價後再刪'),
-      )
-    }
-
-    await sb().from('site_members').delete().eq('site_id', sid)
-
-    const { error } = await sb().from('sites').delete().eq('id', sid)
-    if (error) {
-      throw new AppError(
-        toUserMessage(
-          error,
-          '照片可能已刪除，但案件刪除失敗。請重試或改用結案封存。',
-        ),
-      )
-    }
-    await this.appendAuditLog(actor, {
-      action: 'site.delete',
-      targetType: 'site',
-      targetId: sid,
-      before: current,
+    const { data, error } = await sb().rpc('purge_site_with_history', {
+      p_site: sid, p_site_name: String(preview.site_name), p_preview: preview,
     })
+    if (error || !data || data.deleted !== true) {
+      throw new AppError(toUserMessage(error, '案件資料未刪除；部分雲端檔案可能已移除，請重新檢查後重試'))
+    }
   },
 
   async listRoleGroups(actor: AppUser) {
@@ -2184,7 +2140,7 @@ export const supabaseRepos = {
       .insert(payload)
       .select(SALARY_ENTRY_COLS)
       .single()
-    if (error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
+    if (error && input.source !== 'attendance_daily' && isLegacySalaryColumnError(error)) {
       delete payload.source
       delete payload.attendance_date
       delete payload.day_fraction
@@ -2193,6 +2149,9 @@ export const supabaseRepos = {
         .insert(payload)
         .select(SALARY_ENTRY_COLS_LEGACY)
         .single())
+    }
+    if (error && input.source === 'attendance_daily' && isDailyWageConflict(error)) {
+      throw new DailyWageAlreadyExistsError()
     }
     if (error) throw new AppError(toUserMessage(error, '無法新增薪資項目'))
     const row = mapSalaryEntry(data as Record<string, unknown>)
@@ -2320,8 +2279,7 @@ export const supabaseRepos = {
       dailyRate: setting.baseAmount,
       existingEntries: existing,
     })
-    let created = 0
-    for (const d of drafts) {
+    const created = await createMissingDailyWages(drafts, async (d) => {
       await this.createSalaryEntry(actor, {
         userId: uid,
         userName: input.userName,
@@ -2335,8 +2293,7 @@ export const supabaseRepos = {
         attendanceDate: d.attendanceDate,
         dayFraction: d.dayFraction,
       })
-      created += 1
-    }
+    })
     return { created }
   },
 
@@ -2542,6 +2499,7 @@ export const supabaseRepos = {
     const sid = requireUuid(siteId, '工地')
     const open = await this.getOpenAttendance(uid)
     if (!open) throw new AppError('請先上班再選擇工地')
+    if (open.siteId === sid) return open
 
     const { data, error } = await sb()
       .from('attendance')
@@ -2628,6 +2586,7 @@ export const supabaseRepos = {
   async applyAttendanceCorrection(
     actor: AppUser,
     input: {
+      clientOperationId?: string | null
       attendanceId?: string | null
       proposedClockInAt: string
       proposedClockOutAt?: string | null
@@ -2653,6 +2612,27 @@ export const supabaseRepos = {
 
     const attendanceId = optionalUuid(input.attendanceId ?? '', '出勤')
     const proposedSiteId = optionalUuid(input.proposedSiteId ?? '', '工地')
+
+    const operationId = optionalUuid(input.clientOperationId ?? '', '操作識別碼')
+    const readExisting = async (): Promise<AttendanceCorrection | null> => {
+      if (!operationId) return null
+      const { data: existing, error: lookupError } = await sb().from('attendance_corrections')
+        .select(ATTENDANCE_CORRECTION_COLS)
+        .eq('organization_id', actor.organizationId)
+        .eq('user_id', actor.id)
+        .eq('client_operation_id', operationId)
+        .maybeSingle()
+      if (lookupError) throw new AppError(toUserMessage(lookupError, '無法確認既有補打卡申請'))
+      if (!existing) return null
+      if ((existing.attendance_id ?? null) !== attendanceId ||
+          new Date(String(existing.proposed_clock_in_at)).toISOString() !== clockIn.toISOString() ||
+          (existing.proposed_clock_out_at ? new Date(String(existing.proposed_clock_out_at)).toISOString() : null) !== clockOutIso ||
+          (existing.proposed_site_id ?? null) !== proposedSiteId ||
+          String(existing.reason) !== reason) throw new AppError('相同操作識別碼對應不同申請內容，請確認原有申請')
+      return mapAttendanceCorrection(existing)
+    }
+    const existing = await readExisting()
+    if (existing) return existing
 
     let originalClockInAt: string | null = null
     let originalClockOutAt: string | null = null
@@ -2680,6 +2660,7 @@ export const supabaseRepos = {
     const { data, error } = await sb()
       .from('attendance_corrections')
       .insert({
+        ...(operationId ? { client_operation_id: operationId } : {}),
         organization_id: actor.organizationId,
         user_id: actor.id,
         attendance_id: attendanceId,
@@ -2694,6 +2675,10 @@ export const supabaseRepos = {
       })
       .select(ATTENDANCE_CORRECTION_COLS)
       .single()
+    if (error?.code === '23505' && operationId) {
+      const duplicate = await readExisting()
+      if (duplicate) return duplicate
+    }
     if (error) throw new AppError(toUserMessage(error, '補打卡申請失敗'))
 
     const correction = mapAttendanceCorrection(data)
@@ -2727,61 +2712,13 @@ export const supabaseRepos = {
       requesterId: String(current.user_id),
     })
 
-    const effectiveIn = String(current.proposed_clock_in_at)
-    const effectiveOut = (current.proposed_clock_out_at as string | null) ?? null
-    const effectiveSite =
-      (current.proposed_site_id as string | null) ?? null
-    const attendanceId = (current.attendance_id as string | null) ?? null
-
-    // Approve → overwrite linked attendance (or create one if 漏打補登).
-    if (attendanceId) {
-      const { error: attError } = await sb()
-        .from('attendance')
-        .update({
-          clock_in_at: effectiveIn,
-          clock_out_at: effectiveOut,
-          site_id: effectiveSite,
-          status: effectiveOut ? 'clocked_out' : 'clocked_in',
-        })
-        .eq('id', attendanceId)
-        .eq('organization_id', actor.organizationId)
-      if (attError) {
-        throw new AppError(toUserMessage(attError, '核准後無法覆蓋出勤'))
-      }
-    } else {
-      const { error: createError } = await sb()
-        .from('attendance')
-        .insert({
-          organization_id: actor.organizationId,
-          user_id: current.user_id,
-          clock_in_at: effectiveIn,
-          clock_out_at: effectiveOut,
-          site_id: effectiveSite,
-          status: effectiveOut ? 'clocked_out' : 'clocked_in',
-          job_type: 'project',
-        })
-      if (createError) {
-        throw new AppError(toUserMessage(createError, '核准後無法建立出勤'))
-      }
-    }
-
     const { data, error } = await sb()
-      .from('attendance_corrections')
-      .update({
-        status: 'approved',
-        effective_clock_in_at: effectiveIn,
-        effective_clock_out_at: effectiveOut,
-        effective_site_id: effectiveSite,
-        reviewed_by: actor.id,
-        reviewed_at: new Date().toISOString(),
-      })
-      .eq('id', id)
-      .eq('status', 'pending')
-      .select(ATTENDANCE_CORRECTION_COLS)
+      .rpc('approve_attendance_correction_atomic', { p_correction_id: id })
       .single()
     if (error) throw new AppError(toUserMessage(error, '核准補打卡失敗'))
+    if (!data) throw new AppError('核准補打卡未回傳結果')
 
-    const correction = mapAttendanceCorrection(data)
+    const correction = mapAttendanceCorrection(data as Record<string, unknown>)
     void safeNotify({
       recipientIds: [correction.userId],
       eventType: 'attendance.correction_approved',
@@ -3714,6 +3651,26 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法更新追加減狀態'))
     return mapChangeOrderRow(data as Record<string, unknown>)
+  },
+
+  async manageBillingRecord(actor: AppUser, input: {
+    quotationId: string
+    id: string
+    action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone' | 'delete_milestone'
+    title?: string
+    amount?: number
+  }): Promise<void> {
+    assertCanManageBilling(permissionRoleOf(actor))
+    const quote = await this.getQuotation(input.quotationId)
+    assertSameOrganization(actor.organizationId, quote.organizationId)
+    const { error } = await sb().rpc('manage_billing_record', {
+      p_quote: requireUuid(input.quotationId, '報價'),
+      p_id: requireUuid(input.id, '請款'),
+      p_action: input.action,
+      p_title: input.title ?? null,
+      p_amount: input.amount ?? null,
+    })
+    if (error) throw new AppError(toUserMessage(error, '無法處理請款紀錄'))
   },
 
   async listBillingMilestones(quotationId: string): Promise<BillingMilestone[]> {
@@ -5905,16 +5862,41 @@ export const supabaseRepos = {
       longitude?: number | null
       note?: string | null
       source?: LocationCheckin['source']
+      expectedAttendanceId?: string
+      recordedAt?: string
     },
   ): Promise<LocationCheckin> {
     const open = await this.getOpenAttendance(actor.id)
+    if (!open) throw new AppError('請先上班打卡，再紀錄施工地點')
+    if (input.expectedAttendanceId && open.id !== input.expectedAttendanceId) throw new AppError('原始定位班次已變更，請人工確認草稿')
+    const recordedAt = input.recordedAt ?? new Date().toISOString()
+    const stamp = Date.parse(recordedAt)
+    if (!Number.isFinite(stamp) || stamp > Date.now() || stamp < Date.parse(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString()) throw new AppError('定位時間不屬於目前班次，請人工確認草稿')
     const source = input.source ?? 'manual'
+    if (source === 'web_gps') {
+      const { data: recent, error: recentError } = await sb()
+        .from('location_checkins')
+        .select('id, organization_id, user_id, recorded_at, source, site_id, label, address, latitude, longitude, note, attendance_id')
+        .eq('user_id', actor.id)
+        .eq('attendance_id', open.id)
+        .eq('source', 'web_gps')
+        .gte('recorded_at', new Date(stamp - 60_000).toISOString())
+        .lte('recorded_at', new Date(stamp + 60_000).toISOString())
+        .order('recorded_at', { ascending: false })
+        .limit(5)
+      if (recentError) throw new AppError(toUserMessage(recentError, '無法檢查重複定位'))
+      const duplicate = recent?.find(row => row.latitude != null && row.longitude != null &&
+        input.latitude != null && input.longitude != null &&
+        Math.abs(Number(row.latitude) - input.latitude) < 0.0001 &&
+        Math.abs(Number(row.longitude) - input.longitude) < 0.0001)
+      if (duplicate) return mapLocationCheckin(duplicate, new Map())
+    }
     const { data, error } = await sb()
       .from('location_checkins')
       .insert({
         organization_id: actor.organizationId,
         user_id: actor.id,
-        recorded_at: new Date().toISOString(),
+        recorded_at: recordedAt,
         source,
         site_id: input.siteId || null,
         label: input.label?.trim() || null,
@@ -5939,6 +5921,9 @@ export const supabaseRepos = {
         'id, organization_id, uploaded_by, site_id, photo_type, storage_path, content_type, byte_size, source, status, created_at',
       )
       .neq('status', 'discarded')
+      // Finance attachments must not appear in construction galleries or reports.
+      .neq('source', 'app-receipt')
+      .not('storage_path', 'like', '%/receipt-%')
       .order('created_at', { ascending: false })
       .limit(200)
     if (siteId) {
@@ -6050,9 +6035,13 @@ export const supabaseRepos = {
 
     const { data: rows, error: loadError } = await sb()
       .from('photo_uploads')
-      .select('id, storage_path')
+      .select('id, storage_path, uploaded_by, source')
       .in('id', ids)
     if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取照片'))
+    const me = await this.getCurrentUser()
+    if (!me || (rows ?? []).length !== ids.length) throw new AppError('部分照片不存在或無權刪除')
+    if ((rows ?? []).some(row => row.source === 'app-receipt' || String(row.storage_path).split('/')[2]?.startsWith('receipt-'))) throw new AppError('帳務附件不可透過施工照片功能刪除')
+    if (!isBossLike(me) && (rows ?? []).some(row => row.uploaded_by !== me.id)) throw new AppError('只能刪除本人上傳的照片')
     const paths = (rows ?? [])
       .map((r) => String(r.storage_path || ''))
       .filter(Boolean)
@@ -6066,9 +6055,10 @@ export const supabaseRepos = {
       }
     }
 
-    const { error } = await sb().from('photo_uploads').delete().in('id', ids)
+    const { data: deleted, error } = await sb().from('photo_uploads').delete().in('id', ids).select('id')
     if (error) throw new AppError(toUserMessage(error, '無法刪除照片紀錄'))
-    return ids.length
+    if ((deleted ?? []).length !== ids.length) throw new AppError('部分照片紀錄未刪除，請重新整理後確認')
+    return deleted!.length
   },
 
   async downloadPhotoBlobs(
@@ -6111,6 +6101,8 @@ export const supabaseRepos = {
     if (!siteId) {
       throw new AppError('請先選擇工地，再上傳照片（工地檔案只顯示該工地）')
     }
+    const allowedSites = await this.listSites(me)
+    if (!allowedSites.some(site => site.id === siteId)) throw new AppError('無權存取此工地')
     const mime = input.file.type || 'image/jpeg'
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/${crypto.randomUUID()}.${ext}`
@@ -6140,7 +6132,11 @@ export const supabaseRepos = {
         'id, organization_id, uploaded_by, site_id, photo_type, storage_path, content_type, byte_size, source, status, created_at',
       )
       .single()
-    if (error) throw new AppError(toUserMessage(error, '無法寫入照片紀錄'))
+    if (error) {
+      const { error: cleanupError } = await sb().storage.from('site-photos').remove([path])
+      if (cleanupError) throw new AppError('照片資料寫入失敗，且暫存檔清理失敗，請聯絡管理員')
+      throw new AppError(toUserMessage(error, '無法寫入照片紀錄，請重新上傳'))
+    }
 
     return {
       id: String(data.id),
@@ -6498,7 +6494,7 @@ export const supabaseRepos = {
     if (uploadError) {
       throw new AppError(toUserMessage(uploadError, '無法上傳收據照片'))
     }
-    await sb().from('photo_uploads').insert({
+    const { error: insertError } = await sb().from('photo_uploads').insert({
       organization_id: me.organizationId,
       uploaded_by: me.id,
       site_id: siteId,
@@ -6509,6 +6505,11 @@ export const supabaseRepos = {
       source: 'app-receipt',
       status: siteId ? 'linked' : 'pending',
     })
+    if (insertError) {
+      const { error: cleanupError } = await sb().storage.from('site-photos').remove([path])
+      if (cleanupError) throw new AppError('收據資料寫入失敗，且暫存檔清理失敗，請聯絡管理員')
+      throw new AppError(toUserMessage(insertError, '收據資料寫入失敗，請重新上傳'))
+    }
     return path
   },
 
@@ -6880,90 +6881,23 @@ export const supabaseRepos = {
   async batchSettleEmployeeAdvances(
     actor: AppUser,
     input: { advanceIds: string[]; note?: string | null },
-  ): Promise<{ expense: ExpenseReport; advances: EmployeeAdvance[] }> {
-    assertCanSettleAdvances({
-      actorRole: permissionRoleOf(actor),
-      selectedIds: input.advanceIds,
+  ): Promise<{ expense: ExpenseReport; expenses: ExpenseReport[]; advances: EmployeeAdvance[] }> {
+    assertCanSettleAdvances({ actorRole: permissionRoleOf(actor), selectedIds: input.advanceIds })
+    const ids = input.advanceIds.map(id => requireUuid(id, '代墊'))
+    const { data, error } = await sb().rpc('settle_employee_advances_atomic', {
+      p_ids: ids, p_note: input.note?.trim() || null,
     })
-    const ids = input.advanceIds.map((id) => requireUuid(id, '代墊'))
-    const all = await this.listEmployeeAdvances(actor)
-    const selected = all.filter((a) => ids.includes(a.id) && a.status === 'open')
-    if (selected.length === 0) throw new AppError('沒有可核銷的代墊')
-    const total = selected.reduce((s, a) => s + a.amount, 0)
-    const names = [...new Set(selected.map((a) => a.employeeName))].join('、')
-    const now = new Date().toISOString()
-    const { data: expData, error: expError } = await sb()
-      .from('expense_reports')
-      .insert({
-        site_id: null,
-        site_name: '代墊核銷',
-        location_text: null,
-        item: buildSettleExpenseItem(selected.length),
-        amount: total,
-        note:
-          input.note?.trim() ||
-          `核銷 ${selected.length} 筆代墊（${names}）`,
-        receipt_photo_path: null,
-        status: 'confirmed',
-        reported_by: actor.id,
-        reported_by_name: actor.name,
-        reviewed_by: actor.id,
-        reviewed_at: now,
-        review_note: '代墊批量核銷',
-      })
-      .select(
-        'id, organization_id, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
-      )
-      .single()
-    if (expError) {
-      throw new AppError(toUserMessage(expError, '無法建立核銷支出'))
-    }
-    const expense: ExpenseReport = {
-      id: String(expData.id),
-      organizationId: String(expData.organization_id),
-      siteId: expData.site_id ? String(expData.site_id) : null,
-      siteName: String(expData.site_name),
-      locationText: (expData.location_text as string | null) ?? null,
-      item: String(expData.item),
-      amount: Number(expData.amount),
-      note: (expData.note as string | null) ?? null,
-      receiptPhotoPath: (expData.receipt_photo_path as string | null) ?? null,
-      status: expData.status as ExpenseReport['status'],
-      reportedBy: String(expData.reported_by),
-      reportedByName: String(expData.reported_by_name),
-      reportedAt: String(expData.reported_at),
-      reviewedBy: (expData.reviewed_by as string | null) ?? null,
-      reviewedAt: (expData.reviewed_at as string | null) ?? null,
-      reviewNote: (expData.review_note as string | null) ?? null,
-    }
-
-    const { error: updError } = await sb()
-      .from('employee_advances')
-      .update({
-        status: 'settled',
-        settled_at: now,
-        settled_by: actor.id,
-        expense_report_id: expense.id,
-      })
-      .in(
-        'id',
-        selected.map((a) => a.id),
-      )
-      .eq('status', 'open')
-    if (updError) {
-      throw new AppError(toUserMessage(updError, '代墊核銷狀態更新失敗'))
-    }
-
-    const advances = (await this.listEmployeeAdvances(actor)).filter((a) =>
-      selected.some((s) => s.id === a.id),
-    )
+    if (error) throw new AppError(toUserMessage(error, '無法核銷代墊'))
+    const expenseIds = Array.isArray(data) ? data.map(String) : []
+    const expenses = (await this.listExpenseReports(actor)).filter(e => expenseIds.includes(e.id))
+    const advances = (await this.listEmployeeAdvances(actor)).filter(a => ids.includes(a.id))
+    const expense = expenses[0]
+    if (!expense || expenses.length !== ids.length || advances.length !== ids.length) throw new AppError('核銷已送出，請重新整理確認結果，勿重複提交')
     await this.appendAuditLog(actor, {
-      action: 'advance.settle',
-      targetType: 'employee_advance',
-      targetId: expense.id,
-      after: { expenseId: expense.id, advanceIds: selected.map((a) => a.id), total },
+      action: 'advance.settle', targetType: 'employee_advance', targetId: expense.id,
+      after: { expenseIds, advanceIds: ids, total: expenses.reduce((sum, e) => sum + e.amount, 0) },
     })
-    return { expense, advances }
+    return { expense, expenses, advances }
   },
 
   async cancelEmployeeAdvance(
@@ -6971,45 +6905,35 @@ export const supabaseRepos = {
     input: { id: string; note?: string | null },
   ): Promise<EmployeeAdvance> {
     const id = requireUuid(input.id, '代墊')
-    const current = (await this.listEmployeeAdvances(actor)).find((a) => a.id === id)
+    const current = (await this.listEmployeeAdvances(actor)).find(a => a.id === id)
     if (!current) throw new AppError('找不到代墊')
     assertCanCancelAdvance({ actorRole: permissionRoleOf(actor), status: current.status })
-
-    if (current.status === 'settled' && current.expenseReportId) {
-      const linked = (await this.listExpenseReports(actor)).find(
-        (e) => e.id === current.expenseReportId,
-      )
-      if (linked && linked.status !== 'cancelled') {
-        await this.cancelExpenseReport(actor, {
-          id: linked.id,
-          note: input.note?.trim() || '取消代墊核銷連帶取消支出',
-        })
-      }
-    }
-
-    const { data, error } = await sb()
-      .from('employee_advances')
-      .update({
-        status: 'cancelled',
-        note:
-          input.note?.trim() ||
-          current.note ||
-          (current.status === 'settled' ? '管理員取消已核銷代墊' : '管理員取消代墊'),
-      })
-      .eq('id', id)
-      .select(
-        'id, organization_id, employee_id, employee_name, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_at, settled_at, settled_by, expense_report_id',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法取消代墊'))
-    const row = mapEmployeeAdvance(data)
-    await this.appendAuditLog(actor, {
-      action: 'advance.cancel',
-      targetType: 'employee_advance',
-      targetId: row.id,
-      before: current,
-      after: row,
+    const linked = current.expenseReportId
+      ? (await this.listExpenseReports(actor)).find(e => e.id === current.expenseReportId)
+      : undefined
+    const { error } = await sb().rpc('cancel_employee_advance_atomic', {
+      p_id: id, p_note: input.note?.trim() || null,
     })
+    if (error) throw new AppError(toUserMessage(error, '無法取消代墊'))
+    const row = (await this.listEmployeeAdvances(actor)).find(a => a.id === id)
+    if (!row || row.status !== 'cancelled') throw new AppError('取消已送出，請重新整理確認')
+    await this.appendAuditLog(actor, {
+      action: 'advance.cancel', targetType: 'employee_advance', targetId: row.id,
+      before: current, after: row,
+    })
+    if (linked && linked.status !== 'cancelled' && current.status === 'settled') {
+      const after = (await this.listExpenseReports(actor)).find(e => e.id === linked.id)
+      if (after) await this.appendAuditLog(actor, {
+        action: 'expense.cancel', targetType: 'expense_report', targetId: linked.id,
+        before: linked, after,
+      })
+      void safeNotify({
+        recipientIds: [linked.reportedBy], eventType: 'expense.cancelled',
+        title: `支出已取消（作廢）：${linked.item}`,
+        detail: `NT$${linked.amount.toLocaleString()} · ${linked.siteName} · 取消代墊核銷`,
+        href: '/expenses', asTodo: false,
+      })
+    }
     return row
   },
 
@@ -8302,109 +8226,6 @@ export const supabaseRepos = {
    * Same client_operation_id + same hash → alreadyDone.
    * Same id + different hash → conflict.
    */
-  async claimSyncOperation(input: {
-    clientOperationId: string
-    operationType: string
-    requestHash: string
-    payload: Record<string, unknown>
-  }): Promise<{ alreadyDone: boolean; serverResourceId: string | null }> {
-    const me = await this.getCurrentUser()
-    if (!me) throw new AppError('尚未登入')
-    const clientOperationId = input.clientOperationId.trim()
-    if (!clientOperationId) throw new AppError('缺少操作識別碼')
-
-    const { data: existing, error: loadError } = await sb()
-      .from('sync_operations')
-      .select(
-        'id, client_operation_id, request_hash, status, server_resource_id',
-      )
-      .eq('user_id', me.id)
-      .eq('client_operation_id', clientOperationId)
-      .maybeSingle()
-    if (loadError) {
-      throw new AppError(toUserMessage(loadError, '無法讀取同步紀錄'))
-    }
-    if (existing) {
-      if (String(existing.request_hash) !== input.requestHash) {
-        throw new AppError('相同操作識別碼對應不同內容（IDEMPOTENCY_KEY_REUSED）')
-      }
-      // Only skip when a prior attempt already produced a server resource.
-      if (existing.server_resource_id) {
-        return {
-          alreadyDone: true,
-          serverResourceId: String(existing.server_resource_id),
-        }
-      }
-      await sb()
-        .from('sync_operations')
-        .update({
-          status: 'accepted',
-          error_message: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-      return { alreadyDone: false, serverResourceId: null }
-    }
-
-    const { error: insertError } = await sb().from('sync_operations').insert({
-      organization_id: me.organizationId,
-      user_id: me.id,
-      client_operation_id: clientOperationId,
-      operation_type: input.operationType,
-      request_hash: input.requestHash,
-      status: 'accepted',
-      payload: input.payload,
-    })
-    if (insertError) {
-      // Race: another tab inserted — re-read
-      if (String(insertError.code) === '23505') {
-        const { data: raced } = await sb()
-          .from('sync_operations')
-          .select('request_hash, server_resource_id')
-          .eq('user_id', me.id)
-          .eq('client_operation_id', clientOperationId)
-          .maybeSingle()
-        if (raced && String(raced.request_hash) !== input.requestHash) {
-          throw new AppError(
-            '相同操作識別碼對應不同內容（IDEMPOTENCY_KEY_REUSED）',
-          )
-        }
-        if (raced?.server_resource_id) {
-          return {
-            alreadyDone: true,
-            serverResourceId: String(raced.server_resource_id),
-          }
-        }
-        return { alreadyDone: false, serverResourceId: null }
-      }
-      throw new AppError(toUserMessage(insertError, '無法建立同步紀錄'))
-    }
-
-    return { alreadyDone: false, serverResourceId: null }
-  },
-
-  async completeSyncOperation(input: {
-    clientOperationId: string
-    serverResourceId: string | null
-    status: 'accepted' | 'conflict' | 'failed'
-    errorMessage?: string | null
-  }): Promise<void> {
-    const me = await this.getCurrentUser()
-    if (!me) return
-    const { error } = await sb()
-      .from('sync_operations')
-      .update({
-        status: input.status,
-        server_resource_id: input.serverResourceId,
-        error_message: input.errorMessage ?? null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', me.id)
-      .eq('client_operation_id', input.clientOperationId)
-    if (error) {
-      console.warn('[sync] completeSyncOperation failed', error.message)
-    }
-  },
   async listDailyLogs(siteId: string): Promise<DailyLog[]> {
     const sid = requireUuid(siteId, '工地')
     const { data, error } = await sb()

@@ -102,11 +102,13 @@ export function useSites() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: async (siteId: string) => {
+    mutationFn: async (input: { siteId: string; preview?: Record<string, unknown> }) => {
       if (!user) throw new Error('尚未登入')
       try {
-        if (formal) await supabaseRepos.deleteSite(user, siteId)
-        else localDb.deleteSite(user, siteId)
+        if (formal) {
+          if (!input.preview) throw new Error('請先重新檢查案件關聯資料')
+          await supabaseRepos.deleteSite(user, input.siteId, input.preview)
+        } else localDb.deleteSite(user, input.siteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法刪除工地'))
       }
@@ -135,7 +137,8 @@ export function useSites() {
     updateSiteStatus: statusMutation.mutateAsync,
     isUpdatingStatus: statusMutation.isPending,
     statusError: statusMutation.error,
-    deleteSite: deleteMutation.mutateAsync,
+    deleteSite: (siteId: string, preview?: Record<string, unknown>) =>
+      deleteMutation.mutateAsync({ siteId, preview }),
     isDeletingSite: deleteMutation.isPending,
     deleteSiteError: deleteMutation.error,
     getSiteDeleteImpact,

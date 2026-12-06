@@ -1,0 +1,38 @@
+name: Database Check
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: supabase/postgres:15.8.1.060
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap isolated database and replay migrations
+        run: bash supabase/tests/replay-isolated.sh
+      - name: Database authorization regression
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/authorization.sql
+
+      - name: Concurrent accounting transactions
+        run: bash supabase/tests/concurrency.sh

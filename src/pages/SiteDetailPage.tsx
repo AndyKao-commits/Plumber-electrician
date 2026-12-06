@@ -2,13 +2,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { hasFeature } from '@/domain/featureAccess'
 import { isBossLike } from '@/domain/roleGroups'
+import { effectiveContractAmountWithChangeOrders } from '@/domain/changeOrders'
 import { SITE_STATUS_LABELS } from '@/domain/siteStatus'
 import type { DefectSeverity } from '@/domain/types'
 import {
   EXPENSE_STATUS_LABELS,
   RECEIPT_STATUS_LABELS,
   computeSiteReceiptProgress,
-  sumAcceptedContractForSite,
 } from '@/domain/fieldFinance'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useAttendance } from '@/hooks/useAttendance'
@@ -58,6 +58,7 @@ export function SiteDetailPage() {
   } = useTemporaryLocations(user)
   const { expenses, receipts } = useFieldFinance(user?.id)
   const canDeleteSite = hasFeature(user, 'site_delete')
+  const canViewQuotes = hasFeature(user, 'quotes')
   const queryClient = useQueryClient()
   const { openShift, assignSite, isAssigningSite } = useAttendance(user?.id)
   const formal = isFormalMode()
@@ -92,6 +93,7 @@ export function SiteDetailPage() {
   const [reportFrom, setReportFrom] = useState('')
   const [reportTo, setReportTo] = useState('')
   const [temporaryLocationToMerge, setTemporaryLocationToMerge] = useState('')
+  const [checkingDelete, setCheckingDelete] = useState(false)
 
   const quotesQuery = useQuery({
     queryKey: ['quotes', 'site', siteId],
@@ -102,6 +104,12 @@ export function SiteDetailPage() {
         : localDb.getQuotations()
       return all.filter((q) => q.projectId === siteId)
     },
+  })
+
+  const changeOrdersQuery = useQuery({
+    queryKey: ['change-orders'],
+    enabled: Boolean(siteId && user?.id),
+    queryFn: async () => formal ? supabaseRepos.listChangeOrders() : localDb.listChangeOrders(),
   })
 
   const allSitePhotos = useMemo(
@@ -132,16 +140,18 @@ export function SiteDetailPage() {
     .filter((r) => r.status === 'confirmed')
     .reduce((s, r) => s + Number(r.amount || 0), 0)
   const siteReceiptProgress = useMemo(() => {
-    if (!siteId) return null
+    if (!siteId || quotesQuery.isPending || quotesQuery.isError || changeOrdersQuery.isPending || changeOrdersQuery.isError) return null
+    const quotes = (quotesQuery.data ?? []).filter(q => !q.deletedAt && q.workflowStatus === 'accepted')
+    const quoteIds = new Set(quotes.map(q => q.id))
     return computeSiteReceiptProgress({
       siteId,
       receipts: relatedReceipts,
-      contractAmount: sumAcceptedContractForSite(
-        quotesQuery.data ?? [],
-        siteId,
-      ),
+      contractAmount: effectiveContractAmountWithChangeOrders({
+        quotes,
+        changeOrders: (changeOrdersQuery.data ?? []).filter(co => quoteIds.has(co.quotationId)),
+      }),
     })
-  }, [siteId, relatedReceipts, quotesQuery.data])
+  }, [siteId, relatedReceipts, quotesQuery.data, quotesQuery.isPending, quotesQuery.isError, changeOrdersQuery.data, changeOrdersQuery.isPending, changeOrdersQuery.isError])
 
   useEffect(() => {
     if (!site) return
@@ -360,6 +370,7 @@ export function SiteDetailPage() {
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <input
                 type="date"
+                 style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
                 value={warrantyDraft || site.warrantyUntil || ''}
                 onChange={(e) => setWarrantyDraft(e.target.value)}
               />
@@ -383,34 +394,40 @@ export function SiteDetailPage() {
           <button
             type="button"
             className="btn btn-danger"
-            disabled={isDeletingSite}
+            disabled={isDeletingSite || checkingDelete}
             onClick={() => {
               void (async () => {
+                setCheckingDelete(true)
                 try {
                   const impact = await getSiteDeleteImpact(site.id)
                   if (impact.blocked) {
-                    window.alert(
-                      `${impact.blockReason || '不可刪除'}\n\n可改按「結案」封存案件。`,
-                    )
+                    window.alert(impact.blockReason || '無法刪除案件')
                     return
                   }
                   const lines = [
-                    `將刪除案件「${impact.siteName}」`,
+                    `將永久刪除案件「${impact.siteName}」及以下關聯歷史資料：`,
                     '',
                     ...impact.handlingLines,
                     '',
-                    '此操作無法復原。確定繼續？',
+                    '包含帳務、出勤、報價歷史及雲端附件；此操作無法復原。確定繼續？',
                   ]
                   if (!window.confirm(lines.join('\n'))) return
-                  await deleteSite(site.id)
+                  const enteredName = window.prompt(`請輸入完整案件名稱「${impact.siteName}」以確認永久刪除`)
+                  if (enteredName !== impact.siteName) {
+                    if (enteredName !== null) window.alert('案件名稱不符，已取消刪除')
+                    return
+                  }
+                  await deleteSite(site.id, 'preview' in impact ? impact.preview as Record<string, unknown> : undefined)
                   navigate('/sites')
                 } catch (e) {
                   window.alert((e as Error).message)
+                } finally {
+                  setCheckingDelete(false)
                 }
               })()
             }}
           >
-            {isDeletingSite ? '刪除中…' : '刪除整個案件'}
+            {isDeletingSite || checkingDelete ? '檢查／刪除中…' : '永久刪除整個案件'}
           </button>
         ) : null}
       </section>
@@ -450,6 +467,7 @@ export function SiteDetailPage() {
           <Link className="btn btn-ghost" to={`/expenses`}>
             支出／收款
           </Link>
+          {canViewQuotes && <Link className="btn btn-ghost" to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>報價</Link>}
           <button
             type="button"
             className="btn btn-primary"
@@ -504,6 +522,7 @@ export function SiteDetailPage() {
               <input
                 id="report-from"
                 type="date"
+                 style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
                 value={reportFrom}
                 onChange={(e) => setReportFrom(e.target.value)}
               />
@@ -513,6 +532,7 @@ export function SiteDetailPage() {
               <input
                 id="report-to"
                 type="date"
+                 style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
                 value={reportTo}
                 onChange={(e) => setReportTo(e.target.value)}
               />
@@ -713,75 +733,7 @@ export function SiteDetailPage() {
         )}
       </section>
 
-      <section className="panel stack">
-        <strong>
-          施工報告照片（已選 {selectedReportCount}/{SITE_REPORT_PHOTO_LIMIT}）
-        </strong>
-        {allSitePhotos.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>
-            尚無照片可納入報告
-          </p>
-        ) : (
-          <>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => {
-                  const next: Record<string, boolean> = {}
-                  for (const p of allSitePhotos.slice(0, SITE_REPORT_PHOTO_LIMIT)) {
-                    next[p.id] = true
-                  }
-                  setReportPhotoIds(next)
-                }}
-              >
-                選最近 {Math.min(SITE_REPORT_PHOTO_LIMIT, allSitePhotos.length)} 張
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setReportPhotoIds({})}
-              >
-                清空選取
-              </button>
-            </div>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              {allSitePhotos.slice(0, 80).map((photo) => (
-                <label
-                  key={photo.id}
-                  style={{
-                    position: 'relative',
-                    display: 'block',
-                    width: 88,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(reportPhotoIds[photo.id])}
-                    onChange={() => toggleReportPhoto(photo.id)}
-                    style={{ position: 'absolute', top: 6, left: 6, zIndex: 1 }}
-                  />
-                  <img
-                    src={photo.previewUrl!}
-                    alt=""
-                    style={{
-                      width: 88,
-                      height: 88,
-                      objectFit: 'cover',
-                      borderRadius: 8,
-                      display: 'block',
-                      outline: reportPhotoIds[photo.id]
-                        ? '2px solid var(--steel, #1f3a5f)'
-                        : 'none',
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
-          </>
-        )}
-      </section>
+
 
       {isBoss && siteId ? (
         <section className="panel stack">
@@ -1031,12 +983,13 @@ export function SiteDetailPage() {
         </div>
       ) : null}
 
-      {(quotesQuery.data ?? []).length > 0 ? (
+      {canViewQuotes ? (
         <section className="panel stack">
           <div className="row between">
             <strong>相關報價</strong>
-            <Link to="/quotes">全部</Link>
+            <Link to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>本案報價</Link>
           </div>
+          {!(quotesQuery.data ?? []).length && <p className="muted">尚無相關報價</p>}
           {(quotesQuery.data ?? []).slice(0, 3).map((q) => (
             <Link key={q.id} className="site-link" to={`/quotes/${q.id}`}>
               <h3>{q.title}</h3>
@@ -1118,7 +1071,7 @@ export function SiteDetailPage() {
                 <div className="row between">
                   <strong style={{ margin: 0 }}>{d.title}</strong>
                   <span className="badge">
-                    {d.severity === 'safety' ? '安全' : '一般'} · {d.status}
+                    {d.severity === 'safety' ? '安全' : '一般'} · {{open:'待改善',fixed:'已改善',reinspected:'複驗通過',closed:'已結案'}[d.status]}
                   </span>
                 </div>
                 {d.detail ? (

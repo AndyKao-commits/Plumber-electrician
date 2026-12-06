@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, copyFileSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import type { QuoteExportSnapshot } from '@/domain/types'
 import {
   buildQuoteCsv,
+  buildQuoteTextPdf,
   buildQuotePrintHtml,
   quotePdfFilename,
 } from './quoteExport'
@@ -100,4 +105,65 @@ describe('quote PDF／CSV 版面', () => {
     expect(csv).toContain('報價總金額')
     expect(csv).toContain('廚房配管工程')
   })
+})
+
+describe('actual searchable quote PDF', () => {
+  const font = () => readFileSync('public/fonts/NotoSansTC.ttf').toString('base64')
+  function verify(snapshot: QuoteExportSnapshot, multiple: boolean) {
+    expect(snapshot.items.reduce((sum, item) => sum + item.amount, 0)).toBe(snapshot.subtotal)
+    const dir = mkdtempSync(join(tmpdir(), 'quote-pdf-'))
+    const artifactRoot = process.env.QUOTE_PDF_ARTIFACT_DIR
+    const label = multiple ? 'multi-page' : snapshot.taxMode
+    try {
+      const pdf = buildQuoteTextPdf(snapshot, font(), { companyName: '測試水電工程', generatedAtLabel: '2026/12/06 12:00' })
+      const file = join(dir, 'quote.pdf')
+      writeFileSync(file, Buffer.from(pdf.output('arraybuffer')))
+      execFileSync('pdftoppm', ['-scale-to', '1000', '-png', file, join(dir, 'render')])
+      const extracted = execFileSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' })
+      writeFileSync(join(dir, 'extracted.txt'), extracted)
+      const fonts = execFileSync('pdffonts', [file], { encoding: 'utf8' })
+      writeFileSync(join(dir, 'fonts.txt'), fonts)
+      // pdffonts columns are emb, sub, uni. Subset naming is not required for Unicode extraction.
+      expect(fonts).toMatch(/NotoSansTC[^\n]*\byes\s+(?:yes|no)\s+yes\b/i)
+      const normalized = extracted.replace(/\s+/g, '')
+      for (const value of ['測試水電工程', '工程報價單', '廚房配管工程', '王小明', '含保固一年', '報價總金額', 'NT$' + snapshot.total.toLocaleString('zh-TW'), 'NT$' + snapshot.taxAmount.toLocaleString('zh-TW')]) {
+        expect(normalized).toContain(value.replace(/\s+/g, ''))
+      }
+      expect(pdf.getNumberOfPages() > 1).toBe(multiple)
+      if (multiple) {
+        expect(normalized.match(/工程項目/g)?.length).toBeGreaterThan(1)
+        expect(normalized).toContain('最後一筆施工明細')
+      }
+      const bounds = execFileSync('pdftotext', ['-bbox', file, '-'], { encoding: 'utf8' })
+      writeFileSync(join(dir, 'bounds.html'), bounds)
+      const words = [...bounds.matchAll(/<word xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)"/g)]
+      expect(words.length).toBeGreaterThan(20)
+      for (const word of words) {
+        expect(Number(word[1])).toBeGreaterThanOrEqual(30)
+        expect(Number(word[3])).toBeLessThanOrEqual(565)
+        expect(Number(word[2])).toBeGreaterThanOrEqual(20)
+        expect(Number(word[4])).toBeLessThanOrEqual(835)
+      }
+
+    } finally {
+      if (artifactRoot) {
+        const output = join(artifactRoot, label)
+        mkdirSync(output, { recursive: true })
+        for (const name of readdirSync(dir)) copyFileSync(join(dir, name), join(output, name))
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  it('extracts traditional Chinese and exclusive tax from actual single-page PDF', () => verify(baseSnap, false))
+  it('extracts inclusive tax and zero-tax amounts without recomputing snapshot', () => {
+    verify({ ...baseSnap, taxMode: 'inclusive', subtotal: 6000, taxAmount: 286, total: 6000 }, false)
+    verify({ ...baseSnap, taxMode: 'zero', taxAmount: 0, total: 6000 }, false)
+  })
+  it('preserves long descriptions and repeated headers across pages', () => verify({
+    ...baseSnap,
+    subtotal: 45000,
+    taxAmount: 2250,
+    total: 47250,
+    items: Array.from({ length: 45 }, (_, i) => ({ ...baseSnap.items[0], lineNo: i + 1, description: i === 44 ? '最後一筆施工明細' : '冷熱水管配置與電路施工'.repeat(8) })),
+  }, true))
 })
