@@ -232,7 +232,10 @@ async function handleEvent(
   lineToken: string,
   event: LineEvent,
 ): Promise<LineMessage[]> {
+  // Personal workflows, including postbacks, must never execute in group/room chats.
+  if (event.source?.type !== 'user') return []
   const lineUserId = String(event.source?.userId ?? '').trim()
+  if (!lineUserId) return []
 
   if (event.type === 'follow') {
     return [
@@ -255,8 +258,6 @@ async function handleEvent(
   const text = String(event.message?.text ?? '').trim()
 
   // Public customer service never requires employee binding for ordinary attachments.
-  // Do not expose personal workflows in a group or room.
-  if (event.source?.type !== 'user') return []
 
   if (msgType === 'image' || msgType === 'location') {
     const profile = await findProfile(admin, lineUserId)
