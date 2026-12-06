@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { assertOfflineOpenShift } from '@/domain/offlineOps'
 import { hasPermission, PERMISSIONS } from '@/domain/permissions'
 import { permissionRoleOf } from '@/domain/roleGroups'
 import type { AttendanceCorrection, AttendanceRecord, JobType } from '@/domain/types'
@@ -234,10 +235,10 @@ export function useAttendance(userId: string | undefined) {
       try {
         if (!isBrowserOnline()) {
           const clockOutAt = new Date().toISOString()
-          const open = formal ? getFormalOpenAttendanceDraft(userId) ?? openQuery.data : localDb.getOpenAttendance(userId)
+          const open = formal ? getFormalOpenAttendanceDraft(userId) ?? (listFormalAttendanceDrafts(userId).some(d => d.id === openQuery.data?.id && d.status === 'clocked_out') ? null : openQuery.data) : localDb.getOpenAttendance(userId)
           const actor = formal ? user : localDb.getUser(userId)
-          if (!actor || !open || actor.id !== userId || open.userId !== userId || open.organizationId !== actor.organizationId || open.status !== 'clocked_in' || open.clockOutAt) throw new Error('目前沒有有效的班次，無法建立離線下班草稿')
-          if (new Date(open.clockInAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }) !== new Date(clockOutAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' })) throw new Error('不可跨日打卡，請申請補打卡')
+          assertOfflineOpenShift(actor, userId, open, clockOutAt)
+          if (!actor || !open) throw new Error('目前沒有有效的班次')
           if (formal) upsertFormalAttendanceDraft(open)
           enqueueOfflineOp({
             operationType: 'attendance_clock_out',
@@ -289,11 +290,11 @@ export function useAttendance(userId: string | undefined) {
       const jobType = (input.jobType as JobType | undefined) ?? 'project'
       try {
         if (!isBrowserOnline()) {
-          const open = formal ? getFormalOpenAttendanceDraft(userId) ?? openQuery.data : localDb.getOpenAttendance(userId)
+          const open = formal ? getFormalOpenAttendanceDraft(userId) ?? (listFormalAttendanceDrafts(userId).some(d => d.id === openQuery.data?.id && d.status === 'clocked_out') ? null : openQuery.data) : localDb.getOpenAttendance(userId)
           const actor = formal ? user : localDb.getUser(userId)
           const recordedAt = new Date().toISOString()
-          if (!actor || !open || actor.id !== userId || open.userId !== userId || open.organizationId !== actor.organizationId || open.status !== 'clocked_in' || open.clockOutAt) throw new Error('目前沒有有效的班次，無法建立離線工地草稿')
-          if (new Date(open.clockInAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }) !== new Date(recordedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' })) throw new Error('不可跨日切換工地，請人工確認')
+          assertOfflineOpenShift(actor, userId, open, recordedAt)
+          if (!actor || !open) throw new Error('目前沒有有效的班次')
           if (formal) upsertFormalAttendanceDraft(open)
           enqueueOfflineOp({
             operationType: 'attendance_assign_site',
