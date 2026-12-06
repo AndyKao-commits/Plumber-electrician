@@ -362,6 +362,40 @@ begin
  end;
  if not exists(select 1 from public.attendance_corrections where id='e0000000-0000-4000-8000-000000000013' and status='pending') or exists(select 1 from public.attendance where user_id=c.user_id and clock_in_at='2026-11-03T01:00:00Z') then raise exception 'invalid approval mutated data'; end if;
 end $atomic$;
+-- Inject a failure specifically on the second write, after attendance INSERT.
+-- This test-only trigger is created inside the enclosing rolled-back fixture transaction.
+reset role;
+create function public.ci_fail_correction_review() returns trigger language plpgsql as $fail$
+begin
+ if new.id='e0000000-0000-4000-8000-000000000014' and new.status='approved' then
+  if not exists(select 1 from public.attendance where organization_id=new.organization_id and user_id=new.user_id and clock_in_at=new.proposed_clock_in_at) then
+   raise exception 'CI attendance was not written before review';
+  end if;
+  raise exception 'CI forced second write failure';
+ end if;
+ return new;
+end $fail$;
+create trigger ci_fail_correction_review before update on public.attendance_corrections for each row execute function public.ci_fail_correction_review();
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
+insert into public.attendance_corrections(id,organization_id,user_id,proposed_clock_in_at,proposed_clock_out_at,reason,status)
+values('e0000000-0000-4000-8000-000000000014',public.current_user_org_id(),auth.uid(),'2026-11-04T01:00:00Z','2026-11-04T09:00:00Z','CI rollback after attendance insert','pending');
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+do $rollback_test$
+begin
+ begin
+  perform public.approve_attendance_correction_atomic('e0000000-0000-4000-8000-000000000014');
+  raise exception 'forced failure did not propagate';
+ exception when raise_exception then
+  if sqlerrm <> 'CI forced second write failure' then raise; end if;
+ end;
+ if exists(select 1 from public.attendance where organization_id=public.current_user_org_id() and user_id='b0000000-0000-4000-8000-000000000003' and clock_in_at='2026-11-04T01:00:00Z') then raise exception 'first write survived rollback'; end if;
+ if not exists(select 1 from public.attendance_corrections where id='e0000000-0000-4000-8000-000000000014' and status='pending' and reviewed_by is null and reviewed_at is null) then raise exception 'request changed despite rollback'; end if;
+end $rollback_test$;
+reset role;
+drop trigger ci_fail_correction_review on public.attendance_corrections;
+drop function public.ci_fail_correction_review();
+set local role authenticated;
 -- Storage metadata operations as actual authenticated roles.
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000003',true);
 do $storage_test$
