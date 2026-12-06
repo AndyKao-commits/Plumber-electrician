@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  assertOfflineOpenShift,
   assertOnlineForOp,
   hashRequestPayload,
   isOfflineAllowed,
@@ -113,4 +114,19 @@ describe('本機離線佇列', () => {
     updateOfflineQueueItem(item.clientOperationId, { status: 'synced' })
     expect(pendingOfflineCount()).toBe(0)
   })
+})
+
+
+describe('離線出勤班次驗證', () => {
+  const actor = { id: 'worker', organizationId: 'org-a' }
+  const shift = { id: 'shift-1', userId: actor.id, organizationId: actor.organizationId, status: 'clocked_in', clockInAt: '2026-12-06T01:00:00Z' }
+  const time = '2026-12-06T08:00:00Z'
+  it('接受同日有效班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, time)).not.toThrow())
+  it('拒絕無班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, null, time)).toThrow(/有效的班次/))
+  it('拒絕錯誤使用者', () => expect(() => assertOfflineOpenShift(actor, 'other', shift, time)).toThrow())
+  it('拒絕跨組織班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, { ...shift, organizationId: 'org-b' }, time)).toThrow())
+  it('拒絕台灣時區跨日', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, '2026-12-06T16:00:00Z')).toThrow(/跨日/))
+  it('拒絕無效時間', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, 'invalid')).toThrow(/時間不正確/))
+  it('拒絕早於上班的時間', () => expect(() => assertOfflineOpenShift(actor, actor.id, shift, '2026-12-06T00:00:00Z')).toThrow(/時間不正確/))
+  it('拒絕已下班班次', () => expect(() => assertOfflineOpenShift(actor, actor.id, { ...shift, status: 'clocked_out', clockOutAt: time }, time)).toThrow())
 })
