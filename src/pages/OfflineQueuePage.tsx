@@ -1,3 +1,6 @@
+import { Link } from 'react-router-dom'
+import { useUser } from '@/hooks/useUser'
+import { useSites } from '@/hooks/useSites'
 import { OFFLINE_OP_LABELS } from '@/domain/offlineOps'
 import { useOfflineQueue } from '@/hooks/useOfflineQueue'
 import { formatTaipei } from '@/lib/time'
@@ -11,8 +14,12 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 export function OfflineQueuePage() {
-  const { online, items, pendingCount, flushing, flush, lastResult } =
+  const { user } = useUser()
+  const { sites } = useSites()
+  const { online, items: allItems, flushing, flush } =
     useOfflineQueue()
+  const items = allItems.filter(item => user && item.payload.userId === user.id && item.payload.organizationId === user.organizationId)
+  const pendingCount = items.filter(item => item.status === 'pending' || item.status === 'failed').length
 
   return (
     <div className="stack fade-up">
@@ -32,12 +39,6 @@ export function OfflineQueuePage() {
         >
           {flushing ? '同步中…' : '立即同步'}
         </button>
-        {lastResult ? (
-          <p className="muted" style={{ margin: 0 }}>
-            上次：處理 {lastResult.processed}、成功 {lastResult.synced}、失敗{' '}
-            {lastResult.failed}、衝突 {lastResult.conflict}
-          </p>
-        ) : null}
       </section>
 
       <section className="panel stack">
@@ -54,7 +55,7 @@ export function OfflineQueuePage() {
                   <span
                     className={`badge ${item.status === 'synced' ? 'ok' : ''}`}
                   >
-                    {STATUS_LABEL[item.status] ?? item.status}
+                    {item.operationType.startsWith('attendance_') && item.status === 'conflict' ? '待人工確認' : STATUS_LABEL[item.status] ?? item.status}
                   </span>
                   <span className="muted">
                     {formatTaipei(item.createdAt, 'MM/dd HH:mm')}
@@ -67,6 +68,17 @@ export function OfflineQueuePage() {
                   id {item.clientOperationId.slice(0, 8)}… · 嘗試{' '}
                   {item.attempts} 次
                 </p>
+                {item.operationType.startsWith('attendance_') ? (
+                  <div className="stack">
+                    <p>原始時間：{(() => {
+                      const time = item.payload.clockInAt ?? item.payload.clockOutAt ?? item.payload.recordedAt
+                      return typeof time === 'string' && Number.isFinite(Date.parse(time)) ? formatTaipei(time, 'yyyy/MM/dd HH:mm:ss') : '缺少有效時間'
+                    })()}</p>
+                    <p>班次：{typeof item.payload.attendanceId === 'string' ? (item.payload.attendanceId.startsWith('pending-') ? '尚未正式登錄的班次' : item.payload.attendanceId) : '新班次'}</p>
+                    {typeof item.payload.siteId === 'string' ? <p>工地：{sites.find(site => site.id === item.payload.siteId)?.name ?? '無法確認工地'}</p> : null}
+                    {item.status !== 'synced' ? <Link className="btn btn-secondary" to={'/attendance?offlineDraft=' + encodeURIComponent(item.clientOperationId)}>檢視並申請更正</Link> : null}
+                  </div>
+                ) : null}
                 {item.lastError ? (
                   <p style={{ color: 'var(--danger)', margin: '6px 0 0' }}>
                     {item.lastError}
