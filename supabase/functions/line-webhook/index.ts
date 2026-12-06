@@ -255,7 +255,7 @@ async function handleEvent(
   const text = String(event.message?.text ?? '').trim()
 
   if (msgType === 'image') {
-    return handleImageEvent(admin, lineToken, lineUserId, String(event.message?.id ?? ''))
+    return handleImageEvent(admin, lineToken, lineUserId, String(event.message?.id ?? ''), !event.source?.type || event.source.type === 'user')
   }
 
   if (msgType === 'location') {
@@ -269,16 +269,17 @@ async function handleEvent(
 
   if (msgType !== 'text') return []
 
-  if (event.source?.type && event.source.type !== 'user') return []
+  const privateChat = !event.source?.type || event.source.type === 'user'
   const bindCode = extractBindCode(text)
+  if (!privateChat && (bindCode || isAccountCommand(text))) return []
   if (bindCode) {
     return [textMsg(await handleBind(admin, lineToken, bindCode, lineUserId))]
   }
 
   const profileLookup = await findProfile(admin, lineUserId)
-  const accountReply = accountCommand(text, Boolean(profileLookup))
+  const accountReply = privateChat ? accountCommand(text, Boolean(profileLookup)) : null
   if (accountReply) return accountReply
-  const visitorReply = handleVisitorText(text)
+  const visitorReply = privateChat ? handleVisitorText(text) : null
   if (visitorReply) return [textMsg(visitorReply)]
   if (!profileLookup) {
     return []
@@ -304,6 +305,10 @@ function isRichMenuSwitchPostback(data: string): boolean {
   return params.richmenu === 'admin_work' || params.richmenu === 'admin_manage'
 }
 
+function isAccountCommand(text: string): boolean {
+  return /^(綁定|綁定帳號|帳號綁定|綁定教學|註冊|啟用工程管理服務|登入|網站|進入網站|工程管理系統|工程系統|工程管家主頁|主頁)$/.test(text.trim())
+}
+
 function accountCommand(text: string, bound: boolean): LineMessage[] | null {
   const t = text.trim()
   const binding = /^(綁定|綁定帳號|帳號綁定|綁定教學|註冊|啟用工程管理服務)$/.test(t)
@@ -325,10 +330,6 @@ function accountCommand(text: string, bound: boolean): LineMessage[] | null {
 function handleVisitorText(text: string): string | null {
   const t = text.trim()
   if (!t) return null
-
-  if (/^註冊$/.test(t)) {
-    return '內部人員請先登入工程管理系統，在「個人中心」完成 LINE 綁定。若已有綁定碼，也可以直接傳送「綁定 XXXXXX」。'
-  }
 
   const isRepair =
     /^時間[：:]/.test(t) &&
@@ -690,10 +691,11 @@ async function handleImageEvent(
   lineToken: string,
   lineUserId: string,
   messageId: string,
+  privateChat: boolean,
 ): Promise<LineMessage[]> {
   if (!admin || !lineUserId) return []
   const profile = await findProfile(admin, lineUserId)
-  if (!profile) return [textMsg('已收到您的照片，我們確認後會直接透過 LINE 回覆您。')]
+  if (!profile) return privateChat ? [textMsg('已收到您的照片，我們確認後會直接透過 LINE 回覆您。')] : []
 
   const gate = await prepareActiveDraft(admin, profile)
   if (gate.messages && (gate.age === 'paused' || gate.age === 'expired')) {
@@ -847,11 +849,11 @@ async function handlePhotoText(
   draft: DraftRow,
   text: string,
 ): Promise<LineMessage[]> {
-  if (/完成上傳|完成/.test(text)) return completePhotoBatch(admin, draft)
-  if (/取消上傳|取消/.test(text)) {
+  if (/^(完成上傳|完成)$/.test(text)) return completePhotoBatch(admin, draft)
+  if (/^(取消上傳|取消)$/.test(text)) {
     return cancelDraftWithCleanup(admin, draft)
   }
-  if (/繼續上傳|繼續/.test(text)) return resumeDraft(admin, profile, draft)
+  if (/^(繼續上傳|繼續)$/.test(text)) return resumeDraft(admin, profile, draft)
 
   const type = photoTypeFromInput(text)
   if (type && draft.current_step === 'select_type') {
@@ -866,7 +868,7 @@ async function handlePhotoText(
     if (typeof id === 'string') return selectPhotoSite(admin, profile, draft, id)
   }
 
-  return resumeDraft(admin, profile, draft)
+  return []
 }
 
 async function photoSites(admin: Sb, profile: Profile): Promise<Array<{ id: string; name: string }>> {
