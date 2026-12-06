@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { isBrowserOnline } from './offlineQueue'
 
 export type LineNotifyEvent =
   | 'purchase.pending'
@@ -31,7 +32,7 @@ export async function safeNotify(input: {
   alsoInApp?: boolean
 }): Promise<void> {
   try {
-    if (!supabase) return
+    if (!supabase || !isBrowserOnline()) return
     const recipients = input.recipientIds.filter(Boolean)
     if (recipients.length === 0) return
 
@@ -62,7 +63,7 @@ export async function safeNotifyApprovers(input: {
   asTodo?: boolean
 }): Promise<void> {
   try {
-    if (!supabase) return
+    if (!supabase || !isBrowserOnline()) return
     const { data, error } = await supabase.rpc('list_approver_ids', {
       p_exclude_self: true,
     })

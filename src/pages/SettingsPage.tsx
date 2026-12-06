@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
@@ -8,6 +8,7 @@ import { useSites } from '@/hooks/useSites'
 import { selectAccountingSites } from '@/domain/siteStatus'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 
 export function SettingsPage() {
   const { user } = useUser()
@@ -56,6 +57,7 @@ export function SettingsPage() {
   const [lineRichMenuKind, setLineRichMenuKind] = useState<'visitor' | 'staff' | 'admin_work' | 'admin_manage'>('visitor')
   const [lineRichMenuImage, setLineRichMenuImage] = useState<File | null>(null)
   const [lineRichMenuBusy, setLineRichMenuBusy] = useState(false)
+  const lineRichMenuLock = useRef(false)
   const [lineRichMenuResult, setLineRichMenuResult] = useState<string | null>(null)
   const [lineRichMenuError, setLineRichMenuError] = useState<string | null>(null)
 
@@ -104,6 +106,11 @@ export function SettingsPage() {
   }
 
   async function createLineRichMenu() {
+    if (lineRichMenuLock.current) return
+    if (!isBrowserOnline()) {
+      setLineRichMenuError('目前網路未連線，請重新連線後再操作')
+      return
+    }
     if (!supabase) {
       setLineRichMenuError('尚未設定 Supabase')
       return
@@ -121,39 +128,41 @@ export function SettingsPage() {
       return
     }
 
-    const expected =
-      lineRichMenuKind === 'visitor'
-        ? { width: 2500, height: 843 }
-        : { width: 2500, height: 1686 }
-
-    const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
-      const url = URL.createObjectURL(lineRichMenuImage)
-      const image = new Image()
-      image.onload = () => {
-        resolve({ width: image.naturalWidth, height: image.naturalHeight })
-        URL.revokeObjectURL(url)
-      }
-      image.onerror = () => {
-        URL.revokeObjectURL(url)
-        reject(new Error('無法讀取圖片尺寸'))
-      }
-      image.src = url
-    }).catch((error) => {
-      setLineRichMenuError(error instanceof Error ? error.message : '無法讀取圖片')
-      return null
-    })
-    if (!dimensions) return
-    if (dimensions.width !== expected.width || dimensions.height !== expected.height) {
-      setLineRichMenuError(
-        `圖片尺寸必須是 ${expected.width}×${expected.height}，目前是 ${dimensions.width}×${dimensions.height}`,
-      )
-      return
-    }
-
+    lineRichMenuLock.current = true
     setLineRichMenuBusy(true)
     setLineRichMenuError(null)
     setLineRichMenuResult(null)
     try {
+      const expected =
+        lineRichMenuKind === 'visitor'
+          ? { width: 2500, height: 843 }
+          : { width: 2500, height: 1686 }
+
+      const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+        const url = URL.createObjectURL(lineRichMenuImage)
+        const image = new Image()
+        image.onload = () => {
+          resolve({ width: image.naturalWidth, height: image.naturalHeight })
+          URL.revokeObjectURL(url)
+        }
+        image.onerror = () => {
+          URL.revokeObjectURL(url)
+          reject(new Error('無法讀取圖片尺寸'))
+        }
+        image.src = url
+      }).catch((error) => {
+        setLineRichMenuError(error instanceof Error ? error.message : '無法讀取圖片')
+        return null
+      })
+      if (!dimensions) return
+      if (dimensions.width !== expected.width || dimensions.height !== expected.height) {
+        setLineRichMenuError(
+          `圖片尺寸必須是 ${expected.width}×${expected.height}，目前是 ${dimensions.width}×${dimensions.height}`,
+        )
+        return
+      }
+
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
       const form = new FormData()
       form.append('kind', lineRichMenuKind)
       form.append('image', lineRichMenuImage)
@@ -200,6 +209,7 @@ export function SettingsPage() {
         error instanceof Error ? error.message : '建立 LINE 圖文選單失敗',
       )
     } finally {
+      lineRichMenuLock.current = false
       setLineRichMenuBusy(false)
     }
   }
@@ -278,6 +288,7 @@ export function SettingsPage() {
           <label htmlFor="line-rich-menu-kind">選單類型</label>
           <select
             id="line-rich-menu-kind"
+            disabled={lineRichMenuBusy}
             value={lineRichMenuKind}
             onChange={(event) => {
               setLineRichMenuKind(
@@ -300,6 +311,7 @@ export function SettingsPage() {
           <input
             key={lineRichMenuKind}
             id="line-rich-menu-image"
+            disabled={lineRichMenuBusy}
             type="file"
             accept="image/png,image/jpeg"
             onChange={(event) => {

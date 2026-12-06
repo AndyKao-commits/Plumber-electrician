@@ -47,6 +47,8 @@ function geoErrorMessage(err: unknown): string {
 export function LocationCheckinPage() {
   const { user } = useUser()
   const formal = isFormalMode()
+  const userId = user?.id
+  const organizationId = user?.organizationId
   const runId = useRef(0)
   const [phase, setPhase] = useState<Phase>('locating')
   const [error, setError] = useState<string | null>(null)
@@ -135,7 +137,8 @@ export function LocationCheckinPage() {
     return () => {
       cancelled = true
     }
-  }, [user, formal, nonce])
+  // Profile refreshes must not start a second location write for the same identity.
+  }, [userId, organizationId, formal, nonce])
 
   if (!user) return <div className="empty">請先登入</div>
 
