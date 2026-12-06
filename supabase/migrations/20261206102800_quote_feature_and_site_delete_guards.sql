@@ -29,7 +29,7 @@ create policy sites_delete_feature_gate on public.sites as restrictive for delet
 using (public.current_user_feature_enabled('site_delete'));
 -- Preserve explicit site_delete grants in the existing history-inspection RPC.
 create or replace function public.get_site_history_counts(p_site uuid)
-returns jsonb language plpgsql security definer set search_path=public,pg_temp as $
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
 declare r record; n bigint; result jsonb:='{}';
 begin
  if auth.uid() is null or not public.current_user_feature_enabled('site_delete') then raise exception '無權檢查案件刪除'; end if;
@@ -46,7 +46,7 @@ begin
   result:=result || jsonb_build_object(r.table_name||'.'||r.column_name,n);
  end loop;
  return result;
-end; $;
+end; $$;
 
 -- Prevent moving an item out of a frozen quote, including by direct API.
 create or replace function public.guard_quotation_item_parent()
