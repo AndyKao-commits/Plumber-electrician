@@ -36,6 +36,15 @@ async function executeItem(item: OfflineQueueItem): Promise<string | null> {
   const payload = item.payload
 
   if (formal) {
+    // Live attendance endpoints use server-now and the current shift. Never replay
+    // historical drafts through them; retain the original payload for correction review.
+    if (item.operationType === 'attendance_clock_in' || item.operationType === 'attendance_clock_out' || item.operationType === 'attendance_assign_site') {
+      const me = await supabaseRepos.getCurrentUser()
+      if (!me || payload.userId !== me.id || payload.organizationId !== me.organizationId) {
+        throw new AppError('出勤草稿身分衝突，請人工確認')
+      }
+      throw new AppError('離線出勤同步衝突：時間或班次須人工確認，請使用補打卡申請，不會自動補登')
+    }
     const claim = await supabaseRepos.claimSyncOperation({
       clientOperationId: item.clientOperationId,
       operationType: item.operationType,
@@ -45,15 +54,7 @@ async function executeItem(item: OfflineQueueItem): Promise<string | null> {
     if (claim.alreadyDone) {
       return claim.serverResourceId
     }
-    // Live attendance endpoints use server-now and the current shift. Never replay
-    // historical drafts through them; retain the original payload for correction review.
-    if (item.operationType === 'attendance_clock_in' || item.operationType === 'attendance_clock_out' || item.operationType === 'attendance_assign_site') {
-      const me = await supabaseRepos.getCurrentUser()
-      if (!me || payload.userId !== me.id || payload.organizationId !== me.organizationId) {
-        throw new AppError('出勤草稿身分衝突，請人工確認')
-      }
-      throw new AppError('離線出勤時間或班次須人工確認，請使用補打卡申請，不會自動補登')
-    }
+
   }
 
   let serverResourceId: string | null = null
