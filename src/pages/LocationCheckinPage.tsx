@@ -4,6 +4,7 @@ import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { formatTaipei } from '@/lib/time'
@@ -62,6 +63,7 @@ export function LocationCheckinPage() {
       setError(null)
       setResult(null)
       try {
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
         const open = formal
           ? await supabaseRepos.getOpenAttendance(user!.id)
           : localDb.getOpenAttendance(user!.id)
@@ -82,6 +84,7 @@ export function LocationCheckinPage() {
           /* address optional */
         }
         if (cancelled || myRun !== runId.current) return
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
         const saved = formal
           ? await supabaseRepos.createLocationCheckin(user!, {
               label,
