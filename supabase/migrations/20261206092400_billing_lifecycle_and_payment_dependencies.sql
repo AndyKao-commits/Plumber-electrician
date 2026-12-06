@@ -208,6 +208,7 @@ begin
    end if;
    new.voided_at:=now();
    new.voided_by:=auth.uid();
+   update public.billing_milestones set status='planned',updated_at=now() where id=old.milestone_id and organization_id=old.organization_id and status='billed';
   elsif new.status is distinct from old.status or new.voided_at is distinct from old.voided_at or new.voided_by is distinct from old.voided_by then
    raise exception '正式請款文件狀態不可變更';
   end if;
