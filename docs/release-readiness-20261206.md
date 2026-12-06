@@ -27,6 +27,7 @@
 10. 20261206102800_quote_feature_and_site_delete_guards.sql
 11. 20261206104800_photo_storage_access_guards.sql
 12. 20261206132000_attendance_correction_idempotency.sql
+13. 20261206134500_atomic_attendance_correction_approval.sql
 
 若後續新增 migration，更新此清單並重新驗證順序。每次只套用核對後尚未套用的版本；不得因 schema drift 擅自標記 migration 已完成。
 
@@ -69,3 +70,6 @@
 
 ## 2026-12-06 範圍變更
 停止離線功能開發與驗收，僅驗證斷網提示、禁止新增佇列及重連不重播；保留舊草稿。正常連線補打卡審核、冪等性及權限仍為發布門檻。Build #137、Database #61 已通過 3397187；停用離線後的候選 SHA 仍須重新驗證。
+
+## 補打卡原子核准發布門檻
+Build #152 通過，Database #76 發現管理者代建出勤 RLS 限制；候選 RPC 已改為限角色、組織、申請者及待核准資料列的 SECURITY DEFINER，須取得新 CI 授權、並行及回復測試證據。不得放寬 attendance 全表 INSERT 權限。PDF 樣本 Artifact 15989932678 已記錄於集中驗收文件；正式手機下載、Storage HTTP 與 LINE 群組仍須實機驗收。
