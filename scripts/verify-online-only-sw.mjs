@@ -19,7 +19,10 @@ const entries = precache.args[0]
 assert.ok(Array.isArray(entries) && entries.length > 0, 'Static precache must exist')
 for (const entry of entries) {
   const url = typeof entry === 'string' ? entry : entry.url
-  assert.match(url, /\.(?:js|css|svg|woff2?|ico)(?:\?.*)?$/i, 'Only static assets may be precached')
+  // The PWA plugin also precaches its own installation manifest.
+  if (url !== 'manifest.webmanifest') {
+    assert.match(url, /\.(?:js|css|svg|woff2?|ico)(?:\?.*)?$/i, 'Only static assets may be precached')
+  }
   assert.ok(!/^https?:\/\//i.test(url), 'External URLs must not be precached')
 }
 assert.ok(entries.some(e => /\.js$/.test(typeof e === 'string' ? e : e.url)), 'JS precache required')
