@@ -8,8 +8,7 @@ import { useUser, userKeys } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export function TodosPage() {
@@ -36,6 +35,7 @@ export function TodosPage() {
   })
 
   const createTodo = useMutation({
+    networkMode: 'always',
     mutationFn: async () => {
       const href = siteId ? `/sites/${siteId}` : '/todos'
       const detailText =
@@ -48,6 +48,7 @@ export function TodosPage() {
         user?.id ||
         ''
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再新增待辦')
       if (!formal) {
         return localDb.createAssignedTodo(
           { id: user.id, name: user.name },
@@ -58,14 +59,6 @@ export function TodosPage() {
             href,
           },
         )
-      }
-      if (!isBrowserOnline()) {
-        enqueueOfflineOp({
-          operationType: 'manual_todo',
-          payload: { title, detail: detailText, href, assigneeUserId: assignee },
-        })
-        notifyOfflineQueueChanged()
-        return { queued: true as const }
       }
       await supabaseRepos.createAssignedTodo(user, {
         title,
