@@ -1,0 +1,67 @@
+# 正式發布前驗收與回復方案（2026-12-06）
+
+狀態：草稿 PR #120，未授權合併、正式部署或正式資料庫修改。以下是操作計畫，不是已執行紀錄。
+
+## 發布門檻
+
+- [ ] 凍結候選 SHA，確認最新 Build Check、Database Check、PDF 產物及 lint 結果。
+- [ ] 使用隔離測試環境驗證正式 schema 差異、既有資料相容性及 Edge Function。
+- [ ] 確認舊附件分類、Storage HTTP/UPDATE、直接支出取消/刪除的核銷一致性、離線出勤及無 FK 關聯資料。
+- [ ] 取得案件硬刪限制與代墊獨立核銷行為確認。
+- [ ] 完成下方實機清單並記錄角色、環境、SHA、結果、證據。
+- [ ] 取得使用者明確發布授權、安排維護窗口及確認可還原備份。
+
+## Migration 順序（候選分支）
+
+先唯讀比對 supabase_migrations.schema_migrations、實際欄位、RLS、Trigger、函式定義；不可僅依檔案存在判定已套用，不可重跑所有歷史 migration。
+
+1. 20261206090406_restore_finance_extension_tables_with_manager_guards.sql：先前已在正式環境套用；只核對版本與內容，不重跑。
+2. 20261206092400_billing_lifecycle_and_payment_dependencies.sql
+3. 20261206093400_fix_expense_category_org_order.sql
+4. 20261206093600_atomic_employee_advance_settlement.sql
+5. 20261206094400_atomic_employee_advance_cancel.sql
+6. 20261206095400_protect_site_delete_history.sql（硬刪策略待確認）
+7. 20261206100300_guard_location_checkin_attendance.sql
+8. 20261206101900_restrict_advance_and_receipt_approval.sql
+9. 20261206102100_restrict_expense_review_and_threshold.sql
+10. 20261206102800_quote_feature_and_site_delete_guards.sql
+11. 20261206104800_photo_storage_access_guards.sql
+
+若後續新增 migration，更新此清單並重新驗證順序。每次只套用核對後尚未套用的版本；不得因 schema drift 擅自標記 migration 已完成。
+
+## 備份與回復
+
+發布前保存目前 Vercel deployment ID、Git SHA、Edge Function 原始版本與設定名稱（不記錄密鑰）、LINE 選單 ID/綁定狀態、資料庫 schema、資料備份及 migration history。確認 Supabase 方案實際可用的備份/還原能力，必要時另行產生受保護的邏輯備份，Storage 檔案獨立備份（資料庫備份不等於物件備份）。在隔離環境演練還原，核對筆數、金額、關聯及權限；未演練不得宣稱可回復。
+
+經授權後，維護窗口先停止可能衝突的寫入，套用核對過的 migration 並驗證；再部署相容網站與 LINE Edge Function，確認簽章、reply-only、環境變數與健康狀態。每步失敗立即停止，保留日誌且不擴大修改。
+
+回復順序依故障種類決定：前端故障可回到已知正常 Vercel deployment，但先確認舊前端仍與新 schema 相容；LINE 故障回復已保存的 Edge Function 版本。資料庫故障優先使用經驗證的 forward fix 或針對性反向 migration；不得直接 DROP 有資料的表、降低 RLS 或盲目覆蓋正式庫。若需整庫還原，先停止寫入、評估備份後新交易、取得明確授權，演練後再執行。驗證帳務、權限及 LINE 後才恢復服務。此文件不包含已測試的逐項反向 SQL，正式發布前須補齊。
+
+## 實機回歸清單（未執行）
+
+每項記錄候選 SHA、裝置、角色、預期/實際結果及證據。iPhone Safari/LINE LIFF、Android、桌面；320/375/390/768px；網路中斷、載入、空資料、錯誤及重複提交。
+
+| 編號 | 驗收項目 | 預期 |
+|---|---|---|
+| M01 | 訪客歡迎詞、報修、詢價、其他問題、綁定教學、網站 | 固定歡迎詞不提身分；reply-only |
+| M02 | 綁定/解除/重新綁定及角色切換 | Rich Menu 與網站權限同步；未綁定不得進入內部功能 |
+| M03 | 師傅/主管/管理員導覽 | 身分正確、管理者配色正確、無撤除的管理面板 |
+| M04 | 上下班、GPS、未打卡定位、工地切換 | 無跨日；午休不扣；重複位置不重寫；30分鐘/24小時草稿規則 |
+| M05 | 相簿/拍攝、多張照片、取消、重試 | 工地關聯正確、進度清楚、Storage 與資料列一致 |
+| M06 | 帳務附件與工地授權 | 本人/管理員/跨組織及舊附件；實際 HTTP SELECT/INSERT/DELETE/UPDATE |
+| M07 | 一般支出、代墊及核銷取消 | 工地保留；門檻正確；不重複入帳；直接取消不得破壞核銷 |
+| M08 | 收款與簽名、確認/作廢 | 不重複；簽名不列入施工照片；未授權不得自審 |
+| M09 | 待辦分派、完成、舊訊息再次點擊 | 不重複寫入；提醒及列表一致 |
+| M10 | 工程報告、缺失、結案/重開、報價入口 | 無重複照片區、狀態繁中、日期不溢出 |
+| M11 | 刪除空案件與有歷史案件 | 僅依核准策略；所有關聯與 Storage 影響明確 |
+| M12 | 報價與追加減 | 既有測試案例有效合約6825、已收3300、欠3525 |
+| M13 | 請款、收款分配、預收、作廢 | 金額一致、歷史保留、關聯阻擋、不得重複 |
+| M14 | PDF、CSV、列印、歷史版本 | 正確組織抬頭；中文可選取搜尋；三種稅制；長明細及分頁；手機下載 |
+| M15 | 報價手機操作區 | 日期不溢出、長名稱換行、按鈕48px、觸控44px |
+| M16 | LINE 群組與未授權操作 | 不公開薪資或敏感收支；群組 postback 也需驗證 |
+| M17 | 跨組織與直接 API | 不能依前端隱藏代替後端授權 |
+| M18 | 測試資料清理 | 依正式作廢/取消規則，不硬刪歷史，不刪真實案件 |
+
+## 驗收記錄
+
+前次自動化證據：Build #107（232 tests）、Database #31、PDF artifact 15987110485。最新候選版本須另記結果。實機、正式 schema 比對及備份回復尚未完成。
