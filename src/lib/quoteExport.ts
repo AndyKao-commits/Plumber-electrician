@@ -205,10 +205,11 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
   const wrap = (value: string, width: number): string[] => pdf.splitTextToSize(value, width) as string[]
   const paragraph = (value: string, size = 10) => {
     pdf.setFontSize(size)
+    const height = Math.max(lineHeight, size * 0.3528 * 1.35)
     for (const line of wrap(value, right - left)) {
-      ensure(lineHeight)
-      pdf.text(line, left, y + 4)
-      y += lineHeight
+      ensure(height)
+      pdf.text(line, left, y + height * 0.78)
+      y += height
     }
   }
   pdf.setTextColor(15, 39, 68)
@@ -223,7 +224,7 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
   paragraph('案件名稱：' + display(snapshot.title))
   paragraph('工地地址：' + display(snapshot.siteAddress))
   y += 5
-  const widths = [12, 24, 48, 15, 13, 35, 35]
+  const widths = [12, 24, 48, 15, 13, 35, 35] // 182 mm, exactly the usable A4 width
   const headers = ['項次', '工程項目', '說明', '數量', '單位', '單價', '小計']
   const row = (lines: string[][], count: number, header = false) => {
     const height = count * lineHeight + 4
@@ -241,7 +242,7 @@ export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: str
     }
     y += height
   }
-  const tableHeader = () => { pdf.setFontSize(9); row(headers.map((v, i) => wrap(v, widths[i] - 4)), 1, true) }
+  const tableHeader = () => { pdf.setFontSize(9); const lines = headers.map((v, i) => wrap(v, widths[i] - 4)); row(lines, Math.max(...lines.map(v => v.length)), true) }
   ensure(18)
   tableHeader()
   for (const item of snapshot.items) {
