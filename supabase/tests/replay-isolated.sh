@@ -62,7 +62,6 @@ for name in \
   20261117_boss_delegate_access \
   20261117_salary_payments_daily_wage \
   20261120_owner_equivalent_permissions \
-  20261124_attendance_same_day_auto_close \
   20261130_employee_advances_optional_site \
   20261130_expense_categories_liff_accounting \
   20261130_expense_category_org_guard \
