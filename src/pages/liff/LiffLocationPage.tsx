@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { LiffFrame } from '@/components/LiffFrame'
 import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
+import { getFormalOpenAttendanceDraft } from '@/lib/formalOfflineDrafts'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
 import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
@@ -57,7 +58,7 @@ export function LiffLocationPage() {
       setSummary(null)
       try {
         const open = formal
-          ? await supabaseRepos.getOpenAttendance(user!.id)
+          ? (isBrowserOnline() ? await supabaseRepos.getOpenAttendance(user!.id) : getFormalOpenAttendanceDraft(user!.id))
           : localDb.getOpenAttendance(user!.id)
         if (cancelled || myRun !== runId.current) return
         if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
