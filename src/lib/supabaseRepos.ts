@@ -2542,6 +2542,7 @@ export const supabaseRepos = {
     const sid = requireUuid(siteId, '工地')
     const open = await this.getOpenAttendance(uid)
     if (!open) throw new AppError('請先上班再選擇工地')
+    if (open.siteId === sid) return open
 
     const { data, error } = await sb()
       .from('attendance')
@@ -5928,7 +5929,25 @@ export const supabaseRepos = {
     },
   ): Promise<LocationCheckin> {
     const open = await this.getOpenAttendance(actor.id)
+    if (!open) throw new AppError('請先上班打卡，再紀錄施工地點')
     const source = input.source ?? 'manual'
+    if (source === 'web_gps') {
+      const { data: recent, error: recentError } = await sb()
+        .from('location_checkins')
+        .select('id, organization_id, user_id, recorded_at, source, site_id, label, address, latitude, longitude, note, attendance_id')
+        .eq('user_id', actor.id)
+        .eq('attendance_id', open.id)
+        .eq('source', 'web_gps')
+        .gte('recorded_at', new Date(Date.now() - 60_000).toISOString())
+        .order('recorded_at', { ascending: false })
+        .limit(5)
+      if (recentError) throw new AppError(toUserMessage(recentError, '無法檢查重複定位'))
+      const duplicate = recent?.find(row => row.latitude != null && row.longitude != null &&
+        input.latitude != null && input.longitude != null &&
+        Math.abs(Number(row.latitude) - input.latitude) < 0.0001 &&
+        Math.abs(Number(row.longitude) - input.longitude) < 0.0001)
+      if (duplicate) return mapLocationCheckin(duplicate, new Map())
+    }
     const { data, error } = await sb()
       .from('location_checkins')
       .insert({
