@@ -1,4 +1,3 @@
-import html2canvas from 'html2canvas'
 import { jsPDF } from 'jspdf'
 import type { QuoteExportSnapshot } from '@/domain/types'
 import { QUOTE_ITEM_KIND_LABELS } from '@/domain/rules'
@@ -191,74 +190,117 @@ export function buildQuotePrintHtml(
 </html>`
 }
 
-/**
- * Generate a real PDF Blob via off-screen HTML → canvas → jsPDF.
- * Avoids blank popup windows (noopener / blocked popups).
- */
-export async function generateQuotePdfBlob(
-  snapshot: QuoteExportSnapshot,
-  options: QuotePdfOptions = {},
-): Promise<Blob> {
-  if (typeof document === 'undefined') {
-    throw new Error('PDF 僅能在瀏覽器環境產生')
+/** Build a text PDF using the existing snapshot, without canvas rasterization. */
+export function buildQuoteTextPdf(snapshot: QuoteExportSnapshot, fontBase64: string, options: QuotePdfOptions = {}): jsPDF {
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', putOnlyUsedFonts: true, compress: true })
+  pdf.addFileToVFS('NotoSansTC.ttf', fontBase64)
+  pdf.addFont('NotoSansTC.ttf', 'NotoSansTC', 'normal')
+  pdf.setFont('NotoSansTC', 'normal')
+  const left = 14, right = 196, bottom = 280
+  let y = 16
+  const lineHeight = 5
+  const company = display(options.companyName, PRODUCT.name)
+  const page = () => { pdf.addPage(); y = 16 }
+  const ensure = (height: number) => { if (y + height > bottom) page() }
+  const wrap = (value: string, width: number): string[] => pdf.splitTextToSize(value, width) as string[]
+  const paragraph = (value: string, size = 10) => {
+    pdf.setFontSize(size)
+    for (const line of wrap(value, right - left)) {
+      ensure(lineHeight)
+      pdf.text(line, left, y + 4)
+      y += lineHeight
+    }
   }
-
-  const host = document.createElement('div')
-  host.setAttribute('data-quote-pdf-host', '1')
-  host.style.cssText =
-    'position:fixed;left:-12000px;top:0;width:794px;background:#fff;z-index:-1;opacity:1;'
-  host.innerHTML = buildQuotePrintHtml(snapshot, options)
-  document.body.appendChild(host)
-
-  try {
-    const sheet = host.querySelector('#quote-sheet') as HTMLElement | null
-    if (!sheet) throw new Error('報價單版面渲染失敗')
-
-    // Ensure layout/fonts settle before capture
-    await new Promise((r) => requestAnimationFrame(() => r(null)))
-    await new Promise((r) => setTimeout(r, 50))
-
-    const canvas = await html2canvas(sheet, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-      logging: false,
-      windowWidth: sheet.scrollWidth,
-      windowHeight: sheet.scrollHeight,
-    })
-
-    if (!canvas.width || !canvas.height) {
-      throw new Error('PDF 畫面擷取失敗（空白畫布）')
+  pdf.setTextColor(15, 39, 68)
+  paragraph(company, 11)
+  paragraph('工程報價單', 17)
+  y += 5
+  pdf.setTextColor(28, 36, 48)
+  paragraph('報價單編號：' + display(snapshot.quoteNumber) + '    版本：v' + snapshot.versionNo)
+  paragraph('報價日期：' + display(snapshot.quoteDate) + '    有效期限：' + display(snapshot.validUntil))
+  paragraph('客戶名稱：' + display(snapshot.customerName))
+  paragraph('聯絡方式：' + display(options.contactPhone))
+  paragraph('案件名稱：' + display(snapshot.title))
+  paragraph('工地地址：' + display(snapshot.siteAddress))
+  y += 5
+  const widths = [12, 24, 48, 15, 13, 35, 35]
+  const headers = ['項次', '工程項目', '說明', '數量', '單位', '單價', '小計']
+  const row = (lines: string[][], count: number, header = false) => {
+    const height = count * lineHeight + 4
+    let x = left
+    pdf.setDrawColor(216, 222, 232)
+    pdf.setFontSize(9)
+    for (let c = 0; c < widths.length; c++) {
+      if (header) pdf.setFillColor(237, 242, 247)
+      pdf.rect(x, y, widths[c], height, header ? 'FD' : 'S')
+      for (let l = 0; l < lines[c].length; l++) {
+        const numeric = c === 3 || c >= 5
+        pdf.text(lines[c][l], numeric ? x + widths[c] - 2 : x + 2, y + 5 + l * lineHeight, { align: numeric ? 'right' : 'left' })
+      }
+      x += widths[c]
     }
-
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
-    const pageWidth = pdf.internal.pageSize.getWidth()
-    const pageHeight = pdf.internal.pageSize.getHeight()
-    const margin = 0
-    const usableWidth = pageWidth - margin * 2
-    const imgHeight = (canvas.height * usableWidth) / canvas.width
-    const imgData = canvas.toDataURL('image/jpeg', 0.92)
-
-    let heightLeft = imgHeight
-    let position = margin
-    pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, imgHeight)
-    heightLeft -= pageHeight
-
-    while (heightLeft > 1) {
-      position = margin - (imgHeight - heightLeft)
-      pdf.addPage()
-      pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, imgHeight)
-      heightLeft -= pageHeight
-    }
-
-    const blob = pdf.output('blob')
-    if (!blob || blob.size < 100) {
-      throw new Error('PDF 產生失敗（檔案為空）')
-    }
-    return blob
-  } finally {
-    host.remove()
+    y += height
   }
+  const tableHeader = () => { pdf.setFontSize(9); row(headers.map((v, i) => wrap(v, widths[i] - 4)), 1, true) }
+  ensure(18)
+  tableHeader()
+  for (const item of snapshot.items) {
+    pdf.setFontSize(9)
+    const values = [String(item.lineNo), QUOTE_ITEM_KIND_LABELS[item.kind] || '工程項目', display(item.description), formatQty(item.qty), display(item.unit), money(item.unitPrice), money(item.amount)]
+    const lines = values.map((v, i) => wrap(v, widths[i] - 4))
+    const total = Math.max(...lines.map(v => v.length))
+    if (total * lineHeight + 4 <= bottom - 25 && y + total * lineHeight + 4 > bottom) { page(); tableHeader() }
+    let offset = 0
+    while (offset < total) {
+      const capacity = Math.floor((bottom - y - 4) / lineHeight)
+      if (capacity < 1) { page(); tableHeader(); continue }
+      const n = Math.min(capacity, total - offset)
+      row(lines.map(v => v.slice(offset, offset + n)), n)
+      offset += n
+      if (offset < total) { page(); tableHeader() }
+    }
+  }
+  if (!snapshot.items.length) paragraph('尚未建立報價細項')
+  ensure(32)
+  y += 5
+  for (const [label, amount] of [['小計', snapshot.subtotal], ['折扣', snapshot.discount], ['稅額', snapshot.taxAmount], ['報價總金額', snapshot.total]] as const) {
+    pdf.setFontSize(label === '報價總金額' ? 13 : 10)
+    pdf.text(label, 115, y + 4)
+    pdf.text(money(amount), right, y + 4, { align: 'right' })
+    y += 6
+  }
+  y += 5
+  paragraph('付款方式：' + display(snapshot.paymentTerms, '依約定'))
+  if (options.constructionNotes) paragraph('施工備註：' + options.constructionNotes)
+  if (snapshot.notes) paragraph('報價備註：' + snapshot.notes)
+  paragraph('聯絡資訊：' + company + (options.companyPhone ? ' ' + options.companyPhone : ''))
+  paragraph('版本產生時間：' + (options.generatedAtLabel || new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), 9)
+  for (let p = 1; p <= pdf.getNumberOfPages(); p++) {
+    pdf.setPage(p)
+    pdf.setFontSize(9)
+    pdf.text(p + ' / ' + pdf.getNumberOfPages(), right, 289, { align: 'right' })
+  }
+  return pdf
+}
+
+let fontPromise: Promise<string> | undefined
+function loadQuotePdfFont(): Promise<string> {
+  if (!fontPromise) {
+    fontPromise = fetch(import.meta.env.BASE_URL + 'fonts/NotoSansTC.ttf')
+      .then(async response => {
+        if (!response.ok) throw new Error('中文字型載入失敗')
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        let binary = ''
+        for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+        return btoa(binary)
+      }).catch(error => { fontPromise = undefined; throw error })
+  }
+  return fontPromise
+}
+
+export async function generateQuotePdfBlob(snapshot: QuoteExportSnapshot, options: QuotePdfOptions = {}): Promise<Blob> {
+  const pdf = buildQuoteTextPdf(snapshot, await loadQuotePdfFont(), options)
+  return pdf.output('blob')
 }
 
 export function downloadBlob(filename: string, blob: Blob) {
