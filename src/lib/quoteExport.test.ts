@@ -110,6 +110,7 @@ describe('quote PDF／CSV 版面', () => {
 describe('actual searchable quote PDF', () => {
   const font = () => readFileSync('public/fonts/NotoSansTC.ttf').toString('base64')
   function verify(snapshot: QuoteExportSnapshot, multiple: boolean) {
+    expect(snapshot.items.reduce((sum, item) => sum + item.amount, 0)).toBe(snapshot.subtotal)
     const dir = mkdtempSync(join(tmpdir(), 'quote-pdf-'))
     const artifactRoot = process.env.QUOTE_PDF_ARTIFACT_DIR
     const label = multiple ? 'multi-page' : snapshot.taxMode
@@ -125,7 +126,7 @@ describe('actual searchable quote PDF', () => {
       // pdffonts columns are emb, sub, uni. Subset naming is not required for Unicode extraction.
       expect(fonts).toMatch(/NotoSansTC[^\n]*\byes\s+(?:yes|no)\s+yes\b/i)
       const normalized = extracted.replace(/\s+/g, '')
-      for (const value of ['工程報價單', '廚房配管工程', '王小明', '含保固一年', '報價總金額', 'NT$' + snapshot.total.toLocaleString('zh-TW'), 'NT$' + snapshot.taxAmount.toLocaleString('zh-TW')]) {
+      for (const value of ['測試水電工程', '工程報價單', '廚房配管工程', '王小明', '含保固一年', '報價總金額', 'NT$' + snapshot.total.toLocaleString('zh-TW'), 'NT$' + snapshot.taxAmount.toLocaleString('zh-TW')]) {
         expect(normalized).toContain(value.replace(/\s+/g, ''))
       }
       expect(pdf.getNumberOfPages() > 1).toBe(multiple)
@@ -160,6 +161,9 @@ describe('actual searchable quote PDF', () => {
   })
   it('preserves long descriptions and repeated headers across pages', () => verify({
     ...baseSnap,
+    subtotal: 45000,
+    taxAmount: 2250,
+    total: 47250,
     items: Array.from({ length: 45 }, (_, i) => ({ ...baseSnap.items[0], lineNo: i + 1, description: i === 44 ? '最後一筆施工明細' : '冷熱水管配置與電路施工'.repeat(8) })),
   }, true))
 })
