@@ -72,4 +72,4 @@ for name in \
   run "supabase/migrations/$name.sql"
 done
 # The deployment candidates must all compile and run in order.
-for file in supabase/migrations/20261206*.sql; do run "$file"; done
+for file in supabase/migrations/20261206*.sql supabase/migrations/20261207*.sql; do run "$file"; done
