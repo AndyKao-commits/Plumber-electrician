@@ -48,6 +48,29 @@ do $$ begin
  update public.employee_advances set status='settled' where id='d0000000-0000-4000-8000-000000000001';
  if found then raise exception 'worker advance UPDATE allowed'; end if;
  if not exists(select 1 from public.employee_advances where id='d0000000-0000-4000-8000-000000000001' and status='open') then raise exception 'worker own advance SELECT failed'; end if;
+ -- Expense threshold and receipt review are exercised through actual RLS writes.
+ insert into public.expense_reports(id,organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name,reviewed_by,reviewed_at)
+ values('e0000000-0000-4000-8000-000000000001',public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI site A','CI small expense',100,'confirmed',auth.uid(),'CI worker',auth.uid(),now());
+ begin
+  insert into public.expense_reports(organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name,reviewed_by,reviewed_at)
+  values(public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI site A','CI forbidden expense',3000,'confirmed',auth.uid(),'CI worker',auth.uid(),now());
+  raise exception 'worker bypassed expense threshold';
+ exception when insufficient_privilege then null;
+ end;
+ insert into public.expense_reports(id,organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name)
+ values('e0000000-0000-4000-8000-000000000002',public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI site A','CI large expense',3000,'pending_review',auth.uid(),'CI worker');
+ update public.expense_reports set status='confirmed',reviewed_by=auth.uid(),reviewed_at=now() where id='e0000000-0000-4000-8000-000000000002';
+ if found then raise exception 'worker approved large expense'; end if;
+ insert into public.cash_receipt_reports(id,organization_id,site_id,site_name,amount,status,reported_by,reported_by_name)
+ values('f0000000-0000-4000-8000-000000000001',public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI site A',500,'pending_confirm',auth.uid(),'CI worker');
+ begin
+  insert into public.cash_receipt_reports(organization_id,site_id,site_name,amount,status,reported_by,reported_by_name,confirmed_by,confirmed_at)
+  values(public.current_user_org_id(),'c0000000-0000-4000-8000-000000000001','CI site A',500,'confirmed',auth.uid(),'CI worker',auth.uid(),now());
+  raise exception 'worker inserted confirmed receipt';
+ exception when insufficient_privilege then null;
+ end;
+ update public.cash_receipt_reports set status='confirmed',confirmed_by=auth.uid(),confirmed_at=now() where id='f0000000-0000-4000-8000-000000000001';
+ if found then raise exception 'worker confirmed own receipt'; end if;
  -- A worker must not execute the privileged settlement RPC.
  begin
   perform public.settle_employee_advances_atomic(array['d0000000-0000-4000-8000-000000000001'::uuid]);
@@ -85,6 +108,10 @@ select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001'
 do $$
 declare ids uuid[]; first_expense uuid; second_expense uuid;
 begin
+ update public.expense_reports set status='confirmed',reviewed_by=auth.uid(),reviewed_at=now() where id='e0000000-0000-4000-8000-000000000002';
+ if not found then raise exception 'manager expense approval blocked'; end if;
+ update public.cash_receipt_reports set status='confirmed',confirmed_by=auth.uid(),confirmed_at=now() where id='f0000000-0000-4000-8000-000000000001';
+ if not found then raise exception 'manager receipt confirmation blocked'; end if;
  ids:=public.settle_employee_advances_atomic(array['d0000000-0000-4000-8000-000000000001'::uuid,'d0000000-0000-4000-8000-000000000002'::uuid]);
  if cardinality(ids) is distinct from 2 then raise exception 'settlement must create two expenses'; end if;
  select expense_report_id into first_expense from public.employee_advances where id='d0000000-0000-4000-8000-000000000001' and status='settled';
