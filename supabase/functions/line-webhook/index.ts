@@ -155,7 +155,7 @@ const PHOTO_TYPE_LABELS: Record<string, string> = {
   unclassified: '尚未分類',
 }
 
-Deno.serve(async (req) => {
+export async function handleWebhook(req: Request): Promise<Response> {
   const token = Deno.env.get('LINE_CHANNEL_ACCESS_TOKEN') ?? ''
   const secret = Deno.env.get('LINE_CHANNEL_SECRET') ?? ''
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
@@ -225,7 +225,9 @@ Deno.serve(async (req) => {
   }
 
   return json({ ok: true, replied })
-})
+}
+
+if (import.meta.main) Deno.serve(handleWebhook)
 
 async function handleEvent(
   admin: Sb | null,
