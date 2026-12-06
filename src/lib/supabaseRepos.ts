@@ -6030,9 +6030,13 @@ export const supabaseRepos = {
 
     const { data: rows, error: loadError } = await sb()
       .from('photo_uploads')
-      .select('id, storage_path')
+      .select('id, storage_path, uploaded_by, source')
       .in('id', ids)
     if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取照片'))
+    const me = await this.getCurrentUser()
+    if (!me || (rows ?? []).length !== ids.length) throw new AppError('部分照片不存在或無權刪除')
+    if ((rows ?? []).some(row => row.source === 'app-receipt' || String(row.storage_path).split('/')[2]?.startsWith('receipt-'))) throw new AppError('帳務附件不可透過施工照片功能刪除')
+    if (!isBossLike(me) && (rows ?? []).some(row => row.uploaded_by !== me.id)) throw new AppError('只能刪除本人上傳的照片')
     const paths = (rows ?? [])
       .map((r) => String(r.storage_path || ''))
       .filter(Boolean)
@@ -6046,9 +6050,10 @@ export const supabaseRepos = {
       }
     }
 
-    const { error } = await sb().from('photo_uploads').delete().in('id', ids)
+    const { data: deleted, error } = await sb().from('photo_uploads').delete().in('id', ids).select('id')
     if (error) throw new AppError(toUserMessage(error, '無法刪除照片紀錄'))
-    return ids.length
+    if ((deleted ?? []).length !== ids.length) throw new AppError('部分照片紀錄未刪除，請重新整理後確認')
+    return deleted!.length
   },
 
   async downloadPhotoBlobs(
@@ -6478,7 +6483,7 @@ export const supabaseRepos = {
     if (uploadError) {
       throw new AppError(toUserMessage(uploadError, '無法上傳收據照片'))
     }
-    await sb().from('photo_uploads').insert({
+    const { error: insertError } = await sb().from('photo_uploads').insert({
       organization_id: me.organizationId,
       uploaded_by: me.id,
       site_id: siteId,
@@ -6489,6 +6494,11 @@ export const supabaseRepos = {
       source: 'app-receipt',
       status: siteId ? 'linked' : 'pending',
     })
+    if (insertError) {
+      const { error: cleanupError } = await sb().storage.from('site-photos').remove([path])
+      if (cleanupError) throw new AppError('收據資料寫入失敗，且暫存檔清理失敗，請聯絡管理員')
+      throw new AppError(toUserMessage(insertError, '收據資料寫入失敗，請重新上傳'))
+    }
     return path
   },
 
