@@ -10,6 +10,7 @@ export type OfflineQueueStatus =
   | 'synced'
   | 'failed'
   | 'conflict'
+  | 'correction_submitted'
 
 export interface OfflineQueueItem {
   clientOperationId: string
@@ -122,12 +123,13 @@ export function removeSyncedOfflineItems(olderThanMs = 1000 * 60 * 60 * 24): num
   return before.length - after.length
 }
 
-export function claimNextPending(): OfflineQueueItem | null {
+export function claimNextPending(actor?: { id: string; organizationId: string }): OfflineQueueItem | null {
   const all = readAll()
   const next = all.find(
     (i) =>
       (i.status === 'pending' || i.status === 'failed') &&
-      i.attempts < MAX_ATTEMPTS,
+      i.attempts < MAX_ATTEMPTS &&
+      (!actor || isOfflineItemOwnedBy(i, actor)),
   )
   if (!next) return null
   return updateOfflineQueueItem(next.clientOperationId, {
@@ -141,3 +143,18 @@ export function isBrowserOnline(): boolean {
 }
 
 export const OFFLINE_QUEUE_MAX_ATTEMPTS = MAX_ATTEMPTS
+
+/** Missing legacy ownership is not evidence that a draft belongs to this account. */
+export function isOfflineItemOwnedBy(item: OfflineQueueItem, actor: { id: string; organizationId: string }): boolean {
+  return item.payload.userId === actor.id && item.payload.organizationId === actor.organizationId
+}
+
+export function markAttendanceCorrectionSubmitted(clientOperationId: string, actor: { id: string; organizationId: string }, correctionId: string): OfflineQueueItem {
+  const item = readAll().find(i => i.clientOperationId === clientOperationId)
+  if (!item || !isOfflineItemOwnedBy(item, actor) || !item.operationType.startsWith('attendance_') || !correctionId || item.status === 'synced' || item.status === 'correction_submitted') {
+    throw new Error('無法更新此出勤草稿')
+  }
+  const updated = updateOfflineQueueItem(clientOperationId, { status: 'correction_submitted', serverResourceId: correctionId, lastError: null })
+  if (!updated) throw new Error('找不到原始出勤草稿')
+  return updated
+}
