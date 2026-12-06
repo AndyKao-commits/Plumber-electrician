@@ -89,6 +89,8 @@ export function LocationCheckinPage() {
               latitude,
               longitude,
               source: 'web_gps',
+              expectedAttendanceId: open.id,
+              recordedAt: new Date(pos.timestamp).toISOString(),
             })
           : (() => {
               const open = localDb.getOpenAttendance(user!.id)
