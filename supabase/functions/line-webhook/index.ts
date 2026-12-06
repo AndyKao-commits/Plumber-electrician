@@ -269,15 +269,19 @@ async function handleEvent(
 
   if (msgType !== 'text') return []
 
+  if (event.source?.type && event.source.type !== 'user') return []
   const bindCode = extractBindCode(text)
   if (bindCode) {
     return [textMsg(await handleBind(admin, lineToken, bindCode, lineUserId))]
   }
 
   const profileLookup = await findProfile(admin, lineUserId)
+  const accountReply = accountCommand(text, Boolean(profileLookup))
+  if (accountReply) return accountReply
+  const visitorReply = handleVisitorText(text)
+  if (visitorReply) return [textMsg(visitorReply)]
   if (!profileLookup) {
-    const visitorReply = handleVisitorText(text)
-    return visitorReply ? [textMsg(visitorReply)] : []
+    return []
   }
 
   // Quote cases: view-only (list / detail / export link) — no LINE editor
@@ -298,6 +302,24 @@ function isVisitorPrefillPostback(data: string): boolean {
 function isRichMenuSwitchPostback(data: string): boolean {
   const params = parsePostbackData(data)
   return params.richmenu === 'admin_work' || params.richmenu === 'admin_manage'
+}
+
+function accountCommand(text: string, bound: boolean): LineMessage[] | null {
+  const t = text.trim()
+  const binding = /^(綁定|綁定帳號|帳號綁定|綁定教學|註冊|啟用工程管理服務)$/.test(t)
+  const website = /^(登入|網站|進入網站|工程管理系統|工程系統|工程管家主頁|主頁)$/.test(t)
+  if (!binding && !website) return null
+  if (website) return [flexMenu({
+    altText: '工程管理網站', eyebrow: '工程管家', title: '開啟網站',
+    body: '使用您的工程管理帳號登入。',
+    buttons: [{ label: '開啟網站', uri: appBaseUrl(), style: 'primary' }],
+  })]
+  if (bound && t !== '綁定教學') return [textMsg('此 LINE 帳號已完成綁定。若要更換帳號，請先至工程管家個人中心解除綁定。')]
+  return [flexMenu({
+    altText: '帳號綁定教學', eyebrow: '工程管家', title: '帳號綁定',
+    body: '1. 請向管理員取得工程管理帳號。\n2. 登入網站，進入個人中心。\n3. 點選「用 LINE 綁定」，取得綁定碼。\n4. 依畫面指示傳送綁定碼，完成後即可使用對應功能。',
+    buttons: [{ label: '開啟網站', uri: appBaseUrl(), style: 'primary' }],
+  })]
 }
 
 function handleVisitorText(text: string): string | null {
@@ -669,8 +691,9 @@ async function handleImageEvent(
   lineUserId: string,
   messageId: string,
 ): Promise<LineMessage[]> {
-  const profile = await requireProfile(admin, lineUserId)
-  if ('error' in profile) return [textMsg(profile.error)]
+  if (!admin || !lineUserId) return []
+  const profile = await findProfile(admin, lineUserId)
+  if (!profile) return [textMsg('已收到您的照片，我們確認後會直接透過 LINE 回覆您。')]
 
   const gate = await prepareActiveDraft(admin, profile)
   if (gate.messages && (gate.age === 'paused' || gate.age === 'expired')) {
@@ -727,16 +750,11 @@ async function handleImageEvent(
   })
 
   return [
-    flexMenu({
-      altText: `已收到 ${count} 張照片`,
-      eyebrow: '上傳照片',
-      title: `已收到 ${count} 張`,
-      body: '可直接繼續傳圖；傳完請按「完成上傳」。若要放棄此批請按「取消上傳」。',
-      buttons: [
-        { label: '完成上傳', data: 'a=photo_done', style: 'primary' },
-        { label: '取消上傳', data: 'a=photo_cancel', style: 'secondary' },
-      ],
-    }),
+    { ...textMsg(`已收到 ${count} 張照片｜${payload.siteName || '工地'}｜${PHOTO_TYPE_LABELS[String(payload.photoType)] || payload.photoType}`),
+      quickReply: { items: [
+        { type: 'action', action: { type: 'postback', label: '完成上傳', data: 'a=photo_done', displayText: '完成上傳' } },
+        { type: 'action', action: { type: 'postback', label: '取消上傳', data: 'a=photo_cancel', displayText: '取消上傳' } },
+      ] } },
   ]
 }
 
@@ -805,7 +823,7 @@ async function resumeDraft(
     return promptSelectSite(admin, profile, draft)
   }
   if (step === 'select_type' || !payload.photoType) {
-    return promptSelectPhotoType()
+    return promptSelectPhotoType(String(payload.siteName || '—'), profile)
   }
   return [
     flexMenu({
@@ -836,19 +854,30 @@ async function handlePhotoText(
   if (/繼續上傳|繼續/.test(text)) return resumeDraft(admin, profile, draft)
 
   const type = photoTypeFromInput(text)
-  if (type && (draft.current_step === 'select_type' || draft.draft_payload?.siteId)) {
+  if (type && draft.current_step === 'select_type') {
     return selectPhotoType(admin, draft, type)
   }
 
   // Numeric site selection 1-N
   const num = Number(text)
   if (Number.isInteger(num) && num >= 1 && draft.current_step === 'select_site') {
-    const sites = await listSites(admin, profile.organization_id)
-    const site = sites[num - 1]
-    if (site) return selectPhotoSite(admin, profile, draft, site.id)
+    const ids = draft.draft_payload?.photoSiteIds
+    const id = Array.isArray(ids) ? ids[num - 1] : undefined
+    if (typeof id === 'string') return selectPhotoSite(admin, profile, draft, id)
   }
 
   return resumeDraft(admin, profile, draft)
+}
+
+async function photoSites(admin: Sb, profile: Profile): Promise<Array<{ id: string; name: string }>> {
+  const sites = await listSites(admin, profile.organization_id)
+  const { data } = await admin.from('attendance').select('site_id, clock_in_at').eq('user_id', profile.id).eq('organization_id', profile.organization_id).eq('status', 'clocked_in').maybeSingle()
+  const current = data && taipeiDateKey(data.clock_in_at) === taipeiDateKey(new Date().toISOString()) ? data.site_id : null
+  if (!current) return sites
+  const existing = sites.find((site) => site.id === current)
+  if (existing) return [existing, ...sites.filter((site) => site.id !== current)]
+  const { data: row } = await admin.from('sites').select('id, name').eq('id', current).eq('organization_id', profile.organization_id).in('status', ['active', 'pending_close', 'warranty']).maybeSingle()
+  return row ? [{ id: String(row.id), name: String(row.name) }, ...sites].slice(0, 10) : sites
 }
 
 async function promptSelectSite(
@@ -856,7 +885,7 @@ async function promptSelectSite(
   profile: Profile,
   draft: DraftRow,
 ): Promise<LineMessage[]> {
-  const sites = await listSites(admin, profile.organization_id)
+  const sites = await photoSites(admin, profile)
   if (sites.length === 0) {
     await finalizeDraft(admin, draft.id, 'cancelled')
     return [
@@ -870,46 +899,29 @@ async function promptSelectSite(
     ]
   }
 
-  await touchDraft(admin, draft.id, { current_step: 'select_site' })
-
-  return siteCarousel({
-    altText: '上傳照片：請選擇工地',
-    eyebrow: '上傳照片',
-    sites,
-    actionPrefix: 'a=photo_site&id=',
-    extraButtons: [{ label: '取消', data: 'a=cancel', style: 'secondary' }],
-  })
+  await touchDraft(admin, draft.id, { current_step: 'select_site', draft_payload: { ...draft.draft_payload, photoSiteIds: sites.map(site => site.id) } })
+  const cards: LineMessage[] = []
+  for (let i = 0; i < sites.length; i += 4) {
+    cards.push(flexMenu({
+      altText: '上傳照片：請選擇工地', eyebrow: '上傳照片', title: '選擇工地',
+      body: i === 0 ? '請點選工地名稱，或輸入清單編號。' : '其他工地',
+      profile,
+      buttons: sites.slice(i, i + 4).map((site, n) => ({ label: `${i+n+1}. ${site.name}`.slice(0, 20), data: `a=photo_site&id=${site.id}`, style: 'secondary' })),
+    }))
+  }
+  cards.push(textMsg('如不需上傳，請輸入「取消」。'))
+  return cards
 }
 
-function promptSelectPhotoType(): LineMessage[] {
-  const bubbles = Object.entries(PHOTO_TYPE_LABELS).map(([code, label]) =>
-    actionBubble({
-      eyebrow: '上傳照片',
-      title: label,
-      body: '點下方按鈕選擇此類型',
-      buttons: [
-        { label: '選擇', data: `a=photo_type&t=${code}`, style: 'primary' },
-      ],
-    }),
-  )
-  bubbles.push(
-    actionBubble({
-      eyebrow: '上傳照片',
-      title: '取消',
-      body: '結束上傳流程',
-      buttons: [{ label: '取消上傳', data: 'a=photo_cancel', style: 'secondary' }],
-    }),
-  )
-  return [
-    {
-      type: 'flex',
-      altText: '請選擇照片類型',
-      contents: {
-        type: 'carousel',
-        contents: bubbles.slice(0, 12),
-      },
-    },
-  ]
+function promptSelectPhotoType(siteName: string, profile?: Profile): LineMessage[] {
+  return [flexMenu({
+    altText: '請選擇照片類型', eyebrow: '上傳照片', title: '選擇照片類型',
+    body: `工地：${siteName}\n請選擇本批照片的類型。`, profile,
+    buttons: Object.entries(PHOTO_TYPE_LABELS).slice(0, 4).map(([code, label]) => ({ label, data: `a=photo_type&t=${code}`, style: 'secondary' })),
+  }), { ...textMsg('也可選擇尚未分類，或取消上傳。'), quickReply: { items: [
+    { type: 'action', action: { type: 'postback', label: '尚未分類', data: 'a=photo_type&t=unclassified', displayText: '尚未分類' } },
+    { type: 'action', action: { type: 'postback', label: '取消上傳', data: 'a=photo_cancel', displayText: '取消上傳' } },
+  ] } }]
 }
 
 async function selectPhotoSite(
@@ -918,7 +930,8 @@ async function selectPhotoSite(
   draft: DraftRow,
   siteId: string,
 ): Promise<LineMessage[]> {
-  const sites = await listSites(admin, profile.organization_id)
+  if (draft.current_step !== 'select_site') return [textMsg('已選擇工地，請繼續目前的上傳流程。')]
+  const sites = await photoSites(admin, profile)
   const site = sites.find((s) => s.id === siteId)
   if (!site) return [textMsg('找不到工地，請重新選擇。'), ...(await promptSelectSite(admin, profile, draft))]
 
@@ -930,7 +943,7 @@ async function selectPhotoSite(
       siteName: site.name,
     },
   })
-  return promptSelectPhotoType()
+  return promptSelectPhotoType(site.name, profile)
 }
 
 async function selectPhotoType(
@@ -938,8 +951,9 @@ async function selectPhotoType(
   draft: DraftRow,
   typeCode: string,
 ): Promise<LineMessage[]> {
+  if (draft.current_step !== 'select_type' || !draft.draft_payload?.siteId) return [textMsg('目前無法更換照片類型，請繼續上傳或取消後重新開始。')]
   if (!PHOTO_TYPE_LABELS[typeCode]) {
-    return [textMsg('照片類型無效。'), ...promptSelectPhotoType()]
+    return [textMsg('照片類型無效。'), ...promptSelectPhotoType(String(draft.draft_payload.siteName || '—'))]
   }
   const batchId = crypto.randomUUID()
   const payload = {
