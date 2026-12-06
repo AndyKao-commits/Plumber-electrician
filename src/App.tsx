@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { AdvancedErpGate } from '@/components/AdvancedErpGate'
@@ -54,11 +54,34 @@ function Advanced({ children }: { children: ReactNode }) {
   )
 }
 
+function subscribeConnectivity(notify: () => void) {
+  window.addEventListener('online', notify)
+  window.addEventListener('offline', notify)
+  return () => {
+    window.removeEventListener('online', notify)
+    window.removeEventListener('offline', notify)
+  }
+}
+
+function getOnlineSnapshot() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false
+}
+
 export default function App() {
+  const online = useSyncExternalStore(subscribeConnectivity, getOnlineSnapshot, () => true)
   if (backendConfigState() === 'blocked') {
     return <main role="alert" style={{ padding: 16 }}><h1>系統連線設定異常</h1><p>目前無法安全連線，已停止所有操作。請聯絡管理者確認環境設定。</p></main>
   }
   return (
+    <>
+    {!online && (
+      <main role="alert" style={{ padding: 16 }}>
+        <h1>目前網路未連線</h1>
+        <p>工程管家僅支援連線使用。請重新連線後再操作。</p>
+        <p>尚未送出的表單不會自動提交。</p>
+      </main>
+    )}
+    <div hidden={!online} inert={!online} style={!online ? { display: 'none' } : undefined}>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Routes>
@@ -134,5 +157,7 @@ export default function App() {
         </Routes>
       </BrowserRouter>
     </QueryClientProvider>
+    </div>
+    </>
   )
 }
