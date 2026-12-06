@@ -1,5 +1,7 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { listOfflineQueue } from '@/lib/offlineQueue'
+import { listFormalAttendanceDrafts } from '@/lib/formalOfflineDrafts'
 import { useQuery } from '@tanstack/react-query'
 import { formatDistanceStrict } from 'date-fns'
 import { zhTW } from 'date-fns/locale'
@@ -48,6 +50,8 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function AttendancePage() {
   const { user } = useUser()
+  const [searchParams] = useSearchParams()
+  const offlineDraftId = searchParams.get('offlineDraft')
   const { sites } = useSites()
   const openSites = useMemo(() => selectOpenSites(sites), [sites])
   const {
@@ -132,8 +136,27 @@ export function AttendancePage() {
     },
   })
 
+  useEffect(() => {
+    if (!offlineDraftId || !user) return
+    const item = listOfflineQueue().find(i => i.clientOperationId === offlineDraftId && i.payload.userId === user.id && i.payload.organizationId === user.organizationId && i.operationType.startsWith('attendance_') && i.status !== 'synced')
+    if (!item) return
+    const p = item.payload
+    const id = typeof p.attendanceId === 'string' ? p.attendanceId : ''
+    const record = history.find(h => h.id === id && h.userId === user.id && h.organizationId === user.organizationId)
+      ?? listFormalAttendanceDrafts(user.id).find(h => h.id === id && h.organizationId === user.organizationId)
+    const validTime = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? isoToTaipeiLocal(value) : ''
+    const originalIn = validTime(p.clockInAt) || validTime(record?.clockInAt)
+    const originalOut = validTime(p.clockOutAt) || validTime(record?.clockOutAt)
+    setLinkAttendanceId(id.startsWith('pending-') || !history.some(h => h.id === id && h.userId === user.id && h.organizationId === user.organizationId) ? '' : id)
+    setProposedIn(originalIn)
+    setProposedOut(originalOut)
+    setProposedSiteId(typeof p.siteId === 'string' && sites.some(site => site.id === p.siteId) ? p.siteId : record?.siteId ?? '')
+    setReason('離線出勤草稿 ' + item.clientOperationId + '，請確認原始時間及工地')
+    document.getElementById('correction-form')?.scrollIntoView({ block: 'start' })
+  }, [offlineDraftId, user, history, sites])
+
   function fillFromRecord(attendanceId: string) {
-    setLinkAttendanceId(attendanceId)
+    setLinkAttendanceId(attendanceId.startsWith('pending-') ? '' : attendanceId)
     const record = history.find((h) => h.id === attendanceId)
     if (!record) return
     setProposedIn(isoToTaipeiLocal(record.clockInAt))
@@ -149,7 +172,7 @@ export function AttendancePage() {
   async function onSubmitCorrection(event: FormEvent) {
     event.preventDefault()
     await applyCorrection({
-      attendanceId: linkAttendanceId || null,
+      attendanceId: linkAttendanceId && !linkAttendanceId.startsWith('pending-') ? linkAttendanceId : null,
       proposedClockInAt: taipeiLocalToIso(proposedIn),
       proposedClockOutAt: proposedOut ? taipeiLocalToIso(proposedOut) : null,
       proposedSiteId: proposedSiteId || null,
@@ -349,7 +372,7 @@ export function AttendancePage() {
               onChange={(e) => fillFromRecord(e.target.value)}
             >
               <option value="">漏打補登（無原始紀錄）</option>
-              {history.map((record) => (
+              {history.filter(record => !record.id.startsWith('pending-')).map((record) => (
                 <option key={record.id} value={record.id}>
                   {formatTaipei(record.clockInAt, 'MM/dd HH:mm')}
                   {record.clockOutAt
