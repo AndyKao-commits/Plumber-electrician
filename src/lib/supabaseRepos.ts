@@ -2570,6 +2570,7 @@ export const supabaseRepos = {
   async applyAttendanceCorrection(
     actor: AppUser,
     input: {
+      clientOperationId?: string | null
       attendanceId?: string | null
       proposedClockInAt: string
       proposedClockOutAt?: string | null
@@ -2595,6 +2596,27 @@ export const supabaseRepos = {
 
     const attendanceId = optionalUuid(input.attendanceId ?? '', '出勤')
     const proposedSiteId = optionalUuid(input.proposedSiteId ?? '', '工地')
+
+    const operationId = optionalUuid(input.clientOperationId ?? '', '操作識別碼')
+    const readExisting = async (): Promise<AttendanceCorrection | null> => {
+      if (!operationId) return null
+      const { data: existing, error: lookupError } = await sb().from('attendance_corrections')
+        .select(ATTENDANCE_CORRECTION_COLS)
+        .eq('organization_id', actor.organizationId)
+        .eq('user_id', actor.id)
+        .eq('client_operation_id', operationId)
+        .maybeSingle()
+      if (lookupError) throw new AppError(toUserMessage(lookupError, '無法確認既有補打卡申請'))
+      if (!existing) return null
+      if ((existing.attendance_id ?? null) !== attendanceId ||
+          new Date(String(existing.proposed_clock_in_at)).toISOString() !== clockIn.toISOString() ||
+          (existing.proposed_clock_out_at ? new Date(String(existing.proposed_clock_out_at)).toISOString() : null) !== clockOutIso ||
+          (existing.proposed_site_id ?? null) !== proposedSiteId ||
+          String(existing.reason) !== reason) throw new AppError('相同操作識別碼對應不同申請內容，請確認原有申請')
+      return mapAttendanceCorrection(existing)
+    }
+    const existing = await readExisting()
+    if (existing) return existing
 
     let originalClockInAt: string | null = null
     let originalClockOutAt: string | null = null
@@ -2622,6 +2644,7 @@ export const supabaseRepos = {
     const { data, error } = await sb()
       .from('attendance_corrections')
       .insert({
+        ...(operationId ? { client_operation_id: operationId } : {}),
         organization_id: actor.organizationId,
         user_id: actor.id,
         attendance_id: attendanceId,
@@ -2636,6 +2659,10 @@ export const supabaseRepos = {
       })
       .select(ATTENDANCE_CORRECTION_COLS)
       .single()
+    if (error?.code === '23505' && operationId) {
+      const duplicate = await readExisting()
+      if (duplicate) return duplicate
+    }
     if (error) throw new AppError(toUserMessage(error, '補打卡申請失敗'))
 
     const correction = mapAttendanceCorrection(data)
