@@ -1152,68 +1152,15 @@ export const supabaseRepos = {
     return mapUser({ ...profile, email: profile.email ?? data.user.email ?? null })
   },
 
-  /**
-   * Self-serve signup: Auth user + complete_signup RPC for org/profile.
-   * Account may be a custom login id or a real email.
-   * Existing company membership requires administrator provisioning.
-   * Explicit organizationName creates an independent company.
-   */
+  /** Legacy caller compatibility: public account registration is disabled. */
   async signUp(input: {
     name: string
-    /** Custom login id or real email. */
     account: string
     password: string
     organizationName?: string | null
   }): Promise<AppUser> {
-    const organizationName = input.organizationName?.trim()
-    if (!organizationName) throw new AppError('加入既有公司須由管理員開通帳號')
-    const client = sb()
-    const name = input.name.trim()
-    if (!name) throw new AppError('請填寫姓名')
-    if (input.password.length < 6) throw new AppError('密碼至少 6 碼')
-
-    let authEmail: string
-    let loginId: string | null
-    try {
-      const resolved = accountToAuthEmail(input.account)
-      authEmail = resolved.authEmail
-      loginId = resolved.loginId
-    } catch (e) {
-      throw new AppError(e instanceof Error ? e.message : '帳號格式無效')
-    }
-
-    const { data, error } = await client.auth.signUp({
-      email: authEmail,
-      password: input.password,
-      options: {
-        data: { name, login_id: loginId },
-      },
-    })
-    if (error) throw new AppError(toUserMessage(error, '建立帳號失敗'))
-    if (!data.user) throw new AppError('建立帳號失敗')
-
-    // Email confirmation enabled → no session yet (custom ids need Confirm email OFF)
-    if (!data.session) {
-      throw new AppError('帳號已建立，但尚需驗證。請聯絡管理員確認帳號開通狀態。')
-    }
-
-    const { data: profile, error: profileError } = await client.rpc('complete_signup', {
-      p_name: name,
-      p_org_name: organizationName,
-      p_login_id: loginId,
-    })
-    if (profileError) {
-      throw new AppError(toUserMessage(profileError, '帳號已建立，但無法建立個人資料'))
-    }
-
-    // rpc may return object or array depending on PostgREST
-    const row = Array.isArray(profile) ? profile[0] : profile
-    if (!row) throw new AppError('帳號已建立，但無法讀取個人資料')
-    return mapUser({
-      ...row,
-      email: row.email ?? data.user.email ?? authEmail,
-      login_id: row.login_id ?? loginId,
-    })
+    void input
+    throw new AppError('本系統不開放自行註冊，請由管理員開通帳號')
   },
 
   async signOut(): Promise<void> {
@@ -1225,14 +1172,14 @@ export const supabaseRepos = {
   },
 
   /**
-   * Boss / account-permission holders create a teammate.
+   * Only an effective administrator creates a teammate.
    * Default password = account (phone or custom login id); must_change_password = true.
    */
   async createMemberAccount(
     actor: AppUser,
     input: { name: string; account: string; roleGroupName?: string | null },
   ): Promise<{ user: AppUser; message: string }> {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可建立新帳號')
     const { data, error } = await sb().functions.invoke('admin-create-member', {
       body: {
         name: input.name,

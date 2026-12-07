@@ -103,3 +103,7 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 ### 第 81 筆驗證及第 82 筆增補
 
 第 81 筆 `32579d6072a249f3271e75d493e81822610dca7b`：Database #196、LINE #126 成功；Build #286 單元測試 79 檔 313/313 通過，TypeScript TS2769（MORE_MENU union）編譯失敗。第 82 筆改為明確迭代，保留原測試斷言。封鎖 complete_signup 空白公司加入既有公司；明確公司名稱仍建立獨立 tenant，同名也不會加入；保留既有會員及管理員開通路徑。重複註冊鎖 Auth row，停用帳號拒絕。前端先驗證公司名，不再建議關閉信箱驗證。四個 service-role Edge Function 的 actor lookup 限 active。新增隔離測試，待最新 SHA CI。未變更正式 Auth 設定；公開建立獨立組織是否仍應開放、歷史帳號及舊 ERP API 權限仍需核對。14/15。
+
+### 第 82 筆驗證及第 83 筆：封閉式帳號開通（Owner 已確認）
+
+第 82 筆 `3f315e0b9d48ebdef1e6a9dc72efb5e2bcf351f3`：Build #287、Database #197、LINE #127 全通過。Owner 明確確認工程管家不接受陌生人註冊，由管理員從網站後台開通帳號；取代第 82 筆保留公開建立獨立公司的暫定策略。正式資料庫唯讀 catalog 查核發現 `complete_signup(text,text,text)` 仍存在，anon/authenticated 具 EXECUTE，保留加入最早組織的舊邏輯；函式要求 auth.uid()，不代表匿名已成功註冊。profiles/organizations 已啟用 RLS，未見 INSERT/ALL policy，未執行任何寫入或建立測試帳號。第 83 筆候選 migration 取消舊 RPC 執行權限且函式本體拒絕，新增直接 INSERT restrictive RLS，保留後台 service-role 開通。網站相容 signUp 方法直接拒絕，正式開通限有效管理員／同等管理員（單獨 account 功能授權不再可開新帳，其他管理操作不變），新增角色測試與拒絕註冊資料庫回歸。CLI config 設定 enable_signup=false、enable_anonymous_sign_ins=false、email.enable_signup=false；此設定尚未套用 hosted Auth。發布前須於正式 Auth Dashboard 確認 Allow new users to sign up 關閉、匿名登入關閉，並在隔離環境驗證 admin.createUser 及首次改密碼。未修改正式資料庫、Auth 設定、未部署。CI 待新 SHA；14/15。

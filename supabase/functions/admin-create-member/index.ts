@@ -1,9 +1,10 @@
 /**
- * Boss / account-permission holders create teammate Auth users.
+ * Only an effective administrator creates teammate Auth users.
  * Account may be phone digits or a custom login id.
  * Default password = account. Sets must_change_password.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import { canProvisionMember } from './authorization.ts'
 
 const AUTH_LOGIN_EMAIL_DOMAIN = 'login.eg.local'
 const LOGIN_ID_RE = /^[a-z][a-z0-9._-]{2,31}$/
@@ -79,25 +80,14 @@ Deno.serve(async (req) => {
   const { data: actor, error: actorError } = await admin
     .from('profiles')
     .select(
-      'id, organization_id, name, role, access_template, features, permission_overrides',
+      'id, organization_id, name, role, access_template, account_status',
     )
     .eq('id', actorAuth.id)
     .eq('account_status', 'active')
     .maybeSingle()
   if (actorError || !actor) return json({ error: '找不到管理者資料' }, 403)
 
-  const featureBase = {
-    ...((actor.features as Record<string, boolean> | null) ?? {}),
-  }
-  const overrides =
-    (actor.permission_overrides as Record<string, boolean> | null) ?? {}
-  const allowed =
-    actor.role === 'boss' ||
-    actor.role === 'owner' ||
-    actor.access_template === 'owner' ||
-    overrides.account === true ||
-    (overrides.account !== false && featureBase.account === true)
-  if (!allowed) return json({ error: '無權使用帳號管理' }, 403)
+  if (!canProvisionMember(actor)) return json({ error: '僅管理員可建立新帳號' }, 403)
 
   let body: {
     name?: string

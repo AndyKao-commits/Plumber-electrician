@@ -106,7 +106,7 @@ export function AccessPage() {
 
   const createMember = useMutation({
     mutationFn: async () => {
-      if (!user) throw new Error('尚未登入')
+      if (!user || !isBossLike(user)) throw new Error('僅管理員可建立新帳號')
       const name = newName.trim()
       if (!name) throw new Error('請填寫姓名')
       const { loginId } = assertAccountForProvisioning(newAccount)
@@ -282,7 +282,7 @@ export function AccessPage() {
       <div className="panel stack">
         <strong>帳號與管理</strong>
         <p className="muted" style={{ margin: 0 }}>
-          僅管理員或擁有帳號管理權限者可註冊／刪除帳號。
+          僅管理員可開通新帳號；其他帳號管理操作依既有授權。
         </p>
         <Link to="/profile">回個人中心</Link>
       </div>
@@ -326,8 +326,8 @@ export function AccessPage() {
         </p>
       </section>
 
-      <section className="panel stack">
-        <strong>註冊新帳號</strong>
+      {isBoss ? <section className="panel stack">
+        <strong>開通新帳號</strong>
         <form className="stack" onSubmit={onCreateSubmit}>
           <div className="field">
             <label htmlFor="member-name">姓名</label>
@@ -370,7 +370,7 @@ export function AccessPage() {
             {createMessage}
           </p>
         ) : null}
-      </section>
+      </section> : null}
 
       <section className="panel stack">
         <strong>刪除帳號</strong>
