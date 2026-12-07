@@ -1,3 +1,4 @@
+import { runSalaryMemberBatch, assertCompleteSalaryExport } from '@/domain/salaryBatch'
 import { useSearchParams } from 'react-router-dom'
 import { salaryStatementRepo } from '@/lib/salaryStatementRepo'
 import { useSalaryStatements } from '@/hooks/useSalaryStatements'
@@ -163,29 +164,27 @@ export function SalaryAdminPage() {
     setBatchExporting(true)
     setBatchStatus('')
     setFormError(null)
-    const failures: string[] = []
-    let done = 0
-    let skipped = 0
-    const released: import('@/domain/salaryStatement').SalaryStatement[] = []
     try {
-      for (const member of members) {
-        try {
-          if (action === 'confirm') {
-            if (!allEntries.some(e=>e.userId===member.id && e.status!=='cancelled')) { skipped++; continue }
-            await salaryStatementRepo.confirm(user,member.id,year,month)
-          } else {
-            const versions = await salaryStatementRepo.list(user,year,month,member.id,action==='csv'||action==='pdf')
-            const latest = versions[0]
-            if (!latest || (action==='release' && latest.status==='released')) { skipped++; continue }
-            if (action==='release') await salaryStatementRepo.release(user,latest.id)
-            else released.push(latest)
-          }
-          done++
-        } catch(err) { failures.push(member.name+'：'+(err instanceof Error ? err.message : '操作失敗')) }
-      }
-      if (action==='csv'||action==='pdf') {
-        if (failures.length) throw new Error('有成員資料載入失敗，未產生不完整ZIP：'+failures.join('；'))
-        await downloadReleasedSalaryZip(released,year,month,action)
+      const result = await runSalaryMemberBatch(members, async (member) => {
+        if (action === 'confirm') {
+          if (!allEntries.some(e => e.userId === member.id && e.status !== 'cancelled')) return null
+          await salaryStatementRepo.confirm(user, member.id, year, month)
+          return true as const
+        }
+        const versions = await salaryStatementRepo.list(user, year, month, member.id, action === 'csv' || action === 'pdf')
+        const latest = versions[0]
+        if (!latest || (action === 'release' && latest.status === 'released')) return null
+        if (action === 'release') {
+          await salaryStatementRepo.release(user, latest.id)
+          return true as const
+        }
+        return latest
+      })
+      const { done, skipped, failures } = result
+      if (action === 'csv' || action === 'pdf') {
+        assertCompleteSalaryExport(failures)
+        const released = result.values.filter((value): value is import('@/domain/salaryStatement').SalaryStatement => value !== true)
+        await downloadReleasedSalaryZip(released, year, month, action)
       }
       setBatchStatus(`完成 ${done} 人、略過 ${skipped} 人、失敗 ${failures.length} 人${failures.length?'：'+failures.join('；'):''}`)
     } catch(err) { setFormError(err instanceof Error ? err.message : '批次操作失敗') }
