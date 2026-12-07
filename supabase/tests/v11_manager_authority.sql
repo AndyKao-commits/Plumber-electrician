@@ -391,7 +391,7 @@ end $$;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
 do $$ begin
  begin
-  update public.attendance_corrections set status='approved' where id='f1300000-0000-4000-8000-000000000001';
+  update public.attendance_corrections set status='approved',reviewed_by=auth.uid(),reviewed_at=now() where id='f1300000-0000-4000-8000-000000000001';
   raise exception 'direct approval allowed';
  exception when insufficient_privilege then null; end;
  if (public.approve_attendance_correction_atomic('f1300000-0000-4000-8000-000000000001')).status<>'approved' then raise exception 'approval RPC failed'; end if;
