@@ -39,6 +39,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_line_cash_atomic.sql
       - name: Atomic authenticated field finance audit
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_field_finance_audit.sql
+      - name: Atomic salary setting and correction rollback
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_salary_correction_atomic.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking

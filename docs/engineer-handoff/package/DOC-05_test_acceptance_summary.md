@@ -67,3 +67,9 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 第 74 筆 `f5420e66b5865cead8fd87cabc5b1b7bb1129b12`：Build #279（79 檔／309 案例）、Database #189、LINE #119 全通過；Atomic LINE cash submission and rollback 實際執行成功。第 75 筆：網站及 LIFF 正式支出、收款、代墊新增／異動／刪除的 authenticated 寫入與 invoker 核銷交易由 DB trigger 同交易記錄稽核；移除十個 Repository 方法的第二段稽核寫入，已由 definer RPC 記錄的操作不重複。支出審核／取消、收款關聯報價增加狀態比對，永久刪除維持既有作廢限制且確認實際影響資料。AuditPage 查詢及 RLS 限有效管理員，新增稽核限制 actor_id=auth.uid()。既有非原子稽核暫保持 best-effort，失敗記錄警告、不補送、不將已完成業務誤報失敗。新 SHA CI 待驗。
 
 未結案：其他薪資、帳號權限、設定、待辦之非原子稽核與直接 API 路徑仍需逐項核對；查明 LINE 過期草稿被動清理與已開始刪除意圖的處理、實機 Storage 及角色驗收未完成。維持 13/15，不得宣告 Online-only 最終通過。
+
+### 第 75 筆驗證及第 76 筆增補
+
+第 75 筆 `5a14c5827ffe39edaddeedc7b1ac2124ed374385`：Build #280（79 檔／309 案例）、Database #190、LINE #120 全通過；Atomic authenticated field finance audit 實際執行成功。第 76 筆針對真正多段業務寫入：薪資設定與個人薪資類型同步、已確認／已支付薪資更正與更正歷史，改由資料庫 RPC 交易處理，含稽核與角色驗證。薪資項目／付款直接 authenticated 寫入的稽核同交易完成；已確認薪資內容直接更新受限，原薪資單快照與月份交易鎖保留。新 SHA CI 待驗。
+
+驗收範圍界線：Online-only 只判定無離線業務寫入、草稿佇列補送、恢復連線重播、失敗自動重試及斷線後繼續原業務。其他稽核完整性與原子化問題屬最終全站驗收，除非發現實際離線重播或安全阻擋，不以無限擴充稽核要求延後 Online-only。仍須完成 Online-only 最終清查及隔離實測，正式裝置/Storage/角色人工驗收待做；維持 13/15。

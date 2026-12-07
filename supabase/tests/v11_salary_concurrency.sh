@@ -52,7 +52,7 @@ begin;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b1300000-0000-4000-8000-000000000003',true);
 set local statement_timeout='2s';
-update public.salary_entries set amount=2100 where user_id=auth.uid();
+select public.correct_salary_entry_atomic((select id from public.salary_entries where user_id=auth.uid()),2100,null,null,false,'CI concurrent correction',(select updated_at from public.salary_entries where user_id=auth.uid()));
 commit;
 SQL
 if psql -X -v ON_ERROR_STOP=1 >"$tmp/write" 2>&1 <<'SQL'
@@ -60,7 +60,7 @@ begin;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b1300000-0000-4000-8000-000000000001',true);
 set local statement_timeout='2s';
-update public.salary_entries set amount=1100 where user_id=auth.uid();
+select public.correct_salary_entry_atomic((select id from public.salary_entries where user_id=auth.uid()),1100,null,null,false,'CI concurrent correction',(select updated_at from public.salary_entries where user_id=auth.uid()));
 commit;
 SQL
 then echo 'same-period write unexpectedly succeeded'; exit 1; fi

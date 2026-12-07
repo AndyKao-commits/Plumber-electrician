@@ -179,13 +179,13 @@ do $$ declare s public.salary_statements; begin
  raise exception 'direct snapshot update allowed';
  exception when insufficient_privilege then null;
  end;
- update public.salary_entries set amount=1200 where user_id=s.employee_id;
+ perform public.correct_salary_entry_atomic((select id from public.salary_entries where user_id=s.employee_id),1200,null,null,false,'CI salary correction',(select updated_at from public.salary_entries where user_id=s.employee_id));
  if (select entries->0->>'amount' from public.salary_statements where id=s.id) <> '1000' then raise exception 'snapshot changed'; end if;
  if (public.confirm_salary_statement(s.employee_id,2026,11)).version<>2 then raise exception 'version not incremented'; end if;
  if (select count(*) from public.audit_logs where target_type='salary_statement' and target_id=s.id::text and action in ('salary_statement.confirm','salary_statement.release'))<>2 then raise exception 'salary audit missing'; end if;
  declare v2 public.salary_statements; begin
  v2:=public.confirm_salary_statement(s.employee_id,2026,11);
- update public.salary_entries set amount=1300 where user_id=s.employee_id;
+ perform public.correct_salary_entry_atomic((select id from public.salary_entries where user_id=s.employee_id),1300,null,null,false,'CI salary correction',(select updated_at from public.salary_entries where user_id=s.employee_id));
  begin
  perform public.release_salary_statement(v2.id);
  raise exception 'stale statement released';

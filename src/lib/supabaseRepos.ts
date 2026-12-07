@@ -2011,52 +2011,12 @@ export const supabaseRepos = {
       throw new AppError('基本薪資需為 0 以上整數')
     }
     const effectiveFrom = input.effectiveFrom.slice(0, 10)
-    const now = new Date().toISOString()
-    const { data: existing } = await sb()
-      .from('employee_pay_settings')
-      .select('id')
-      .eq('user_id', uid)
-      .eq('effective_from', effectiveFrom)
-      .maybeSingle()
-
-    const payload = {
-      user_id: uid,
-      pay_type: payType,
-      base_amount: baseAmount,
-      effective_from: effectiveFrom,
-      note: input.note?.trim() || null,
-      updated_by: actor.id,
-      updated_at: now,
-    }
-
-    const query = existing?.id
-      ? sb()
-          .from('employee_pay_settings')
-          .update(payload)
-          .eq('id', existing.id)
-          .select(
-            'id, organization_id, user_id, pay_type, base_amount, effective_from, note, updated_by, created_at, updated_at',
-          )
-          .single()
-      : sb()
-          .from('employee_pay_settings')
-          .insert(payload)
-          .select(
-            'id, organization_id, user_id, pay_type, base_amount, effective_from, note, updated_by, created_at, updated_at',
-          )
-          .single()
-
-    const { data, error } = await query
-    if (error) throw new AppError(toUserMessage(error, '無法儲存薪資設定'))
-    const row = mapPaySetting(data)
-    await this.appendAuditLog(actor, {
-      action: 'salary.setting',
-      targetType: 'employee_pay_settings',
-      targetId: row.id,
-      after: row,
+    const { data, error } = await sb().rpc('upsert_employee_pay_setting_atomic', {
+      p_user_id: uid, p_pay_type: payType, p_base_amount: baseAmount,
+      p_effective_from: effectiveFrom, p_note: input.note?.trim() || null,
     })
-    // keep profiles.pay_type in sync for display
-    await sb().from('profiles').update({ pay_type: payType }).eq('id', uid)
+    if (error || !data) throw new AppError(toUserMessage(error, '無法儲存薪資設定'))
+    const row = mapPaySetting(data)
     return row
   },
 
@@ -2166,12 +2126,6 @@ export const supabaseRepos = {
     }
     if (error) throw new AppError(toUserMessage(error, '無法新增薪資項目'))
     const row = mapSalaryEntry(data as Record<string, unknown>)
-    await this.appendAuditLog(actor, {
-      action: 'salary.entry.create',
-      targetType: 'salary_entry',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -2249,12 +2203,6 @@ export const supabaseRepos = {
       throw new AppError(toUserMessage(error, '無法新增付款'))
     }
     const row = mapSalaryPayment(data as Record<string, unknown>)
-    await this.appendAuditLog(actor, {
-      action: 'salary.payment.create',
-      targetType: 'salary_payment',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -2365,19 +2313,13 @@ export const supabaseRepos = {
       .from('salary_entries')
       .update(patch)
       .eq('id', id)
+      .eq('updated_at', current.updated_at)
       .select(
         SALARY_ENTRY_COLS,
       )
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法更新薪資狀態'))
     const row = mapSalaryEntry(data)
-    await this.appendAuditLog(actor, {
-      action: `salary.entry.${input.status}`,
-      targetType: 'salary_entry',
-      targetId: row.id,
-      before,
-      after: row,
-    })
     return row
   },
 
@@ -2409,42 +2351,13 @@ export const supabaseRepos = {
       throw new AppError('僅已確認／已支付項目需走更正流程')
     }
     const amount = assertSalaryAmount(input.amount, before.category)
-    const patch = {
-      amount,
-      title: input.title?.trim() || before.title,
-      note: input.note !== undefined ? input.note?.trim() || null : before.note,
-      updated_at: new Date().toISOString(),
-    }
-    const { data, error } = await sb()
-      .from('salary_entries')
-      .update(patch)
-      .eq('id', id)
-      .select(
-        SALARY_ENTRY_COLS,
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法更正薪資'))
-    const after = mapSalaryEntry(data)
-    const { error: corrError } = await sb()
-      .from('salary_entry_corrections')
-      .insert({
-        salary_entry_id: id,
-        before_json: JSON.stringify(before),
-        after_json: JSON.stringify(after),
-        reason,
-        corrected_by: actor.id,
-      })
-    if (corrError) {
-      throw new AppError(toUserMessage(corrError, '更正紀錄寫入失敗'))
-    }
-    await this.appendAuditLog(actor, {
-      action: 'salary.entry.correct',
-      targetType: 'salary_entry',
-      targetId: id,
-      before,
-      after,
-      message: reason,
+    const { data, error } = await sb().rpc('correct_salary_entry_atomic', {
+      p_id: id, p_amount: amount, p_title: input.title?.trim() || null,
+      p_note: input.note?.trim() || null, p_note_provided: input.note !== undefined,
+      p_reason: reason, p_expected_updated_at: current.updated_at,
     })
+    if (error || !data) throw new AppError(toUserMessage(error, '無法更正薪資'))
+    const after = mapSalaryEntry(data)
     return after
   },
 
