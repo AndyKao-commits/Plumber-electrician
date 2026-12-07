@@ -1,18 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUser, SiteProject } from '@/domain/types'
-import { buildSiteDeleteImpact } from '@/domain/siteDeleteImpact'
 import { supabaseRepos } from './supabaseRepos'
 
-const db = vi.hoisted(() => ({ from: vi.fn() }))
-vi.mock('./supabase', () => ({ supabase: { from: db.from } }))
+const db = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }))
+vi.mock('./supabase', () => ({ supabase: { from: db.from, rpc: db.rpc } }))
 const sid = '33333333-3333-4333-8333-333333333333'
 const actor = { id: '11111111-1111-4111-8111-111111111111', organizationId: '22222222-2222-4222-8222-222222222222', role: 'boss' } as AppUser
 const site = { id: sid, organizationId: actor.organizationId, name: '測試案件' } as SiteProject
-const impact = buildSiteDeleteImpact({
-  siteId: sid, siteName: site.name, photoCount: 0, pendingExpenseCount: 0,
-  confirmedExpenseCount: 0, pendingReceiptCount: 0, confirmedReceiptCount: 0,
-  attendanceCount: 0, quoteCount: 0, defectCount: 0,
-})
+
 
 describe('site deletion repository fail-closed checks', () => {
   beforeEach(() => {
@@ -45,33 +40,27 @@ describe('site deletion repository fail-closed checks', () => {
     expect(supabaseRepos.listPhotoUploads).not.toHaveBeenCalled()
   })
 
-  it('does not start deletion when the gallery is incomplete', async () => {
-    vi.spyOn(supabaseRepos, 'getSiteDeleteImpact').mockResolvedValue({ ...impact, photoCount: 201 })
+  it('uses exactly one atomic RPC and no separate Storage or table writes', async () => {
+    db.rpc.mockResolvedValue({ data: sid, error: null })
     const remove = vi.spyOn(supabaseRepos, 'deletePhotoUploads')
-    await expect(supabaseRepos.deleteSite(actor, sid)).rejects.toThrow(/照片/)
+    await expect(supabaseRepos.deleteSite(actor, sid)).resolves.toBeUndefined()
+    expect(db.rpc).toHaveBeenCalledTimes(1)
+    expect(db.rpc).toHaveBeenCalledWith('delete_site_atomic', { p_site_id: sid })
+    expect(db.from).not.toHaveBeenCalled()
     expect(remove).not.toHaveBeenCalled()
+    expect(supabaseRepos.appendAuditLog).not.toHaveBeenCalled()
+  })
+
+  it.each(['案件已有歷史資料，請結案封存', 'column missing in schema cache', 'permission denied'])('does not fall back on RPC failure: %s', async (message) => {
+    db.rpc.mockResolvedValue({ data: null, error: { message } })
+    await expect(supabaseRepos.deleteSite(actor, sid)).rejects.toThrow()
+    expect(db.rpc).toHaveBeenCalledTimes(1)
     expect(db.from).not.toHaveBeenCalled()
   })
 
-  it.each(['expense_reports', 'cash_receipt_reports', 'site_members'])('stops on a failed %s write, including schema errors', async (failedTable) => {
-    vi.spyOn(supabaseRepos, 'getSiteDeleteImpact').mockResolvedValue(impact)
-    db.from.mockImplementation((table: string) => ({
-      update: vi.fn().mockReturnThis(), delete: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockResolvedValue({ error: table === failedTable ? { message: 'column missing in schema cache' } : null }),
-    }))
-    await expect(supabaseRepos.deleteSite(actor, sid)).rejects.toThrow()
-    expect(db.from).not.toHaveBeenCalledWith('sites')
-    expect(supabaseRepos.appendAuditLog).not.toHaveBeenCalled()
-  })
-
-  it('does not report success when RLS silently deletes no site row', async () => {
-    vi.spyOn(supabaseRepos, 'getSiteDeleteImpact').mockResolvedValue(impact)
-    db.from.mockImplementation((table: string) => ({
-      update: vi.fn().mockReturnThis(), delete: vi.fn().mockReturnThis(),
-      eq: table === 'sites' ? vi.fn().mockReturnThis() : vi.fn().mockResolvedValue({ error: null }),
-      select: vi.fn().mockResolvedValue({ data: [], error: null }),
-    }))
+  it('does not report success when RPC returns no deleted site ID', async () => {
+    db.rpc.mockResolvedValue({ data: null, error: null })
     await expect(supabaseRepos.deleteSite(actor, sid)).rejects.toThrow(/未確認刪除/)
-    expect(supabaseRepos.appendAuditLog).not.toHaveBeenCalled()
+    expect(db.from).not.toHaveBeenCalled()
   })
 })

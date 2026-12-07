@@ -9,7 +9,7 @@ export type SiteDeleteImpact = {
   attendanceCount: number
   quoteCount: number
   defectCount: number
-  /** Hard delete blocked when confirmed finance exists. */
+  /** Hard delete blocked when evidence or confirmed finance exists. */
   blocked: boolean
   blockReason: string | null
   /** Human-readable handling lines for confirm UI. */
@@ -29,25 +29,26 @@ export function buildSiteDeleteImpact(input: {
   defectCount: number
 }): SiteDeleteImpact {
   const blocked =
-    input.confirmedExpenseCount > 0 || input.confirmedReceiptCount > 0
+    input.confirmedExpenseCount > 0 || input.confirmedReceiptCount > 0 ||
+    input.photoCount > 0 || input.defectCount > 0
   const blockReason = blocked
-    ? '本案已有已確認的支出或收款紀錄，為保護帳務稽核不可永久刪除。請改用「結案」封存。'
+    ? '本案已有帳務或施工歷史資料，為保護資料完整性不可永久刪除。請改用「結案」封存。'
     : null
 
   const handlingLines: string[] = []
   handlingLines.push(
     input.photoCount > 0
-      ? `施工照片 ${input.photoCount} 筆：將連同雲端檔案一併刪除`
+      ? `施工照片 ${input.photoCount} 筆：保留照片與雲端檔案，請結案封存`
       : '施工照片：無',
   )
   handlingLines.push(
     input.defectCount > 0
-      ? `缺失紀錄 ${input.defectCount} 筆：隨案件刪除`
+      ? `缺失紀錄 ${input.defectCount} 筆：保留缺失紀錄，請結案封存`
       : '缺失紀錄：無',
   )
   handlingLines.push(
     input.quoteCount > 0
-      ? `報價 ${input.quoteCount} 筆：軟刪除並解除工地關聯`
+      ? `報價 ${input.quoteCount} 筆：僅無歷史資料的草稿可軟刪除並解除工地關聯`
       : '報價：無',
   )
   handlingLines.push(

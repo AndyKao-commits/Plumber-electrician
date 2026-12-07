@@ -39,7 +39,6 @@ import {
 } from '@/domain/siteStatus'
 import {
   buildSiteDeleteImpact,
-  deletedSiteFinanceLabel,
 } from '@/domain/siteDeleteImpact'
 import {
   templateToAccessFields,
@@ -1714,91 +1713,9 @@ export const supabaseRepos = {
   async deleteSite(actor: AppUser, siteId: string): Promise<void> {
     assertFeature(actor, 'site_delete')
     const sid = requireUuid(siteId, '工地')
-    const impact = await this.getSiteDeleteImpact(actor, sid)
-    if (impact.blocked) {
-      throw new AppError(impact.blockReason || '不可刪除案件')
-    }
-    const current = await this.getSite(sid, actor)
-    if (!current) throw new AppError('找不到工地')
-
-    // The gallery is limited to 200 rows. Never delete a partial photo set.
-    const photos = await this.listPhotoUploads(sid)
-    if (photos.length !== impact.photoCount) {
-      throw new AppError('無法完整確認案件照片，請改用結案封存或聯絡管理員')
-    }
-    const quotes = (await this.listQuotations()).filter(
-      (q) => q.projectId === sid && !q.deletedAt,
-    )
-    if (quotes.length !== impact.quoteCount) {
-      throw new AppError('案件報價已變更，請重新確認刪除影響')
-    }
-    for (const q of quotes) {
-      assertSameOrganization(actor.organizationId, q.organizationId)
-      assertCanSoftDeleteQuoteCase(permissionRoleOf(actor), q)
-    }
-    // Storage and database writes are not yet one transaction.
-    if (photos.length > 0) {
-      await this.deletePhotoUploads(photos.map((p) => p.id))
-    }
-
-    const label = deletedSiteFinanceLabel(current.name)
-    const { error: expenseUnlinkError } = await sb()
-      .from('expense_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (expenseUnlinkError) {
-      throw new AppError(
-        toUserMessage(expenseUnlinkError, '無法解除支出與工地關聯'),
-      )
-    }
-    const { error: receiptUnlinkError } = await sb()
-      .from('cash_receipt_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (receiptUnlinkError) {
-      throw new AppError(
-        toUserMessage(receiptUnlinkError, '無法解除收款與工地關聯'),
-      )
-    }
-
-    for (const q of quotes) {
-      await this.softDeleteQuotation(actor, q.id, '刪除工地案件')
-    }
-    // Always unlink — including quotes already soft-deleted earlier — or
-    // quotations_project_id_fkey (ON DELETE RESTRICT) blocks site delete.
-    const { error: unlinkError } = await sb()
-      .from('quotations')
-      .update({ project_id: null })
-      .eq('project_id', sid)
-    if (unlinkError) {
-      throw new AppError(
-        toUserMessage(unlinkError, '無法解除報價與工地關聯，請先處理報價後再刪'),
-      )
-    }
-
-    const { error: memberError } = await sb().from('site_members').delete().eq('site_id', sid)
-    if (memberError) {
-      throw new AppError(toUserMessage(memberError, '無法解除案件成員關聯'))
-    }
-
-    const { data: deletedSites, error } = await sb().from('sites').delete().eq('id', sid).select('id')
-    if (error) {
-      throw new AppError(
-        toUserMessage(
-          error,
-          '照片可能已刪除，但案件刪除失敗。請重試或改用結案封存。',
-        ),
-      )
-    }
-    if (deletedSites?.length !== 1 || deletedSites[0].id !== sid) {
-      throw new AppError('案件未確認刪除，請重新整理確認資料狀態')
-    }
-    await this.appendAuditLog(actor, {
-      action: 'site.delete',
-      targetType: 'site',
-      targetId: sid,
-      before: current,
-    })
+    const { data, error } = await sb().rpc('delete_site_atomic', { p_site_id: sid })
+    if (error) throw new AppError(toUserMessage(error, '無法刪除案件'))
+    if (data !== sid) throw new AppError('案件未確認刪除，請重新整理確認資料狀態')
   },
 
   async listRoleGroups(actor: AppUser) {

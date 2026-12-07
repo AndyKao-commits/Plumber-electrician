@@ -551,4 +551,43 @@ do $$ begin
  if found then raise exception 'supervisor deleted another uploader photo'; end if;
 end $$;
 
+-- Site deletion: only the guarded RPC may delete, and historical rows survive.
+reset role;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.sites(id,organization_id,name) values
+ ('c1100000-0000-4000-8000-000000000011','a1100000-0000-4000-8000-000000000001','CI rename site'),
+ ('c1100000-0000-4000-8000-000000000012','a1100000-0000-4000-8000-000000000001','CI empty site'),
+ ('c1100000-0000-4000-8000-000000000013','a1100000-0000-4000-8000-000000000002','CI outside site');
+insert into public.expense_reports(id,organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name)
+ values('f1100000-0000-4000-8000-000000000011','a1100000-0000-4000-8000-000000000001','c1100000-0000-4000-8000-000000000011','CI original snapshot','CI expense',50,'pending_review',auth.uid(),'CI owner');
+insert into public.quotations(id,organization_id,project_id,title,tax_mode,workflow_status,quote_number,created_by)
+ values('d1100000-0000-4000-8000-000000000011','a1100000-0000-4000-8000-000000000001','c1100000-0000-4000-8000-000000000011','CI draft','exclusive','editing','CI-DELETE-DRAFT',auth.uid());
+-- No unauthenticated access or direct table deletion.
+do $$ begin
+ if has_function_privilege('anon','public.delete_site_atomic(uuid)','execute') then raise exception 'anonymous delete RPC exposed'; end if;
+ if has_table_privilege('authenticated','public.sites','delete') then raise exception 'direct site delete still granted'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $$ begin
+ begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000012'); raise exception 'worker deleted site';
+ exception when insufficient_privilege then null; end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000003',true);
+do $$ begin
+ begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000012'); raise exception 'supervisor deleted site';
+ exception when insufficient_privilege then null; end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
+do $$ begin
+ begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000013'); raise exception 'cross org deleted';
+ exception when raise_exception then if sqlerrm not like '%找不到工地%' then raise; end if; end;
+ begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000001'); raise exception 'history deleted';
+ exception when raise_exception then if sqlerrm not like '%結案封存%' then raise; end if; end;
+ if public.delete_site_atomic('c1100000-0000-4000-8000-000000000011') is distinct from 'c1100000-0000-4000-8000-000000000011'::uuid then raise exception 'atomic delete failed'; end if;
+ if exists(select 1 from public.sites where id='c1100000-0000-4000-8000-000000000011') then raise exception 'site still present'; end if;
+ if not exists(select 1 from public.expense_reports where id='f1100000-0000-4000-8000-000000000011' and site_id is null and site_name='CI original snapshot（原案件已刪除）' and amount=50 and status='pending_review') then raise exception 'expense snapshot lost'; end if;
+ if not exists(select 1 from public.quotations where id='d1100000-0000-4000-8000-000000000011' and project_id is null and deleted_at is not null) then raise exception 'draft quote lost'; end if;
+ if not exists(select 1 from public.audit_logs where target_id='c1100000-0000-4000-8000-000000000011' and action='site.delete') then raise exception 'delete audit missing'; end if;
+end $$;
 rollback;
