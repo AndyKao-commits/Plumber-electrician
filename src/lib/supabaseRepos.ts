@@ -137,11 +137,9 @@ import {
   assertBossFinalize,
   assertCanCancelExpense,
   assertCanCancelReceipt,
-  assertCanConfirmReceipt,
   assertCanReviewExpense,
   assertExpenseItem,
   assertPositiveMoney,
-  nextSiteReceiptSequence,
 } from '@/domain/fieldFinance'
 import {
   assertAdvanceItem,
@@ -7139,60 +7137,15 @@ export const supabaseRepos = {
     },
   ): Promise<CashReceiptReport> {
     const id = requireUuid(input.id, '收款')
-    // Boss needs all site rows to compute sequence (not only own reports).
-    const { data: siteRows, error: listErr } = await sb()
-      .from('cash_receipt_reports')
-      .select(CASH_RECEIPT_SELECT)
-      .order('reported_at', { ascending: false })
-    if (listErr) throw new AppError(toUserMessage(listErr, '無法載入收款'))
-    const all = (siteRows ?? []).map((row) => mapCashReceiptRow(row))
-    const current = all.find((e) => e.id === id)
-    if (!current) throw new AppError('找不到收款回報')
-    assertBossFinalize({
-      actorRole: permissionRoleOf(actor),
-      actorId: actor.id,
-      reporterId: current.reportedBy,
+    if (!isBossLike(actor)) throw new AppError('僅管理員可確認收款')
+    const { data, error } = await sb().rpc('review_cash_receipt_atomic', {
+      p_id: id,
+      p_decision: input.decision,
+      p_note: input.note?.trim() || null,
     })
-    assertSameOrganization(actor.organizationId, current.organizationId)
-    assertCanConfirmReceipt(current.status)
-    const status =
-      input.decision === 'confirm'
-        ? 'confirmed'
-        : input.decision === 'return'
-          ? 'returned'
-          : 'cancelled'
-    const siteSequenceNo =
-      status === 'confirmed' && current.siteId
-        ? nextSiteReceiptSequence(all, current.siteId)
-        : current.siteSequenceNo ?? null
-    const { data, error } = await sb()
-      .from('cash_receipt_reports')
-      .update({
-        status,
-        site_sequence_no: siteSequenceNo,
-        confirmed_by: actor.id,
-        confirmed_at: new Date().toISOString(),
-        confirm_note: input.note?.trim() || null,
-      })
-      .eq('id', id)
-      .eq('organization_id', actor.organizationId)
-      .eq('status', current.status)
-      .select(CASH_RECEIPT_SELECT)
-      .single()
     if (error) throw new AppError(toUserMessage(error, '無法確認收款'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action:
-        input.decision === 'confirm'
-          ? 'receipt.confirm'
-          : input.decision === 'return'
-            ? 'receipt.return'
-            : 'receipt.cancel',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
+    const current = row
     if (input.decision === 'return' || input.decision === 'cancel') {
       const reason = input.note?.trim() || ''
       void safeNotify({

@@ -85,4 +85,30 @@ select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000005'
 do $$ begin
  if exists(select 1 from public.case_operating_costs where id='e1100000-0000-4000-8000-000000000001') then raise exception 'cross-org cost exposed'; end if;
 end $$;
+
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.cash_receipt_reports(id,organization_id,site_id,site_name,amount,status,reported_by,reported_by_name)
+values('f1100000-0000-4000-8000-000000000001',public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','CI site A',100,'pending_confirm',auth.uid(),'CI owner');
+do $$ begin
+ if (public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000001','confirm')).status <> 'confirmed' then raise exception 'owner self confirm failed'; end if;
+ begin
+ perform public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000001','confirm');
+ raise exception 'duplicate succeeded';
+ exception when raise_exception then if sqlerrm not like '%收款已處理%' then raise; end if;
+ end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
+insert into public.cash_receipt_reports(id,organization_id,site_id,site_name,amount,status,reported_by,reported_by_name)
+values('f1100000-0000-4000-8000-000000000002',public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','CI site A',200,'pending_confirm',auth.uid(),'CI manager');
+do $$ begin
+ if (public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000002','confirm')).site_sequence_no <> 2 then raise exception 'delegate sequence failed'; end if;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $$ begin
+ begin
+ perform public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000001','confirm');
+ raise exception 'worker succeeded';
+ exception when raise_exception then if sqlerrm not like '%僅管理員%' then raise; end if;
+ end;
+end $$;
 rollback;
