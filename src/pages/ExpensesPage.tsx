@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
 import { ReceiptSignatureSheet } from '@/components/ReceiptSignatureSheet'
@@ -9,7 +10,6 @@ import {
 import {
   RECEIPT_STATUS_LABELS,
   buildCashLedger,
-  computeCaseFinance,
   computeSiteReceiptProgress,
   filterCashLedger,
   pickAutoQuoteId,
@@ -100,12 +100,24 @@ export function ExpensesPage() {
   const [viewingSignatureName, setViewingSignatureName] = useState('')
   const [loadingSignatureId, setLoadingSignatureId] = useState<string | null>(null)
 
+  const [searchParams] = useSearchParams()
+  const pendingType = searchParams.get('pending')
+  const [entryForm, setEntryForm] = useState<'expense' | 'receipt' | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [filterMonth, setFilterMonth] = useState(currentMonth)
   const [filterKind, setFilterKind] = useState<LedgerEntryKind | 'all'>('all')
   /** Default: hide voided (cancelled) rows — they are not registered. */
   const [filterStatus, setFilterStatus] = useState<string>('active')
   const [filterSiteId, setFilterSiteId] = useState<string>('all')
   const [progressSiteId, setProgressSiteId] = useState('')
+  useEffect(() => {
+    if (pendingType !== 'expense' && pendingType !== 'receipt') return
+    setFilterMonth('')
+    setFilterKind(pendingType)
+    setFilterStatus(pendingType === 'expense' ? 'pending_review' : 'pending_confirm')
+    setFilterSiteId('all')
+    setDetailsOpen(true)
+  }, [pendingType])
 
   const receiptSelectedSite = receiptLocationChoice.startsWith('site:')
     ? receiptLocationChoice.slice(5)
@@ -176,34 +188,6 @@ export function ExpensesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to site/quote list
   }, [receiptSelectedSite, receiptIsMisc, siteQuotes.map((q) => q.id).join('|')])
 
-  const acceptedContract = useMemo(
-    () =>
-      (quotes ?? [])
-        .filter((q) => q.workflowStatus === 'accepted' && !q.deletedAt)
-        .reduce((s, q) => s + Number(q.amountAfterTax || 0), 0),
-    [quotes],
-  )
-
-  const summary = useMemo(
-    () =>
-      computeCaseFinance({
-        acceptedContractAmount: acceptedContract,
-        confirmedExpenseTotal: expenses
-          .filter((e) => e.status === 'confirmed')
-          .reduce((s, e) => s + e.amount, 0),
-        pendingExpenseTotal: expenses
-          .filter((e) => e.status === 'pending_review')
-          .reduce((s, e) => s + e.amount, 0),
-        confirmedReceiptTotal: receipts
-          .filter((e) => e.status === 'confirmed')
-          .reduce((s, e) => s + e.amount, 0),
-        pendingReceiptTotal: receipts
-          .filter((e) => e.status === 'pending_confirm')
-          .reduce((s, e) => s + e.amount, 0),
-      }),
-    [acceptedContract, expenses, receipts],
-  )
-
   const visibleExpenses = isBoss
     ? expenses
     : expenses.filter((e) => e.reportedBy === user?.id)
@@ -235,9 +219,19 @@ export function ExpensesPage() {
   )
 
   const ledgerSummary = useMemo(
-    () => summarizeLedger(ledgerFiltered),
-    [ledgerFiltered],
+    () => summarizeLedger(filterCashLedger(ledgerAll, { month: currentMonth(), status: 'confirmed' })),
+    [ledgerAll],
   )
+  const pendingExpenses = visibleExpenses.filter(e => e.status === 'pending_review')
+  const pendingReceipts = visibleReceipts.filter(r => r.status === 'pending_confirm')
+  function showPending(kind: LedgerEntryKind) {
+    setFilterMonth('')
+    setFilterKind(kind)
+    setFilterStatus(kind === 'expense' ? 'pending_review' : 'pending_confirm')
+    setFilterSiteId('all')
+    setDetailsOpen(true)
+    document.getElementById('finance-details')?.scrollIntoView({ block: 'start' })
+  }
 
   const categorySummary = useMemo(() => {
     const totals = new Map<string, number>()
@@ -362,14 +356,317 @@ export function ExpensesPage() {
   return (
     <div className="stack fade-up">
       <section className="panel stack">
-        <strong>收支簿</strong>
+        <strong>收支管理</strong>
+        <div className="grid-2">
+          <button type="button" className="btn btn-steel" aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>新增支出</button>
+          <button type="button" className="btn btn-steel" aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>新增收款</button>
+        </div>
+      </section>
+      <section className="panel stack" hidden={entryForm !== 'expense'} style={{ display: entryForm === 'expense' ? undefined : 'none' }}>
+        <strong>回報支出</strong>
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!selectedExpenseCategory) return
+            void (async () => {
+              const target = await resolveLocationTarget(
+                expenseLocationChoice,
+                expenseNewLocationName,
+              )
+              const resetForm = () => {
+                setAmount('')
+                setSpentOn(taipeiDateString())
+                setNote('')
+                setReceiptFiles([])
+                setExpenseCategoryId('')
+                setIsAdvanceExpense(false)
+                setExpenseLocationChoice('')
+                setExpenseNewLocationName('')
+              }
+
+              if (isAdvanceExpense) {
+                await createAdvance({
+                  siteId: target.siteId,
+                  temporaryLocationId: target.temporaryLocationId,
+                  misc: !target.siteId,
+                  locationText: target.locationText,
+                  item: selectedExpenseCategory.name,
+                  amount: Number(amount) || 0,
+                  note,
+                  receiptFiles,
+                })
+                resetForm()
+                return
+              }
+
+              await createExpense({
+                siteId: target.siteId,
+                temporaryLocationId: target.temporaryLocationId,
+                misc: false,
+                locationText: target.locationText,
+                item: selectedExpenseCategory.name,
+                expenseCategoryId: selectedExpenseCategory.id,
+                spentOn,
+                amount: Number(amount) || 0,
+                note,
+                receiptFiles,
+              })
+              resetForm()
+            })().catch((error) => window.alert((error as Error).message))
+          }}
+        >
+          <AccountingLocationPicker
+            sites={openSites}
+            temporaryLocations={temporaryLocations}
+            value={expenseLocationChoice}
+            onChange={setExpenseLocationChoice}
+            newLocationName={expenseNewLocationName}
+            onNewLocationNameChange={setExpenseNewLocationName}
+            disabled={isUpsertingTemporaryLocation}
+          />
+          <div className="expense-category-section stack">
+            <div>
+              <strong className="expense-category-title">選擇支出項目</strong>
+              <p className="muted expense-category-subtitle">
+                點一下分類卡片即可選擇。
+              </p>
+            </div>
+            <ExpenseCategoryPicker
+              categories={expenseCategories}
+              value={expenseCategoryId}
+              onChange={setExpenseCategoryId}
+              compact
+            />
+          </div>
+          <label className={`advance-toggle${isAdvanceExpense ? ' is-checked' : ''}`}>
+            <input
+              type="checkbox"
+              checked={isAdvanceExpense}
+              onChange={(e) => setIsAdvanceExpense(e.target.checked)}
+            />
+            <span className="advance-toggle-check" aria-hidden="true">✓</span>
+            <span>
+              <strong>這筆是我先代墊</strong>
+              <small>勾選後會登記到我的代墊，等待老闆核銷。</small>
+            </span>
+          </label>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="exp-date">支出日期</label>
+              <input
+                id="exp-date"
+                type="date"
+                value={spentOn}
+                onChange={(e) => setSpentOn(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="exp-amt">金額</label>
+              <input
+                id="exp-amt"
+                type="number"
+                min="1"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="exp-note">備註</label>
+            <input
+              id="exp-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="exp-receipts">收據／憑證照片</label>
+            <input
+              id="exp-receipts"
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) =>
+                setReceiptFiles(Array.from(e.target.files ?? []))
+              }
+            />
+          </div>
+          {isAdvanceExpense && createAdvanceError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(createAdvanceError as Error).message}
+            </p>
+          ) : !isAdvanceExpense && createExpenseError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(createExpenseError as Error).message}
+            </p>
+          ) : null}
+          <button
+            className="btn btn-steel"
+            type="submit"
+            disabled={(isAdvanceExpense ? isCreatingAdvance : isCreatingExpense) || !selectedExpenseCategory}
+          >
+            {isAdvanceExpense
+              ? isCreatingAdvance
+                ? '登記中…'
+                : '登記代墊'
+              : isCreatingExpense
+                ? '送出中…'
+                : '送出待審核'}
+          </button>
+        </form>
+      </section>
+
+      <section className="panel stack" hidden={entryForm !== 'receipt'} style={{ display: entryForm === 'receipt' ? undefined : 'none' }}>
+        <strong>回報收款</strong>
         <p className="muted" style={{ margin: 0 }}>
-          預設本月、不含已取消。合計只計「已確認」。退回＝請改再送；取消＝作廢不計入。
+          填金額與日期即可；不一定要有報價。單一已接受報價會自動帶入。
         </p>
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void (async () => {
+              const target = await resolveLocationTarget(
+                receiptLocationChoice,
+                receiptNewLocationName,
+              )
+              await createReceipt({
+                siteId: target.siteId,
+                temporaryLocationId: target.temporaryLocationId,
+                misc: !target.siteId,
+                locationText: target.locationText,
+                amount: Number(receiptAmount) || 0,
+                sourceNote,
+                receivedOn,
+                quotationId: target.siteId ? quotationId || null : null,
+                proofFiles,
+              })
+              setReceiptAmount('')
+              setSourceNote('')
+              setReceivedOn(taipeiDateString())
+              setProofFiles([])
+              if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
+              setSignaturePreviewUrl(null)
+              setReceiptLocationChoice('')
+              setReceiptNewLocationName('')
+            })().catch((error) => window.alert((error as Error).message))
+          }}
+        >
+          <AccountingLocationPicker
+            sites={openSites}
+            temporaryLocations={temporaryLocations}
+            value={receiptLocationChoice}
+            onChange={setReceiptLocationChoice}
+            newLocationName={receiptNewLocationName}
+            onNewLocationNameChange={setReceiptNewLocationName}
+            disabled={isUpsertingTemporaryLocation}
+          />
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="rc-on">收款日期</label>
+              <input
+                id="rc-on"
+                type="date"
+                value={receivedOn}
+                onChange={(e) => setReceivedOn(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="rc-amt">收到金額</label>
+              <input
+                id="rc-amt"
+                type="number"
+                min="1"
+                value={receiptAmount}
+                onChange={(e) => setReceiptAmount(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+          {!receiptIsMisc ? (
+            <div className="field">
+              <label htmlFor="rc-quote">關聯報價（選填）</label>
+              <select
+                id="rc-quote"
+                value={quotationId}
+                onChange={(e) => setQuotationId(e.target.value)}
+              >
+                <option value="">不關聯（可後補）</option>
+                {siteQuotes.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.quoteNumber} · {q.title} · NT$
+                    {Number(q.amountAfterTax || 0).toLocaleString()}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <div className="field">
+            <label htmlFor="rc-src">備註（口頭約定等）</label>
+            <input
+              id="rc-src"
+              value={sourceNote}
+              onChange={(e) => setSourceNote(e.target.value)}
+              placeholder="例如：先收三萬"
+            />
+          </div>
+          <div className="field">
+            <label>簽收</label>
+            <button
+              type="button"
+              className={`signature-trigger${proofFiles.length > 0 ? ' is-signed' : ''}`}
+              onClick={() => setSignatureOpen(true)}
+            >
+              <span>
+                <strong>{proofFiles.length > 0 ? '已完成簽收' : '點選開啟簽名'}</strong>
+                <small>
+                  {proofFiles.length > 0
+                    ? '可點擊重新簽名'
+                    : '簽名確認後會回到此頁，再送出待確認'}
+                </small>
+              </span>
+              <span className="signature-trigger-status">
+                {proofFiles.length > 0 ? '✓' : '✍'}
+              </span>
+            </button>
+            {signaturePreviewUrl ? (
+              <div className="signature-preview">
+                <img src={signaturePreviewUrl} alt="簽收預覽" />
+              </div>
+            ) : null}
+          </div>
+          {upsertTemporaryLocationError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(upsertTemporaryLocationError as Error).message}
+            </p>
+          ) : null}
+          {createReceiptError ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {(createReceiptError as Error).message}
+            </p>
+          ) : null}
+          <button
+            className="btn btn-steel"
+            type="submit"
+            disabled={isCreatingReceipt || isUpsertingTemporaryLocation}
+          >
+            {isCreatingReceipt ? '送出中…' : '送出待確認'}
+          </button>
+        </form>
       </section>
 
       <section className="panel stack">
-        <strong>期間摘要</strong>
+        <strong>待處理事項（全部期間）</strong>
+        <button type="button" className="btn btn-ghost" onClick={() => showPending('expense')}>待審核支出 · {pendingExpenses.length} 筆</button>
+        <button type="button" className="btn btn-ghost" onClick={() => showPending('receipt')}>待確認收款 · {pendingReceipts.length} 筆</button>
+        <button type="button" className="btn btn-ghost" onClick={() => document.getElementById('finance-advances')?.scrollIntoView({ block: 'start' })}>待核銷代墊 · {openAdvances.length} 筆</button>
+      </section>
+      <section className="panel stack">
+        <strong>本月已確認收支</strong>
         <div className="grid-2">
           <div className="site-link">
             <p>支出合計（已確認）</p>
@@ -384,49 +681,198 @@ export function ExpensesPage() {
             <h3>NT${ledgerSummary.net.toLocaleString()}</h3>
           </div>
           <div className="site-link">
-            <p>筆數（不含作廢）</p>
+            <p>已確認筆數</p>
             <h3>{ledgerSummary.count}</h3>
           </div>
         </div>
-        <div className="grid-2">
-          <div className="site-link">
-            <p>組織已確認／待審支出</p>
-            <h3>
-              {summary.confirmedExpenseTotal.toLocaleString()} /{' '}
-              {summary.pendingExpenseTotal.toLocaleString()}
-            </h3>
-          </div>
-          <div className="site-link">
-            <p>組織已確認／待確認收款</p>
-            <h3>
-              {summary.confirmedReceiptTotal.toLocaleString()} /{' '}
-              {summary.pendingReceiptTotal.toLocaleString()}
-            </h3>
-          </div>
-        </div>
       </section>
 
-      <section className="panel stack">
-        <strong>支出分類統計</strong>
-        <p className="muted" style={{ margin: 0 }}>
-          只計已確認支出，依目前月份與工地篩選彙總。
-        </p>
-        {categorySummary.length === 0 ? (
-          <div className="empty">目前篩選沒有已確認支出</div>
+      <section id="finance-advances" className="panel stack">
+        <strong>{isBoss ? '代墊核銷' : '我的代墊'}</strong>
+        {advances.length === 0 ? (
+          <div className="empty">尚無代墊紀錄</div>
         ) : (
-          <div className="grid-2">
-            {categorySummary.map((row) => (
-              <div className="site-link" key={row.name}>
+          <>
+            {isBoss && openAdvances.length > 0 ? (
+              <div className="stack" style={{ gap: 8 }}>
                 <p style={{ margin: 0 }}>
-                  {row.icon ? `${row.icon} ` : ''}{row.name}
+                  已選 {selectedAdvanceIds.length} 筆 · 合計 NT$
+                  {selectedTotal.toLocaleString()}
                 </p>
-                <h3>NT${row.total.toLocaleString()}</h3>
+                <div className="field">
+                  <label htmlFor="settle-note">核銷備註</label>
+                  <input
+                    id="settle-note"
+                    value={settleNote}
+                    onChange={(e) => setSettleNote(e.target.value)}
+                  />
+                </div>
+                {settleAdvancesError ? (
+                  <p style={{ color: 'var(--danger)', margin: 0 }}>
+                    {(settleAdvancesError as Error).message}
+                  </p>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-steel"
+                  disabled={
+                    isSettlingAdvances || selectedAdvanceIds.length === 0
+                  }
+                  onClick={() =>
+                    void settleAdvances({
+                      advanceIds: selectedAdvanceIds,
+                      note: settleNote || null,
+                    }).then(() => {
+                      setSelectedAdvanceIds([])
+                      setSettleNote('')
+                    })
+                  }
+                >
+                  {isSettlingAdvances
+                    ? '核銷中…'
+                    : `核銷選取（轉成支出 NT$${selectedTotal.toLocaleString()}）`}
+                </button>
+              </div>
+            ) : null}
+            {advances.map((a) => (
+              <div key={a.id} className="site-link stack">
+                <div className="row between" style={{ alignItems: 'flex-start' }}>
+                  <div className="stack" style={{ gap: 4 }}>
+                    {isBoss && a.status === 'open' ? (
+                      <label
+                        className="row"
+                        style={{ gap: 8, alignItems: 'center' }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedAdvanceIds.includes(a.id)}
+                          onChange={() => toggleAdvance(a.id)}
+                        />
+                        <strong>
+                          {a.employeeName} · {a.item} · NT$
+                          {a.amount.toLocaleString()}
+                        </strong>
+                      </label>
+                    ) : (
+                      <strong>
+                        {a.employeeName} · {a.item} · NT$
+                        {a.amount.toLocaleString()}
+                      </strong>
+                    )}
+                    <p style={{ margin: 0 }}>
+                      {a.siteId ? a.siteName : '未指定工地'}
+                      {a.locationText ? `（${a.locationText}）` : ''} ·{' '}
+                      {formatTaipei(a.reportedAt, 'MM/dd HH:mm')}
+                      {a.note ? ` · ${a.note}` : ''}
+                    </p>
+                  </div>
+                  <span className="badge">{ADVANCE_STATUS_LABELS[a.status]}</span>
+                </div>
+                {isBoss && a.status !== 'cancelled' ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          `確定刪除代墊「${a.item}」NT$${a.amount.toLocaleString()}？`,
+                        )
+                      ) {
+                        return
+                      }
+                      void cancelAdvance({ id: a.id })
+                    }}
+                  >
+                    刪除代墊
+                  </button>
+                ) : null}
               </div>
             ))}
-          </div>
+          </>
         )}
       </section>
 
+      {progressSite ? (
+        <section className="panel stack">
+          <strong>工地收款進度</strong>
+          <div className="field">
+            <label htmlFor="prog-site">工地</label>
+            <select
+              id="prog-site"
+              value={progressSite}
+              onChange={(e) => setProgressSiteId(e.target.value)}
+            >
+              {sites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {siteProgress ? (
+            <div className="grid-2">
+              <div className="site-link">
+                <p>累計已收（已確認）</p>
+                <h3>NT${siteProgress.confirmedTotal.toLocaleString()}</h3>
+              </div>
+              <div className="site-link">
+                <p>待確認</p>
+                <h3>NT${siteProgress.pendingTotal.toLocaleString()}</h3>
+              </div>
+              {siteProgress.contractAmount > 0 ? (
+                <>
+                  <div className="site-link">
+                    <p>合約總額</p>
+                    <h3>NT${siteProgress.contractAmount.toLocaleString()}</h3>
+                  </div>
+                  <div className="site-link">
+                    <p>
+                      尚欠／進度
+                      {siteProgress.overReceived ? '（超收）' : ''}
+                    </p>
+                    <h3>
+                      NT$
+                      {(siteProgress.remaining ?? 0).toLocaleString()} ·{' '}
+                      {siteProgress.progressPct ?? 0}%
+                    </h3>
+                  </div>
+                </>
+              ) : (
+                <div className="site-link">
+                  <p>合約</p>
+                  <h3>尚未有已接受報價</h3>
+                </div>
+              )}
+            </div>
+          ) : null}
+          <p className="muted" style={{ margin: 0 }}>
+            下一次確認將為第 {siteProgress?.nextSequence ?? 1} 次（以工地連續編號）
+          </p>
+          {siteReceiptRows.length === 0 ? (
+            <div className="empty">此工地尚無收款</div>
+          ) : (
+            siteReceiptRows.map((r) => (
+              <div key={r.id} className="site-link">
+                <strong>
+                  {r.siteSequenceNo != null
+                    ? `第 ${r.siteSequenceNo} 次`
+                    : '待確認'}{' '}
+                  · NT${r.amount.toLocaleString()} ·{' '}
+                  {RECEIPT_STATUS_LABELS[r.status]}
+                </strong>
+                <p style={{ margin: 0 }}>
+                  {r.receivedOn} · {r.reportedByName}
+                  {r.sourceNote ? ` · ${r.sourceNote}` : ''}
+                </p>
+              </div>
+            ))
+          )}
+        </section>
+      ) : null}
+
+      <details id="finance-details" className="panel" open={detailsOpen} onToggle={e => setDetailsOpen(e.currentTarget.open)}>
+        <summary>收支明細、分類統計與匯出</summary>
+        <div className="stack" style={{ marginTop: 16 }}>
       <section className="panel stack">
         <strong>篩選／匯出</strong>
         <div className="grid-2">
@@ -724,486 +1170,29 @@ export function ExpensesPage() {
         )}
       </section>
 
-      {progressSite ? (
-        <section className="panel stack">
-          <strong>工地收款進度</strong>
-          <div className="field">
-            <label htmlFor="prog-site">工地</label>
-            <select
-              id="prog-site"
-              value={progressSite}
-              onChange={(e) => setProgressSiteId(e.target.value)}
-            >
-              {sites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          {siteProgress ? (
-            <div className="grid-2">
-              <div className="site-link">
-                <p>累計已收（已確認）</p>
-                <h3>NT${siteProgress.confirmedTotal.toLocaleString()}</h3>
-              </div>
-              <div className="site-link">
-                <p>待確認</p>
-                <h3>NT${siteProgress.pendingTotal.toLocaleString()}</h3>
-              </div>
-              {siteProgress.contractAmount > 0 ? (
-                <>
-                  <div className="site-link">
-                    <p>合約總額</p>
-                    <h3>NT${siteProgress.contractAmount.toLocaleString()}</h3>
-                  </div>
-                  <div className="site-link">
-                    <p>
-                      尚欠／進度
-                      {siteProgress.overReceived ? '（超收）' : ''}
-                    </p>
-                    <h3>
-                      NT$
-                      {(siteProgress.remaining ?? 0).toLocaleString()} ·{' '}
-                      {siteProgress.progressPct ?? 0}%
-                    </h3>
-                  </div>
-                </>
-              ) : (
-                <div className="site-link">
-                  <p>合約</p>
-                  <h3>尚未有已接受報價</h3>
-                </div>
-              )}
-            </div>
-          ) : null}
-          <p className="muted" style={{ margin: 0 }}>
-            下一次確認將為第 {siteProgress?.nextSequence ?? 1} 次（以工地連續編號）
-          </p>
-          {siteReceiptRows.length === 0 ? (
-            <div className="empty">此工地尚無收款</div>
-          ) : (
-            siteReceiptRows.map((r) => (
-              <div key={r.id} className="site-link">
-                <strong>
-                  {r.siteSequenceNo != null
-                    ? `第 ${r.siteSequenceNo} 次`
-                    : '待確認'}{' '}
-                  · NT${r.amount.toLocaleString()} ·{' '}
-                  {RECEIPT_STATUS_LABELS[r.status]}
-                </strong>
-                <p style={{ margin: 0 }}>
-                  {r.receivedOn} · {r.reportedByName}
-                  {r.sourceNote ? ` · ${r.sourceNote}` : ''}
-                </p>
-              </div>
-            ))
-          )}
-        </section>
-      ) : null}
-
       <section className="panel stack">
-        <strong>回報支出</strong>
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!selectedExpenseCategory) return
-            void (async () => {
-              const target = await resolveLocationTarget(
-                expenseLocationChoice,
-                expenseNewLocationName,
-              )
-              const resetForm = () => {
-                setAmount('')
-                setSpentOn(taipeiDateString())
-                setNote('')
-                setReceiptFiles([])
-                setExpenseCategoryId('')
-                setIsAdvanceExpense(false)
-                setExpenseLocationChoice('')
-                setExpenseNewLocationName('')
-              }
-
-              if (isAdvanceExpense) {
-                await createAdvance({
-                  siteId: target.siteId,
-                  temporaryLocationId: target.temporaryLocationId,
-                  misc: !target.siteId,
-                  locationText: target.locationText,
-                  item: selectedExpenseCategory.name,
-                  amount: Number(amount) || 0,
-                  note,
-                  receiptFiles,
-                })
-                resetForm()
-                return
-              }
-
-              await createExpense({
-                siteId: target.siteId,
-                temporaryLocationId: target.temporaryLocationId,
-                misc: false,
-                locationText: target.locationText,
-                item: selectedExpenseCategory.name,
-                expenseCategoryId: selectedExpenseCategory.id,
-                spentOn,
-                amount: Number(amount) || 0,
-                note,
-                receiptFiles,
-              })
-              resetForm()
-            })().catch((error) => window.alert((error as Error).message))
-          }}
-        >
-          <AccountingLocationPicker
-            sites={openSites}
-            temporaryLocations={temporaryLocations}
-            value={expenseLocationChoice}
-            onChange={setExpenseLocationChoice}
-            newLocationName={expenseNewLocationName}
-            onNewLocationNameChange={setExpenseNewLocationName}
-            disabled={isUpsertingTemporaryLocation}
-          />
-          <div className="expense-category-section stack">
-            <div>
-              <strong className="expense-category-title">選擇支出項目</strong>
-              <p className="muted expense-category-subtitle">
-                點一下分類卡片即可選擇。
-              </p>
-            </div>
-            <ExpenseCategoryPicker
-              categories={expenseCategories}
-              value={expenseCategoryId}
-              onChange={setExpenseCategoryId}
-              compact
-            />
-          </div>
-          <label className={`advance-toggle${isAdvanceExpense ? ' is-checked' : ''}`}>
-            <input
-              type="checkbox"
-              checked={isAdvanceExpense}
-              onChange={(e) => setIsAdvanceExpense(e.target.checked)}
-            />
-            <span className="advance-toggle-check" aria-hidden="true">✓</span>
-            <span>
-              <strong>這筆是我先代墊</strong>
-              <small>勾選後會登記到我的代墊，等待老闆核銷。</small>
-            </span>
-          </label>
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="exp-date">支出日期</label>
-              <input
-                id="exp-date"
-                type="date"
-                value={spentOn}
-                onChange={(e) => setSpentOn(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="exp-amt">金額</label>
-              <input
-                id="exp-amt"
-                type="number"
-                min="1"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="exp-note">備註</label>
-            <input
-              id="exp-note"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="exp-receipts">收據／憑證照片</label>
-            <input
-              id="exp-receipts"
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={(e) =>
-                setReceiptFiles(Array.from(e.target.files ?? []))
-              }
-            />
-          </div>
-          {isAdvanceExpense && createAdvanceError ? (
-            <p style={{ color: 'var(--danger)', margin: 0 }}>
-              {(createAdvanceError as Error).message}
-            </p>
-          ) : !isAdvanceExpense && createExpenseError ? (
-            <p style={{ color: 'var(--danger)', margin: 0 }}>
-              {(createExpenseError as Error).message}
-            </p>
-          ) : null}
-          <button
-            className="btn btn-steel"
-            type="submit"
-            disabled={(isAdvanceExpense ? isCreatingAdvance : isCreatingExpense) || !selectedExpenseCategory}
-          >
-            {isAdvanceExpense
-              ? isCreatingAdvance
-                ? '登記中…'
-                : '登記代墊'
-              : isCreatingExpense
-                ? '送出中…'
-                : '送出待審核'}
-          </button>
-        </form>
-      </section>
-
-      <section className="panel stack">
-        <strong>回報收款</strong>
+        <strong>支出分類統計</strong>
         <p className="muted" style={{ margin: 0 }}>
-          填金額與日期即可；不一定要有報價。單一已接受報價會自動帶入。
+          只計已確認支出，依目前月份與工地篩選彙總。
         </p>
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void (async () => {
-              const target = await resolveLocationTarget(
-                receiptLocationChoice,
-                receiptNewLocationName,
-              )
-              await createReceipt({
-                siteId: target.siteId,
-                temporaryLocationId: target.temporaryLocationId,
-                misc: !target.siteId,
-                locationText: target.locationText,
-                amount: Number(receiptAmount) || 0,
-                sourceNote,
-                receivedOn,
-                quotationId: target.siteId ? quotationId || null : null,
-                proofFiles,
-              })
-              setReceiptAmount('')
-              setSourceNote('')
-              setReceivedOn(taipeiDateString())
-              setProofFiles([])
-              if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
-              setSignaturePreviewUrl(null)
-              setReceiptLocationChoice('')
-              setReceiptNewLocationName('')
-            })().catch((error) => window.alert((error as Error).message))
-          }}
-        >
-          <AccountingLocationPicker
-            sites={openSites}
-            temporaryLocations={temporaryLocations}
-            value={receiptLocationChoice}
-            onChange={setReceiptLocationChoice}
-            newLocationName={receiptNewLocationName}
-            onNewLocationNameChange={setReceiptNewLocationName}
-            disabled={isUpsertingTemporaryLocation}
-          />
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="rc-on">收款日期</label>
-              <input
-                id="rc-on"
-                type="date"
-                value={receivedOn}
-                onChange={(e) => setReceivedOn(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="rc-amt">收到金額</label>
-              <input
-                id="rc-amt"
-                type="number"
-                min="1"
-                value={receiptAmount}
-                onChange={(e) => setReceiptAmount(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-          {!receiptIsMisc ? (
-            <div className="field">
-              <label htmlFor="rc-quote">關聯報價（選填）</label>
-              <select
-                id="rc-quote"
-                value={quotationId}
-                onChange={(e) => setQuotationId(e.target.value)}
-              >
-                <option value="">不關聯（可後補）</option>
-                {siteQuotes.map((q) => (
-                  <option key={q.id} value={q.id}>
-                    {q.quoteNumber} · {q.title} · NT$
-                    {Number(q.amountAfterTax || 0).toLocaleString()}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-          <div className="field">
-            <label htmlFor="rc-src">備註（口頭約定等）</label>
-            <input
-              id="rc-src"
-              value={sourceNote}
-              onChange={(e) => setSourceNote(e.target.value)}
-              placeholder="例如：先收三萬"
-            />
-          </div>
-          <div className="field">
-            <label>簽收</label>
-            <button
-              type="button"
-              className={`signature-trigger${proofFiles.length > 0 ? ' is-signed' : ''}`}
-              onClick={() => setSignatureOpen(true)}
-            >
-              <span>
-                <strong>{proofFiles.length > 0 ? '已完成簽收' : '點選開啟簽名'}</strong>
-                <small>
-                  {proofFiles.length > 0
-                    ? '可點擊重新簽名'
-                    : '簽名確認後會回到此頁，再送出待確認'}
-                </small>
-              </span>
-              <span className="signature-trigger-status">
-                {proofFiles.length > 0 ? '✓' : '✍'}
-              </span>
-            </button>
-            {signaturePreviewUrl ? (
-              <div className="signature-preview">
-                <img src={signaturePreviewUrl} alt="簽收預覽" />
-              </div>
-            ) : null}
-          </div>
-          {upsertTemporaryLocationError ? (
-            <p style={{ color: 'var(--danger)', margin: 0 }}>
-              {(upsertTemporaryLocationError as Error).message}
-            </p>
-          ) : null}
-          {createReceiptError ? (
-            <p style={{ color: 'var(--danger)', margin: 0 }}>
-              {(createReceiptError as Error).message}
-            </p>
-          ) : null}
-          <button
-            className="btn btn-steel"
-            type="submit"
-            disabled={isCreatingReceipt || isUpsertingTemporaryLocation}
-          >
-            {isCreatingReceipt ? '送出中…' : '送出待確認'}
-          </button>
-        </form>
-      </section>
-
-      <section className="panel stack">
-        <strong>{isBoss ? '代墊核銷' : '我的代墊'}</strong>
-        {advances.length === 0 ? (
-          <div className="empty">尚無代墊紀錄</div>
+        {categorySummary.length === 0 ? (
+          <div className="empty">目前篩選沒有已確認支出</div>
         ) : (
-          <>
-            {isBoss && openAdvances.length > 0 ? (
-              <div className="stack" style={{ gap: 8 }}>
+          <div className="grid-2">
+            {categorySummary.map((row) => (
+              <div className="site-link" key={row.name}>
                 <p style={{ margin: 0 }}>
-                  已選 {selectedAdvanceIds.length} 筆 · 合計 NT$
-                  {selectedTotal.toLocaleString()}
+                  {row.icon ? `${row.icon} ` : ''}{row.name}
                 </p>
-                <div className="field">
-                  <label htmlFor="settle-note">核銷備註</label>
-                  <input
-                    id="settle-note"
-                    value={settleNote}
-                    onChange={(e) => setSettleNote(e.target.value)}
-                  />
-                </div>
-                {settleAdvancesError ? (
-                  <p style={{ color: 'var(--danger)', margin: 0 }}>
-                    {(settleAdvancesError as Error).message}
-                  </p>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn btn-steel"
-                  disabled={
-                    isSettlingAdvances || selectedAdvanceIds.length === 0
-                  }
-                  onClick={() =>
-                    void settleAdvances({
-                      advanceIds: selectedAdvanceIds,
-                      note: settleNote || null,
-                    }).then(() => {
-                      setSelectedAdvanceIds([])
-                      setSettleNote('')
-                    })
-                  }
-                >
-                  {isSettlingAdvances
-                    ? '核銷中…'
-                    : `核銷選取（轉成支出 NT$${selectedTotal.toLocaleString()}）`}
-                </button>
-              </div>
-            ) : null}
-            {advances.map((a) => (
-              <div key={a.id} className="site-link stack">
-                <div className="row between" style={{ alignItems: 'flex-start' }}>
-                  <div className="stack" style={{ gap: 4 }}>
-                    {isBoss && a.status === 'open' ? (
-                      <label
-                        className="row"
-                        style={{ gap: 8, alignItems: 'center' }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedAdvanceIds.includes(a.id)}
-                          onChange={() => toggleAdvance(a.id)}
-                        />
-                        <strong>
-                          {a.employeeName} · {a.item} · NT$
-                          {a.amount.toLocaleString()}
-                        </strong>
-                      </label>
-                    ) : (
-                      <strong>
-                        {a.employeeName} · {a.item} · NT$
-                        {a.amount.toLocaleString()}
-                      </strong>
-                    )}
-                    <p style={{ margin: 0 }}>
-                      {a.siteId ? a.siteName : '未指定工地'}
-                      {a.locationText ? `（${a.locationText}）` : ''} ·{' '}
-                      {formatTaipei(a.reportedAt, 'MM/dd HH:mm')}
-                      {a.note ? ` · ${a.note}` : ''}
-                    </p>
-                  </div>
-                  <span className="badge">{ADVANCE_STATUS_LABELS[a.status]}</span>
-                </div>
-                {isBoss && a.status !== 'cancelled' ? (
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          `確定刪除代墊「${a.item}」NT$${a.amount.toLocaleString()}？`,
-                        )
-                      ) {
-                        return
-                      }
-                      void cancelAdvance({ id: a.id })
-                    }}
-                  >
-                    刪除代墊
-                  </button>
-                ) : null}
+                <h3>NT${row.total.toLocaleString()}</h3>
               </div>
             ))}
-          </>
+          </div>
         )}
       </section>
 
+        </div>
+      </details>
       {viewingSignatureUrl ? (
         <div className="signature-viewer-backdrop" role="presentation">
           <section

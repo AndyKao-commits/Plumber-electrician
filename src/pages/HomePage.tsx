@@ -149,11 +149,11 @@ export function HomePage() {
         <section className="panel stack">
           <strong>今天要處理</strong>
           <div className="grid-2">
-            <Link className="site-link" to="/expenses">
+            <Link className="site-link" to="/expenses?pending=expense">
               <p>待審核支出</p>
               <h3>{pendingExpenses.length}</h3>
             </Link>
-            <Link className="site-link" to="/expenses">
+            <Link className="site-link" to="/expenses?pending=receipt">
               <p>待確認收款</p>
               <h3>{pendingReceipts.length}</h3>
             </Link>
