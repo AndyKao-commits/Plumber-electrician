@@ -849,6 +849,7 @@ export function QuoteDetailPage() {
         billingDocuments={billingDocuments}
         payments={payments}
         receiptPaymentReady={receiptPaymentReady}
+        linkedFieldReceipts={fieldReceipts.filter((receipt) => receipt.quotationId === quote.id && receipt.status === 'confirmed' && receiptPaymentLinks.some((link) => link.receiptId === receipt.id)).length}
         unlinkedFieldReceipts={fieldReceipts.filter((receipt) => receipt.quotationId === quote.id && receipt.status === 'confirmed' && !receiptPaymentLinks.some((link) => link.receiptId === receipt.id)).length}
         allocations={paymentAllocations}
         advances={advances}
