@@ -198,6 +198,7 @@ import type {
   CustomerContact,
   CustomerCreditNote,
   CustomerPayment,
+  ReceiptPaymentLink,
   CustomerRefund,
   CustomerSiteLink,
   OperatingCostKind,
@@ -4021,6 +4022,56 @@ export const supabaseRepos = {
       .update({ status: 'billed' })
       .eq('id', milestone.id)
     return mapBillingDocumentRow(data as Record<string, unknown>)
+  },
+
+  async listReceiptPaymentLinks(actor: AppUser): Promise<ReceiptPaymentLink[]> {
+    if (!isBossLike(actor)) return []
+    const { data, error } = await sb()
+      .from('receipt_payment_links')
+      .select('receipt_id, payment_id, organization_id, linked_by, linked_at')
+      .eq('organization_id', actor.organizationId)
+    if (error) throw new AppError(toUserMessage(error, '無法載入收款帳務關聯'))
+    return (data ?? []).map((row) => ({
+      receiptId: String(row.receipt_id),
+      paymentId: String(row.payment_id),
+      organizationId: String(row.organization_id),
+      linkedBy: String(row.linked_by),
+      linkedAt: String(row.linked_at),
+    }))
+  },
+
+  async linkReceiptPayment(
+    actor: AppUser,
+    input: { receiptId: string; paymentId?: string | null; method?: PaymentMethod },
+  ): Promise<ReceiptPaymentLink> {
+    if (!isBossLike(actor)) throw new AppError('僅管理員可整合收款')
+    const { data, error } = await sb().rpc('link_receipt_payment', {
+      p_receipt: requireUuid(input.receiptId, '現場收款'),
+      p_payment: input.paymentId ? requireUuid(input.paymentId, '帳務收款') : null,
+      p_method: input.method ?? 'other',
+    })
+    if (error || !data) throw new AppError(toUserMessage(error, '無法建立收款帳務關聯'))
+    return {
+      receiptId: String(data.receipt_id),
+      paymentId: String(data.payment_id),
+      organizationId: String(data.organization_id),
+      linkedBy: String(data.linked_by),
+      linkedAt: String(data.linked_at),
+    }
+  },
+
+  async voidLinkedReceiptPayment(
+    actor: AppUser,
+    receiptId: string,
+    reason: string,
+  ): Promise<void> {
+    if (!isBossLike(actor)) throw new AppError('僅管理員可作廢關聯收款')
+    if (!reason.trim()) throw new AppError('請填寫作廢原因')
+    const { error } = await sb().rpc('void_linked_receipt_payment', {
+      p_receipt: requireUuid(receiptId, '現場收款'),
+      p_reason: reason.trim(),
+    })
+    if (error) throw new AppError(toUserMessage(error, '無法作廢關聯收款'))
   },
 
   async listCustomerPayments(quotationId: string): Promise<CustomerPayment[]> {
