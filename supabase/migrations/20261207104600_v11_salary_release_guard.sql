@@ -23,7 +23,7 @@ begin
  insert into public.audit_logs(organization_id,action,actor_id,target_type,target_id,after_json,result)
  values(org,'salary_statement.confirm',auth.uid(),'salary_statement',result.id::text,jsonb_build_object('version',result.version)::text,'ok');
  return result;
-end $;
+end $$;
 create or replace function public.release_salary_statement(p_id uuid)
 returns public.salary_statements language plpgsql security definer set search_path=public,pg_temp as $$
 declare result public.salary_statements; latest public.salary_statements;
