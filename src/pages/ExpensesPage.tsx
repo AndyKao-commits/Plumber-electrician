@@ -33,6 +33,7 @@ import {
 } from '@/lib/cashLedgerExport'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
+import { supabaseRepos } from '@/lib/supabaseRepos'
 
 function currentMonth(): string {
   return taipeiDateString().slice(0, 7)
