@@ -146,7 +146,6 @@ import {
   assertAdvanceItem,
   assertCanCancelAdvance,
   assertCanSettleAdvances,
-  buildSettleExpenseItem,
 } from '@/domain/employeeAdvances'
 import {
   assertBossSalaryAction,
@@ -6990,90 +6989,23 @@ export const supabaseRepos = {
   async batchSettleEmployeeAdvances(
     actor: AppUser,
     input: { advanceIds: string[]; note?: string | null },
-  ): Promise<{ expense: ExpenseReport; advances: EmployeeAdvance[] }> {
-    assertCanSettleAdvances({
-      actorRole: permissionRoleOf(actor),
-      selectedIds: input.advanceIds,
+  ): Promise<{ expense: ExpenseReport; expenses: ExpenseReport[]; advances: EmployeeAdvance[] }> {
+    assertCanSettleAdvances({ actorRole: permissionRoleOf(actor), selectedIds: input.advanceIds })
+    const ids = input.advanceIds.map(id => requireUuid(id, '代墊'))
+    const { data, error } = await sb().rpc('settle_employee_advances_atomic', {
+      p_ids: ids, p_note: input.note?.trim() || null,
     })
-    const ids = input.advanceIds.map((id) => requireUuid(id, '代墊'))
-    const all = await this.listEmployeeAdvances(actor)
-    const selected = all.filter((a) => ids.includes(a.id) && a.status === 'open')
-    if (selected.length === 0) throw new AppError('沒有可核銷的代墊')
-    const total = selected.reduce((s, a) => s + a.amount, 0)
-    const names = [...new Set(selected.map((a) => a.employeeName))].join('、')
-    const now = new Date().toISOString()
-    const { data: expData, error: expError } = await sb()
-      .from('expense_reports')
-      .insert({
-        site_id: null,
-        site_name: '代墊核銷',
-        location_text: null,
-        item: buildSettleExpenseItem(selected.length),
-        amount: total,
-        note:
-          input.note?.trim() ||
-          `核銷 ${selected.length} 筆代墊（${names}）`,
-        receipt_photo_path: null,
-        status: 'confirmed',
-        reported_by: actor.id,
-        reported_by_name: actor.name,
-        reviewed_by: actor.id,
-        reviewed_at: now,
-        review_note: '代墊批量核銷',
-      })
-      .select(
-        'id, organization_id, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
-      )
-      .single()
-    if (expError) {
-      throw new AppError(toUserMessage(expError, '無法建立核銷支出'))
-    }
-    const expense: ExpenseReport = {
-      id: String(expData.id),
-      organizationId: String(expData.organization_id),
-      siteId: expData.site_id ? String(expData.site_id) : null,
-      siteName: String(expData.site_name),
-      locationText: (expData.location_text as string | null) ?? null,
-      item: String(expData.item),
-      amount: Number(expData.amount),
-      note: (expData.note as string | null) ?? null,
-      receiptPhotoPath: (expData.receipt_photo_path as string | null) ?? null,
-      status: expData.status as ExpenseReport['status'],
-      reportedBy: String(expData.reported_by),
-      reportedByName: String(expData.reported_by_name),
-      reportedAt: String(expData.reported_at),
-      reviewedBy: (expData.reviewed_by as string | null) ?? null,
-      reviewedAt: (expData.reviewed_at as string | null) ?? null,
-      reviewNote: (expData.review_note as string | null) ?? null,
-    }
-
-    const { error: updError } = await sb()
-      .from('employee_advances')
-      .update({
-        status: 'settled',
-        settled_at: now,
-        settled_by: actor.id,
-        expense_report_id: expense.id,
-      })
-      .in(
-        'id',
-        selected.map((a) => a.id),
-      )
-      .eq('status', 'open')
-    if (updError) {
-      throw new AppError(toUserMessage(updError, '代墊核銷狀態更新失敗'))
-    }
-
-    const advances = (await this.listEmployeeAdvances(actor)).filter((a) =>
-      selected.some((s) => s.id === a.id),
-    )
+    if (error) throw new AppError(toUserMessage(error, '無法核銷代墊'))
+    const expenseIds = Array.isArray(data) ? data.map(String) : []
+    const expenses = (await this.listExpenseReports(actor)).filter(e => expenseIds.includes(e.id))
+    const advances = (await this.listEmployeeAdvances(actor)).filter(a => ids.includes(a.id))
+    const expense = expenses[0]
+    if (!expense || expenses.length !== ids.length || advances.length !== ids.length) throw new AppError('核銷已送出，請重新整理確認結果，勿重複提交')
     await this.appendAuditLog(actor, {
-      action: 'advance.settle',
-      targetType: 'employee_advance',
-      targetId: expense.id,
-      after: { expenseId: expense.id, advanceIds: selected.map((a) => a.id), total },
+      action: 'advance.settle', targetType: 'employee_advance', targetId: expense.id,
+      after: { expenseIds, advanceIds: ids, total: expenses.reduce((sum, e) => sum + e.amount, 0) },
     })
-    return { expense, advances }
+    return { expense, expenses, advances }
   },
 
   async cancelEmployeeAdvance(
@@ -7081,45 +7013,35 @@ export const supabaseRepos = {
     input: { id: string; note?: string | null },
   ): Promise<EmployeeAdvance> {
     const id = requireUuid(input.id, '代墊')
-    const current = (await this.listEmployeeAdvances(actor)).find((a) => a.id === id)
+    const current = (await this.listEmployeeAdvances(actor)).find(a => a.id === id)
     if (!current) throw new AppError('找不到代墊')
     assertCanCancelAdvance({ actorRole: permissionRoleOf(actor), status: current.status })
-
-    if (current.status === 'settled' && current.expenseReportId) {
-      const linked = (await this.listExpenseReports(actor)).find(
-        (e) => e.id === current.expenseReportId,
-      )
-      if (linked && linked.status !== 'cancelled') {
-        await this.cancelExpenseReport(actor, {
-          id: linked.id,
-          note: input.note?.trim() || '取消代墊核銷連帶取消支出',
-        })
-      }
-    }
-
-    const { data, error } = await sb()
-      .from('employee_advances')
-      .update({
-        status: 'cancelled',
-        note:
-          input.note?.trim() ||
-          current.note ||
-          (current.status === 'settled' ? '管理員取消已核銷代墊' : '管理員取消代墊'),
-      })
-      .eq('id', id)
-      .select(
-        'id, organization_id, employee_id, employee_name, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_at, settled_at, settled_by, expense_report_id',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法取消代墊'))
-    const row = mapEmployeeAdvance(data)
-    await this.appendAuditLog(actor, {
-      action: 'advance.cancel',
-      targetType: 'employee_advance',
-      targetId: row.id,
-      before: current,
-      after: row,
+    const linked = current.expenseReportId
+      ? (await this.listExpenseReports(actor)).find(e => e.id === current.expenseReportId)
+      : undefined
+    const { error } = await sb().rpc('cancel_employee_advance_atomic', {
+      p_id: id, p_note: input.note?.trim() || null,
     })
+    if (error) throw new AppError(toUserMessage(error, '無法取消代墊'))
+    const row = (await this.listEmployeeAdvances(actor)).find(a => a.id === id)
+    if (!row || row.status !== 'cancelled') throw new AppError('取消已送出，請重新整理確認')
+    await this.appendAuditLog(actor, {
+      action: 'advance.cancel', targetType: 'employee_advance', targetId: row.id,
+      before: current, after: row,
+    })
+    if (linked && linked.status !== 'cancelled' && current.status === 'settled') {
+      const after = (await this.listExpenseReports(actor)).find(e => e.id === linked.id)
+      if (after) await this.appendAuditLog(actor, {
+        action: 'expense.cancel', targetType: 'expense_report', targetId: linked.id,
+        before: linked, after,
+      })
+      void safeNotify({
+        recipientIds: [linked.reportedBy], eventType: 'expense.cancelled',
+        title: `支出已取消（作廢）：${linked.item}`,
+        detail: `NT$${linked.amount.toLocaleString()} · ${linked.siteName} · 取消代墊核銷`,
+        href: '/expenses', asTodo: false,
+      })
+    }
     return row
   },
 

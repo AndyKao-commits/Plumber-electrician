@@ -314,4 +314,35 @@ do $$ declare d uuid; p uuid; q uuid; begin
  exception when raise_exception then if sqlerrm not like '%正式或作廢請款文件不可刪除%' then raise; end if; end;
 end $$;
 
+
+-- Employee advance settlement must be atomic and independently cancellable.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+insert into public.employee_advances(id,organization_id,employee_id,employee_name,site_id,item,amount,status) values
+('f1200000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'CI worker','c1100000-0000-4000-8000-000000000001','CI advance A',100,'open'),
+('f1200000-0000-4000-8000-000000000002',public.current_user_org_id(),auth.uid(),'CI worker','c1100000-0000-4000-8000-000000000001','CI advance B',200,'open');
+do $$ begin
+ begin
+  perform public.settle_employee_advances_atomic(array['f1200000-0000-4000-8000-000000000001'::uuid]);
+  raise exception 'worker settlement allowed';
+ exception when raise_exception then if sqlerrm not like '%僅管理員可核銷代墊%' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
+do $$ declare ids uuid[]; e1 uuid; e2 uuid; begin
+ ids:=public.settle_employee_advances_atomic(array['f1200000-0000-4000-8000-000000000001'::uuid,'f1200000-0000-4000-8000-000000000002'::uuid]);
+ if cardinality(ids)<>2 then raise exception 'two settlement expenses required'; end if;
+ select expense_report_id into e1 from public.employee_advances where id='f1200000-0000-4000-8000-000000000001';
+ select expense_report_id into e2 from public.employee_advances where id='f1200000-0000-4000-8000-000000000002';
+ if e1 is null or e2 is null or e1=e2 then raise exception 'independent links missing'; end if;
+ begin
+  perform public.settle_employee_advances_atomic(array['f1200000-0000-4000-8000-000000000001'::uuid]);
+  raise exception 'duplicate settlement allowed';
+ exception when raise_exception then if sqlerrm not like '%代墊已核銷%' then raise; end if; end;
+ begin
+  update public.expense_reports set status='cancelled' where id=e1;
+  raise exception 'direct expense cancellation allowed';
+ exception when raise_exception then if sqlerrm not like '%請先透過代墊取消核銷%' then raise; end if; end;
+ perform public.cancel_employee_advance_atomic('f1200000-0000-4000-8000-000000000001');
+ if (select status from public.expense_reports where id=e1)<>'cancelled' or (select status from public.expense_reports where id=e2)<>'confirmed' then raise exception 'independent cancellation failed'; end if;
+end $$;
+
 rollback;
