@@ -58,15 +58,6 @@ export const PERMISSIONS = {
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]
 
-const SENSITIVE_FINANCE_FAMILY: readonly PermissionCode[] = [
-  PERMISSIONS.FINANCE_READ,
-  PERMISSIONS.FINANCE_COST_READ,
-  PERMISSIONS.FINANCE_WRITE,
-  PERMISSIONS.SENSITIVE_FINANCE,
-  PERMISSIONS.SENSITIVE_MARGIN,
-  PERMISSIONS.SENSITIVE_BANK,
-]
-
 /** Deny-by-default. Admin = ops without sensitive finance. */
 const ROLE_PERMISSIONS: Record<SpecRole, readonly PermissionCode[]> = {
   owner: [
@@ -157,16 +148,8 @@ export function hasPermission(
   const spec = mapLegacyRoleToSpec(role)
   const granted = ROLE_PERMISSIONS[spec]
 
-  if (SENSITIVE_FINANCE_FAMILY.includes(permission)) {
-    return Boolean(opts?.financeAuthorized) || granted.includes(permission)
-  }
-  if (permission === PERMISSIONS.SENSITIVE_PAYROLL_OTHERS) {
-    return Boolean(opts?.payrollAuthorized) || granted.includes(permission)
-  }
-  if (permission === PERMISSIONS.SENSITIVE_ACCESS_CONTROL) {
-    return granted.includes(permission)
-  }
-
+  // Legacy extra grants are accepted for source compatibility but never authorize access.
+  void opts
   return granted.includes(permission)
 }
 

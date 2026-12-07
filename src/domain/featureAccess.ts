@@ -60,19 +60,7 @@ export function featuresForTemplate(
       site_delete: false,
     }
   }
-  if (template === 'finance') {
-    return {
-      sites: true,
-      attendance: false,
-      photos: false,
-      todos: true,
-      quotes: true,
-      expenses: true,
-      approve: false,
-      account: false,
-      site_delete: false,
-    }
-  }
+  // Legacy finance templates inherit ordinary member defaults.
   // member / 師傅
   return {
     sites: true,

@@ -488,7 +488,7 @@ export function AccessPage() {
                   setDraftFeatures(templateToAccessFields(t).features)
                 }}
               >
-                {(Object.keys(ROLE_GROUP_TEMPLATE_LABELS) as RoleGroupTemplate[])
+                {(Object.keys(ROLE_GROUP_TEMPLATE_LABELS) as RoleGroupTemplate[]).filter((template) => template !== 'finance')
                   .filter((t) => t === 'admin' || t === 'member')
                   .map((t) => (
                     <option key={t} value={t}>
