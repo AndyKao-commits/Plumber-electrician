@@ -212,7 +212,8 @@ describe('V1.1 release surface', () => {
     expect(FEATURE_FLAGS.autoDeductBreak).toBe(false)
   })
   it('does not advertise retired queue or disabled ERP routes', () => {
-    const paths: string[] = MORE_MENU.flatMap(group => Array.from(group.items).map(item => item.path))
+    const paths: string[] = []
+    for (const group of MORE_MENU) for (const item of group.items) paths.push(item.path)
     expect(paths).not.toContain('/offline-queue')
     expect(FEATURE_FLAGS.showAdvancedErp).toBe(false)
     for (const path of ADVANCED_ERP_PATHS) expect(paths).not.toContain(path)

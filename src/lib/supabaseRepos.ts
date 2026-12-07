@@ -1155,8 +1155,8 @@ export const supabaseRepos = {
   /**
    * Self-serve signup: Auth user + complete_signup RPC for org/profile.
    * Account may be a custom login id or a real email.
-   * - organizationName empty → join oldest existing org (or create default)
-   * - organizationName set → create new company; first user becomes Owner
+   * Existing company membership requires administrator provisioning.
+   * Explicit organizationName creates an independent company.
    */
   async signUp(input: {
     name: string
@@ -1165,6 +1165,8 @@ export const supabaseRepos = {
     password: string
     organizationName?: string | null
   }): Promise<AppUser> {
+    const organizationName = input.organizationName?.trim()
+    if (!organizationName) throw new AppError('加入既有公司須由管理員開通帳號')
     const client = sb()
     const name = input.name.trim()
     if (!name) throw new AppError('請填寫姓名')
@@ -1192,16 +1194,12 @@ export const supabaseRepos = {
 
     // Email confirmation enabled → no session yet (custom ids need Confirm email OFF)
     if (!data.session) {
-      throw new AppError(
-        loginId
-          ? '帳號已建立，但尚需信箱驗證。請在 Supabase Auth 關閉「Confirm email」後再以自訂帳號註冊，或改用真實 Email。'
-          : '帳號已建立，請至信箱完成驗證後再登入（若未收到信，請在 Supabase Auth 關閉「Confirm email」）',
-      )
+      throw new AppError('帳號已建立，但尚需驗證。請聯絡管理員確認帳號開通狀態。')
     }
 
     const { data: profile, error: profileError } = await client.rpc('complete_signup', {
       p_name: name,
-      p_org_name: input.organizationName?.trim() || null,
+      p_org_name: organizationName,
       p_login_id: loginId,
     })
     if (profileError) {

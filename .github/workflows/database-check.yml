@@ -49,6 +49,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_notice_spend_audit.sql
       - name: Disabled account authorization and reactivation
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_disabled_account_guard.sql
+      - name: Signup tenant isolation and existing membership
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_signup_tenant_isolation.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking

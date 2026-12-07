@@ -99,3 +99,7 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 ### 第 80 筆驗證及第 81 筆增補
 
 第 80 筆 `1d1622f4e4fd9155aa6f9d0ca08ba72d99954939`：Build #285（79 檔／311 案例，238 檔清查、SW 9 靜態資源）、Database #195、LINE #125 全通過。第 81 筆回歸發現產品旗標 offlineFirst 與 overnightShiftsAllowed 仍為 true、更多選單仍宣傳離線佇列，已按既定規格修正並新增測試。停用帳號的組織、角色、有效功能 helper 增加啟用條件，LINE findProfile 過濾停用帳號，網站登入拒絕未啟用／不可存取 profile；新增停用、撤權與重新啟用隔離 DB 測試，待最新 SHA CI。進階 ERP 路由維持停用（showAdvancedErp=false），原始功能與歷史資料保留，不能把路由停用視同所有 legacy API 都已隔離。既有公開註冊空白公司時加入最早組織的規則及其他舊 RPC 仍需發布前確認，不自行改變註冊政策。維持 14/15，未進行正式部署。
+
+### 第 81 筆驗證及第 82 筆增補
+
+第 81 筆 `32579d6072a249f3271e75d493e81822610dca7b`：Database #196、LINE #126 成功；Build #286 單元測試 79 檔 313/313 通過，TypeScript TS2769（MORE_MENU union）編譯失敗。第 82 筆改為明確迭代，保留原測試斷言。封鎖 complete_signup 空白公司加入既有公司；明確公司名稱仍建立獨立 tenant，同名也不會加入；保留既有會員及管理員開通路徑。重複註冊鎖 Auth row，停用帳號拒絕。前端先驗證公司名，不再建議關閉信箱驗證。四個 service-role Edge Function 的 actor lookup 限 active。新增隔離測試，待最新 SHA CI。未變更正式 Auth 設定；公開建立獨立組織是否仍應開放、歷史帳號及舊 ERP API 權限仍需核對。14/15。
