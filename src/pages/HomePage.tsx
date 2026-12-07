@@ -1,3 +1,4 @@
+import { salarySettlementReminder } from '@/domain/salarySettlementReminder'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { isBossLike } from '@/domain/roleGroups'
@@ -54,6 +55,7 @@ export function HomePage() {
 
   const busy = isClockingIn || isClockingOut
   const isBoss = isBossLike(user)
+  const salaryReminder = salarySettlementReminder(now,isBoss)
   const pendingExpenses = expenses.filter((e) => e.status === 'pending_review')
   const pendingReceipts = receipts.filter((e) => e.status === 'pending_confirm')
   const myPendingExpenses = expenses.filter(
@@ -145,6 +147,7 @@ export function HomePage() {
         </section>
       ) : null}
 
+      {salaryReminder ? <section className="panel stack"><strong>薪資結算提醒</strong><p className="muted">請確認 {salaryReminder.year} 年 {salaryReminder.month} 月薪資明細及發放狀態。</p><Link className="btn btn-steel" to={`/salary?year=${salaryReminder.year}&month=${salaryReminder.month}`}>前往薪資管理</Link></section> : null}
       {isBoss ? (
         <section className="panel stack">
           <strong>今天要處理</strong>

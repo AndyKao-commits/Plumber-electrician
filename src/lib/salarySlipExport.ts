@@ -133,7 +133,7 @@ export async function buildSalarySlipPdfBlob(
       th{background:#f5f5f5}
       .sum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
       .sum div{border:1px solid #eee;padding:8px;border-radius:8px}
-    </style></head><body>
+    </style></head><body><div class="pdf-sheet">
     <h1>${escapeHtml(input.statementLabel ?? '薪資單')} · ${escapeHtml(input.employeeName)}</h1>
     <p class="meta">${escapeHtml(period)}${
       input.setting
@@ -152,7 +152,7 @@ export async function buildSalarySlipPdfBlob(
     <h2 style="font-size:14px;margin-top:16px">付款紀錄</h2>
     <table><thead><tr><th>支付日</th><th>金額</th><th>備註</th></tr></thead>
     <tbody>${pays || '<tr><td colspan="3">無</td></tr>'}</tbody></table>
-    </body></html>`
+    </div></body></html>`
   return htmlPagesToPdfBlob([html])
 }
 

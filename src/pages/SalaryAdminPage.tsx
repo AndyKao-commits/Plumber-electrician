@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { salaryStatementRepo } from '@/lib/salaryStatementRepo'
 import { useSalaryStatements } from '@/hooks/useSalaryStatements'
 import { salaryStatementExportInput } from '@/domain/salaryStatement'
@@ -34,8 +35,11 @@ export function SalaryAdminPage() {
   const { user } = useUser()
   const formal = isFormalMode()
   const now = currentTaipeiPeriod()
-  const [year, setYear] = useState(now.year)
-  const [month, setMonth] = useState(now.month)
+  const [params] = useSearchParams()
+  const requestedYear = Number(params.get('year'))
+  const requestedMonth = Number(params.get('month'))
+  const [year, setYear] = useState(requestedYear === now.year || requestedYear === now.year - 1 ? requestedYear : now.year)
+  const [month, setMonth] = useState(Number.isInteger(requestedMonth) && requestedMonth >= 1 && requestedMonth <= 12 ? requestedMonth : now.month)
   const [selectedUserId, setSelectedUserId] = useState('')
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [batchExporting, setBatchExporting] = useState(false)
