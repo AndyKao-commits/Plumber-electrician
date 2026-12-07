@@ -780,6 +780,15 @@ export interface CustomerPayment {
   createdBy: string
 }
 
+/** One explicit identity between a confirmed field receipt and its accounting payment. */
+export interface ReceiptPaymentLink {
+  receiptId: string
+  paymentId: string
+  organizationId: string
+  linkedBy: string
+  linkedAt: string
+}
+
 export interface PaymentAllocation {
   id: string
   organizationId: string
