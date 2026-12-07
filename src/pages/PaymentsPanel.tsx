@@ -23,6 +23,7 @@ type Props = {
   billingDocuments: BillingDocument[]
   payments: CustomerPayment[]
   unlinkedFieldReceipts: number
+  linkedFieldReceipts: number
   receiptPaymentReady: boolean
   allocations: PaymentAllocation[]
   advances: CustomerAdvance[]
@@ -57,6 +58,7 @@ export function PaymentsPanel({
   billingDocuments,
   payments,
   unlinkedFieldReceipts,
+  linkedFieldReceipts,
   receiptPaymentReady,
   allocations,
   advances,
@@ -178,6 +180,8 @@ export function PaymentsPanel({
           已開立請款 NT${summary.billed.toLocaleString()}
           <br />
           已收現金 NT${summary.cashReceived.toLocaleString()}
+          <br />
+          現場收款已關聯帳務 {linkedFieldReceipts} 筆（已含於已收現金）
           <br />
           已清償請款 NT${summary.settledOnBilling.toLocaleString()}
           <br />
