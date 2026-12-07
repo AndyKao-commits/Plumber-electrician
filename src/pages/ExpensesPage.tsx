@@ -919,7 +919,11 @@ export function ExpensesPage() {
                 <p style={{ margin: 0 }}>
                   {r.receivedOn} · {r.reportedByName}
                   {r.sourceNote ? ` · ${r.sourceNote}` : ''}
+                  {isBoss && r.quotationId && r.status === 'confirmed'
+                    ? (linkByReceipt.has(r.id) ? ' · 已關聯帳務' : ' · 待關聯帳務')
+                    : ''}
                 </p>
+                {isBoss && r.quotationId ? <Link to={`/quotes/${r.quotationId}`}>查看報價帳務</Link> : null}
               </div>
             ))
           )}
