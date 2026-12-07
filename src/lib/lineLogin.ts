@@ -1,3 +1,5 @@
+import { resolveSupabaseUrl } from './supabaseConfig'
+
 const STATE_KEY = 'line_bind_oauth_state'
 export const PENDING_LINE_USER_ID_KEY = 'line_bind_pending_user_id'
 const CHANNEL_ID = (import.meta.env.VITE_LINE_LOGIN_CHANNEL_ID as string | undefined)?.trim() || ''
@@ -40,8 +42,7 @@ export function consumeLineBindState(returnedState: string | null): boolean {
 }
 
 export function getLineLoginExchangeUrl(): string {
-  const base =
-    (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, '') ||
-    'https://rhpzvqvkmllbdtkpouwn.supabase.co'
+  const base = resolveSupabaseUrl()?.replace(/\/$/, '')
+  if (!base) throw new Error('系統連線設定異常，無法完成 LINE 綁定')
   return `${base}/functions/v1/line-login-exchange`
 }
