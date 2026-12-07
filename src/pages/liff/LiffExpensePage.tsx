@@ -56,6 +56,7 @@ export function LiffExpensePage() {
   const [signaturePreviewUrl, setSignaturePreviewUrl] = useState<string | null>(null)
   const [isAdvanceExpense, setIsAdvanceExpense] = useState(false)
   const [doneMsg, setDoneMsg] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const busy = isCreatingExpense || isCreatingAdvance || isCreatingReceipt
   const err =
@@ -132,7 +133,12 @@ export function LiffExpensePage() {
     const n = Number(amount)
     if (!Number.isFinite(n) || n <= 0) return
 
-    const offline = !isBrowserOnline()
+    setSubmitError(null)
+    if (!isBrowserOnline()) {
+      setSubmitError('目前網路未連線，請重新連線後再操作')
+      return
+    }
+    try {
     const target = await resolveLocationTarget()
     if (kind === 'expense') {
       if (!selectedCategory) return
@@ -161,11 +167,7 @@ export function LiffExpensePage() {
           note: note.trim() || null,
           receiptFiles: files,
         })
-        setDoneMsg(
-          offline
-            ? `已暫存支出 NT${n.toLocaleString()}（離線，連線後自動同步）`
-            : `已送出支出 NT${n.toLocaleString()}`,
-        )
+        setDoneMsg(`已送出支出 NT${n.toLocaleString()}`)
       }
     } else {
       await createReceipt({
@@ -179,11 +181,7 @@ export function LiffExpensePage() {
         quotationId: target.siteId ? quotationId || null : null,
         proofFiles: receiptSignatureFile ? [receiptSignatureFile] : [],
       })
-      setDoneMsg(
-        offline
-          ? `已暫存收款 NT$${n.toLocaleString()}（離線，連線後自動同步）`
-          : `已送出收款 NT$${n.toLocaleString()}（待確認）`,
-      )
+      setDoneMsg(`已送出收款 NT$${n.toLocaleString()}（待確認）`)
     }
 
     if (kind === 'expense') {
@@ -200,6 +198,9 @@ export function LiffExpensePage() {
     if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
     setSignaturePreviewUrl(null)
     setReceiptSignatureFile(null)
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : '送出失敗，請重新連線後再試')
+    }
   }
 
   return (
@@ -217,6 +218,7 @@ export function LiffExpensePage() {
         </section>
       ) : (
         <form className="panel stack" onSubmit={(e) => void onSubmit(e)}>
+          {submitError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{submitError}</p> : null}
           <div className="row" style={{ gap: 8 }}>
             <button
               type="button"

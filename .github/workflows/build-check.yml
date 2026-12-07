@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Inventory online-only source entry points
+        run: node scripts/inventory-online-only.mjs
       - name: Install
         run: npm ci
       - name: Unit tests
