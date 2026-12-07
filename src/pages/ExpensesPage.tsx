@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
 import { ReceiptSignatureSheet } from '@/components/ReceiptSignatureSheet'
@@ -53,6 +53,7 @@ export function ExpensesPage() {
   const {
     expenses,
     receipts,
+    receiptPaymentLinks,
     advances,
     createExpense,
     isCreatingExpense,
@@ -66,6 +67,10 @@ export function ExpensesPage() {
     confirmReceipt,
     confirmReceiptError,
     linkReceiptQuote,
+    linkReceiptPayment,
+    isLinkingReceiptPayment,
+    voidLinkedReceiptPayment,
+    isVoidingLinkedReceiptPayment,
     cancelReceipt,
     purgeReceipt,
     createAdvance,
@@ -100,6 +105,11 @@ export function ExpensesPage() {
   const [viewingSignatureUrl, setViewingSignatureUrl] = useState<string | null>(null)
   const [viewingSignatureName, setViewingSignatureName] = useState('')
   const [loadingSignatureId, setLoadingSignatureId] = useState<string | null>(null)
+  const [linkingReceiptId, setLinkingReceiptId] = useState<string | null>(null)
+  const [paymentCandidates, setPaymentCandidates] = useState<Awaited<ReturnType<typeof supabaseRepos.listCustomerPayments>>>([])
+  const [selectedPaymentId, setSelectedPaymentId] = useState('')
+  const [linkMethod, setLinkMethod] = useState<'cash' | 'transfer' | 'check' | 'other'>('other')
+  const [loadingPaymentCandidates, setLoadingPaymentCandidates] = useState(false)
 
   const [searchParams] = useSearchParams()
   const pendingType = searchParams.get('pending')
@@ -281,6 +291,40 @@ export function ExpensesPage() {
         return a.receivedOn.localeCompare(b.receivedOn)
       })
   }, [receipts, progressSite])
+
+  const linkByReceipt = new Map(receiptPaymentLinks.map((link) => [link.receiptId, link]))
+
+  async function openPaymentLink(receipt: typeof receipts[number]) {
+    if (!receipt.quotationId || receipt.status !== 'confirmed') return
+    setLoadingPaymentCandidates(true)
+    try {
+      const payments = await supabaseRepos.listCustomerPayments(receipt.quotationId)
+      const claimed = new Set(receiptPaymentLinks.map((link) => link.paymentId))
+      setPaymentCandidates(payments.filter(
+        (payment) => payment.status === 'confirmed' && payment.amount === receipt.amount && !claimed.has(payment.id),
+      ))
+      setSelectedPaymentId('')
+      setLinkingReceiptId(receipt.id)
+    } catch (error) {
+      window.alert((error as Error).message)
+    } finally {
+      setLoadingPaymentCandidates(false)
+    }
+  }
+
+  async function submitPaymentLink(receipt: typeof receipts[number]) {
+    if (!window.confirm(selectedPaymentId
+      ? '確定將此筆現場收款關聯到選擇的既有帳務收款？不會新增現金。'
+      : '確定為此筆已確認現場收款建立一筆對應帳務收款？這是同一筆現金，不會再次計入收支簿。')) return
+    try {
+      await linkReceiptPayment({ receiptId: receipt.id, paymentId: selectedPaymentId || null, method: linkMethod })
+      setLinkingReceiptId(null)
+      setPaymentCandidates([])
+      setSelectedPaymentId('')
+    } catch (error) {
+      window.alert((error as Error).message)
+    }
+  }
 
   function toggleAdvance(id: string) {
     setSelectedAdvanceIds((prev) =>
@@ -1096,6 +1140,51 @@ export function ExpensesPage() {
                     </select>
                   </div>
                 ) : null}
+                {isBoss && rc?.quotationId && rc.status === 'confirmed' ? (
+                  <div className="stack" style={{ gap: 8 }}>
+                    <Link className="btn btn-ghost" to={`/quotes/${rc.quotationId}`}>查看報價帳務</Link>
+                    {linkByReceipt.has(rc.id) ? (
+                      <p className="muted" style={{ margin: 0 }}>已與帳務收款關聯，同一筆現金僅計一次。</p>
+                    ) : linkingReceiptId === rc.id ? (
+                      <div className="field">
+                        <label htmlFor={`payment-link-${rc.id}`}>帳務收款關聯</label>
+                        <select id={`payment-link-${rc.id}`} value={selectedPaymentId}
+                          onChange={(e) => setSelectedPaymentId(e.target.value)}>
+                          <option value="">建立對應帳務收款</option>
+                          {paymentCandidates.map((payment) => (
+                            <option key={payment.id} value={payment.id}>
+                              關聯既有 {payment.paymentNumber} · NT${payment.amount.toLocaleString()}
+                            </option>
+                          ))}
+                        </select>
+                        {selectedPaymentId === '' ? (
+                          <select aria-label="此筆收款方式" value={linkMethod}
+                            onChange={(e) => setLinkMethod(e.target.value as typeof linkMethod)}>
+                            <option value="other">其他方式</option>
+                            <option value="cash">現金</option>
+                            <option value="transfer">轉帳</option>
+                            <option value="check">支票</option>
+                          </select>
+                        ) : null}
+                        <div className="row">
+                          <button type="button" className="btn btn-steel"
+                            disabled={isLinkingReceiptPayment}
+                            onClick={() => void submitPaymentLink(rc)}>
+                            {isLinkingReceiptPayment ? '關聯中…' : '確認帳務關聯'}
+                          </button>
+                          <button type="button" className="btn btn-ghost"
+                            onClick={() => setLinkingReceiptId(null)}>取消</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button type="button" className="btn btn-ghost"
+                        disabled={loadingPaymentCandidates}
+                        onClick={() => void openPaymentLink(rc)}>
+                        {loadingPaymentCandidates ? '載入帳務收款中…' : '連結報價帳務'}
+                      </button>
+                    )}
+                  </div>
+                ) : null}
                 {isBoss && exp && exp.status !== 'cancelled' ? (
                   <button
                     type="button"
@@ -1139,24 +1228,23 @@ export function ExpensesPage() {
                   <button
                     type="button"
                     className="btn btn-danger"
+                    disabled={isVoidingLinkedReceiptPayment}
                     onClick={() => {
-                      if (
-                        !window.confirm(
-                          `確定取消（作廢）收款 NT$${rc.amount.toLocaleString()}？\n作廢後不計入合計，並通知申請人。`,
-                        )
-                      ) {
+                      if (linkByReceipt.has(rc.id)) {
+                        const reason = window.prompt('請填寫現場與帳務收款共同作廢的原因')
+                        if (!reason?.trim()) return
+                        if (!window.confirm(`確定同時作廢現場收款與報價帳務收款 NT${rc.amount.toLocaleString()}？`)) return
+                        void voidLinkedReceiptPayment({ receiptId: rc.id, reason }).catch((error) => window.alert((error as Error).message))
                         return
                       }
-                      void cancelReceipt({
-                        id: rc.id,
-                        note: '老闆取消（作廢）',
-                      })
+                      if (!window.confirm(`確定取消（作廢）收款 NT${rc.amount.toLocaleString()}？\\n作廢後不計入合計，並通知申請人。`)) return
+                      void cancelReceipt({ id: rc.id, note: '老闆取消（作廢）' })
                     }}
                   >
-                    取消作廢
+                    {linkByReceipt.has(rc.id) ? '現場與帳務共同作廢' : '取消作廢'}
                   </button>
                 ) : null}
-                {isBoss && rc?.status === 'cancelled' ? (
+                {isBoss && rc?.status === 'cancelled' && !linkByReceipt.has(rc.id) ? (
                   <button
                     type="button"
                     className="btn btn-danger"
