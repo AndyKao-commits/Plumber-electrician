@@ -203,4 +203,35 @@ do $$ declare s public.salary_statements; begin
  exception when raise_exception then if sqlerrm not like '%找不到薪資單%' then raise; end if;
  end;
 end $$;
+
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+update public.cash_receipt_reports set quotation_id='d1100000-0000-4000-8000-000000000001' where id='f1100000-0000-4000-8000-000000000001';
+do $$ declare l public.receipt_payment_links; begin
+ l:=public.link_receipt_payment('f1100000-0000-4000-8000-000000000001',null,'cash');
+ if (public.link_receipt_payment(l.receipt_id)).payment_id<>l.payment_id then raise exception 'link not idempotent'; end if;
+ if (select amount from public.customer_payments where id=l.payment_id)<>100 then raise exception 'linked amount mismatch'; end if;
+ if (select count(*) from public.audit_logs where action='receipt.link_payment' and target_id=l.receipt_id::text)<>1 then raise exception 'link audit mismatch'; end if;
+ begin
+ perform public.review_cash_receipt_atomic(l.receipt_id,'cancel');
+ raise exception 'linked receipt cancelled independently';
+ exception when raise_exception then if sqlerrm not like '%已關聯收款須由整合流程%' then raise; end if;
+ end;
+ begin
+ update public.customer_payments set amount=999 where id=l.payment_id;
+ raise exception 'linked payment changed independently';
+ exception when raise_exception then if sqlerrm not like '%已關聯款項須由整合流程%' then raise; end if;
+ end;
+ perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000006',true);
+ begin
+ perform public.link_receipt_payment(l.receipt_id);
+ raise exception 'cross-org link allowed';
+ exception when raise_exception then if sqlerrm not like '%找不到收款回報%' then raise; end if;
+ end;
+ perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+ begin
+ perform public.link_receipt_payment(l.receipt_id);
+ raise exception 'worker link allowed';
+ exception when raise_exception then if sqlerrm not like '%僅管理員%' then raise; end if;
+ end;
+end $$;
 rollback;
