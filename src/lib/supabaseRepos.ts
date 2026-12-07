@@ -5527,31 +5527,37 @@ export const supabaseRepos = {
 
   async markNoticeRead(id: string): Promise<void> {
     const nid = requireUuid(id, '通知')
-    const { error } = await sb()
+    const { data, error } = await sb()
       .from('notices')
       .update({ unread: false })
       .eq('id', nid)
-    if (error) throw new AppError(toUserMessage(error, '無法標記已讀'))
+      .select('id')
+      .single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法標記已讀'))
   },
 
   async completeNotice(id: string): Promise<void> {
     const nid = requireUuid(id, '通知')
-    const { error } = await sb()
+    const { data, error } = await sb()
       .from('notices')
       .update({ unread: false, status: 'done' })
       .eq('id', nid)
-    if (error) throw new AppError(toUserMessage(error, '無法完成待辦'))
+      .select('id')
+      .single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法完成待辦'))
   },
 
   async deleteNotice(userId: string, id: string): Promise<void> {
     const uid = requireUuid(userId, '使用者')
     const nid = requireUuid(id, '通知')
-    const { error } = await sb()
+    const { data, error } = await sb()
       .from('notices')
       .delete()
       .eq('id', nid)
       .eq('user_id', uid)
-    if (error) throw new AppError(toUserMessage(error, '無法刪除通知'))
+      .select('id')
+      .single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法刪除通知'))
   },
 
   async clearReadNotices(userId: string): Promise<number> {
@@ -6209,15 +6215,10 @@ export const supabaseRepos = {
     const title = input.title.trim()
     if (!title) throw new AppError('請填寫待辦標題')
 
-    const { error } = await sb().rpc('create_org_notices', {
-      p_recipient_ids: [me.id],
-      p_kind: 'todo',
-      p_title: title,
-      p_detail: input.detail?.trim() || '',
-      p_href: input.href ?? null,
-      p_as_todo: true,
+    const { data, error } = await sb().rpc('create_assigned_todo_atomic', {
+      p_assignee: me.id, p_title: title, p_detail: input.detail?.trim() || '', p_href: input.href ?? '/todos',
     })
-    if (error) throw new AppError(toUserMessage(error, '無法新增待辦'))
+    if (error || !data) throw new AppError(toUserMessage(error, '無法新增待辦'))
   },
 
   async createAssignedTodo(
@@ -6363,12 +6364,6 @@ export const supabaseRepos = {
       updatedAt: String(data.updated_at),
       updatedBy: (data.updated_by as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'org_spend_settings',
-      targetId: actor.organizationId,
-      after: row,
-    })
     return row
   },
 

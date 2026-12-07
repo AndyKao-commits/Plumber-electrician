@@ -45,6 +45,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_expense_category_swap.sql
       - name: Atomic access and todo audit and LINE expiry guards
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_access_todo_expiry_guards.sql
+      - name: Atomic notice completion and spend setting audit
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_notice_spend_audit.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking

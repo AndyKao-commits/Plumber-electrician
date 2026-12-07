@@ -34,6 +34,7 @@ describe('profile repository update fallback', () => {
     expect(db.update).toHaveBeenCalledTimes(2)
     expect(db.select.mock.calls[0][0]).toContain('role_group_name')
     expect(db.select.mock.calls[1][0]).not.toContain('role_group_name')
-    expect(audit).toHaveBeenCalledTimes(1)
+    // The database trigger owns the audit in the same transaction.
+    expect(audit).not.toHaveBeenCalled()
   })
 })

@@ -1412,15 +1412,9 @@ async function completeTodo(
   todoId: string,
 ): Promise<LineMessage[]> {
   if (!todoId) return [textMsg('待辦編號無效。')]
-  const { data, error } = await admin
-    .from('notices')
-    .update({ status: 'done', unread: false })
-    .eq('id', todoId)
-    .eq('user_id', profile.id)
-    .eq('organization_id', profile.organization_id)
-    .eq('kind', 'todo')
-    .select('id, title')
-    .maybeSingle()
+  const { data, error } = await admin.rpc('complete_line_todo_atomic', {
+    p_id: todoId, p_org: profile.organization_id, p_profile: profile.id, p_line_user_id: profile.line_user_id,
+  })
   if (error) {
     console.warn('[line-webhook] complete todo failed', error.message)
     return [textMsg('標記完成失敗，請稍後再試。')]
