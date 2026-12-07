@@ -23,6 +23,7 @@ type Props = {
   billingDocuments: BillingDocument[]
   payments: CustomerPayment[]
   unlinkedFieldReceipts: number
+  receiptPaymentReady: boolean
   allocations: PaymentAllocation[]
   advances: CustomerAdvance[]
   advanceApplications: AdvanceApplication[]
@@ -56,6 +57,7 @@ export function PaymentsPanel({
   billingDocuments,
   payments,
   unlinkedFieldReceipts,
+  receiptPaymentReady,
   allocations,
   advances,
   advanceApplications,
@@ -189,14 +191,17 @@ export function PaymentsPanel({
         </p>
       )}
 
-      {unlinkedFieldReceipts > 0 ? (
+      {!receiptPaymentReady ? (
+        <p className="muted" style={{ margin: 0 }}>正在核對現場收款與帳務關聯；載入失敗時請重新整理。</p>
+      ) : null}
+      {receiptPaymentReady && unlinkedFieldReceipts > 0 ? (
         <p className="muted" style={{ margin: 0 }}>
           此報價有 {unlinkedFieldReceipts} 筆已確認現場收款尚未建立帳務關聯。請先到 <Link to="/expenses">收支簿</Link> 連結，避免把同一筆款項再登錄一次。
         </p>
       ) : null}
       {canManage && gate.ok ? (
         <>
-          {unlinkedFieldReceipts === 0 ? <form className="stack" onSubmit={(e) => void onPay(e)}>
+          {receiptPaymentReady && unlinkedFieldReceipts === 0 ? <form className="stack" onSubmit={(e) => void onPay(e)}>
             <strong>登錄收款</strong>
             <div className="grid-2">
               <div className="field">
