@@ -372,4 +372,34 @@ do $$ begin
  if not found then raise exception 'delegated owner approval denied'; end if;
 end $$;
 
+
+-- Correction submission is deduplicated; only the approval RPC may approve.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+insert into public.attendance_corrections(id,organization_id,user_id,client_operation_id,proposed_clock_in_at,proposed_clock_out_at,reason,status)
+values('f1300000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'f1300000-0000-4000-8000-000000000002','2026-11-10 08:00:00+08','2026-11-10 17:00:00+08','CI missed punch','pending');
+do $$ begin
+ begin
+  insert into public.attendance_corrections(organization_id,user_id,client_operation_id,proposed_clock_in_at,reason,status)
+  values(public.current_user_org_id(),auth.uid(),'f1300000-0000-4000-8000-000000000002','2026-11-10 08:00:00+08','CI duplicate','pending');
+  raise exception 'duplicate correction allowed';
+ exception when unique_violation then null; end;
+ begin
+  perform public.approve_attendance_correction_atomic('f1300000-0000-4000-8000-000000000001');
+  raise exception 'worker approval allowed';
+ exception when raise_exception then if sqlerrm not like '%無權核准補打卡%' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
+do $$ begin
+ begin
+  update public.attendance_corrections set status='approved' where id='f1300000-0000-4000-8000-000000000001';
+  raise exception 'direct approval allowed';
+ exception when insufficient_privilege then null; end;
+ if (public.approve_attendance_correction_atomic('f1300000-0000-4000-8000-000000000001')).status<>'approved' then raise exception 'approval RPC failed'; end if;
+ begin
+  perform public.approve_attendance_correction_atomic('f1300000-0000-4000-8000-000000000001');
+  raise exception 'duplicate approval allowed';
+ exception when raise_exception then if sqlerrm not like '%已處理%' then raise; end if; end;
+ if (select count(*) from public.attendance where user_id='b1100000-0000-4000-8000-000000000004' and clock_in_at='2026-11-10 08:00:00+08')<>1 then raise exception 'duplicate attendance created'; end if;
+end $$;
+
 rollback;
