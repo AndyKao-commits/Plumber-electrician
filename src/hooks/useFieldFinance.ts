@@ -410,6 +410,7 @@ export function useFieldFinance(userId: string | undefined) {
     expenses: expensesQuery.data ?? [],
     receipts: receiptsQuery.data ?? [],
     receiptPaymentLinks: receiptLinksQuery.data ?? [],
+    receiptPaymentReady: !formal || (receiptsQuery.isSuccess && (!user || !isBossLike(user) || receiptLinksQuery.isSuccess)),
     advances: advancesQuery.data ?? [],
     createExpense: createExpense.mutateAsync,
     isCreatingExpense: createExpense.isPending,
