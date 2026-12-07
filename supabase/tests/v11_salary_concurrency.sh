@@ -74,3 +74,55 @@ do $$ begin
  if (select amount from public.salary_entries where user_id='b1300000-0000-4000-8000-000000000003')<>2100 then raise exception 'other org write failed'; end if;
 end $$;
 SQL
+
+# Hold a release transaction; concurrent release is idempotent and payment writes fail fast.
+statement_id=$(psql -X -Atc "select id from public.salary_statements where organization_id='a1300000-0000-4000-8000-000000000001'")
+PGAPPNAME=salary_release_a psql -X -v ON_ERROR_STOP=1 >"$tmp/release_a" 2>&1 <<SQL &
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b1300000-0000-4000-8000-000000000001',true);
+select public.release_salary_statement('$statement_id');
+select pg_sleep(8);
+commit;
+SQL
+a=$!
+ready=false
+for i in $(seq 1 100); do
+ if [[ $(psql -X -Atc "select count(*) from pg_stat_activity where application_name='salary_release_a' and wait_event='PgSleep'") == 1 ]]; then ready=true; break; fi
+ sleep .05
+done
+[[ "$ready" == true ]] || { cat "$tmp/release_a"; wait "$a" || true; exit 1; }
+PGAPPNAME=salary_release_b psql -X -v ON_ERROR_STOP=1 >"$tmp/release_b" 2>&1 <<SQL &
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b1300000-0000-4000-8000-000000000002',true);
+select public.release_salary_statement('$statement_id');
+commit;
+SQL
+b=$!
+blocked=false
+for i in $(seq 1 60); do
+ if [[ $(psql -X -Atc "select count(*) from pg_stat_activity where application_name='salary_release_b' and wait_event_type='Lock'") == 1 ]]; then blocked=true; break; fi
+ sleep .05
+done
+[[ "$blocked" == true ]]
+if psql -X -v ON_ERROR_STOP=1 >"$tmp/payment" 2>&1 <<'SQL'
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b1300000-0000-4000-8000-000000000001',true);
+set local statement_timeout='2s';
+insert into public.salary_payments(organization_id,employee_id,employee_name,settlement_year,settlement_month,amount,paid_on,created_by)
+values(public.current_user_org_id(),auth.uid(),'CI salary boss',2026,11,500,'2026-12-05',auth.uid());
+commit;
+SQL
+then echo 'payment unexpectedly committed during release'; exit 1; fi
+grep -Fq '此成員薪資結算處理中' "$tmp/payment"
+wait "$a" || { cat "$tmp/release_a"; exit 1; }
+wait "$b" || { cat "$tmp/release_b"; exit 1; }
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+do $$ begin
+ if (select count(*) from public.salary_statements where organization_id='a1300000-0000-4000-8000-000000000001' and status='released')<>1 then raise exception 'release state mismatch'; end if;
+ if (select count(*) from public.audit_logs where organization_id='a1300000-0000-4000-8000-000000000001' and action='salary_statement.release')<>1 then raise exception 'duplicate release audit'; end if;
+ if exists(select 1 from public.salary_payments where organization_id='a1300000-0000-4000-8000-000000000001') then raise exception 'release created payment'; end if;
+end $$;
+SQL
