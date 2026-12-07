@@ -402,4 +402,51 @@ do $$ begin
  if (select count(*) from public.attendance where user_id='b1100000-0000-4000-8000-000000000004' and clock_in_at='2026-11-10 08:00:00+08')<>1 then raise exception 'duplicate attendance created'; end if;
 end $$;
 
+
+-- Location check-ins use the authenticated user's current open Taipei-day shift.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.attendance(id,organization_id,user_id,clock_in_at,status,job_type)
+values('f1400000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),now(),'clocked_in','project');
+do $$ begin
+ insert into public.location_checkins(organization_id,user_id,attendance_id,recorded_at,source,latitude,longitude,label)
+ values(public.current_user_org_id(),auth.uid(),'f1400000-0000-4000-8000-000000000001',now(),'web_gps',25.03,121.56,'CI location');
+ begin
+  insert into public.location_checkins(organization_id,user_id,attendance_id,recorded_at,source,latitude,longitude,label)
+  values(public.current_user_org_id(),auth.uid(),'f1400000-0000-4000-8000-000000000001',now(),'line_location',25.03,121.56,'CI duplicate');
+  raise exception 'duplicate GPS allowed';
+ exception when raise_exception then if sqlerrm not like '%短時間內已有相同定位紀錄%' then raise; end if; end;
+ begin
+  insert into public.location_checkins(organization_id,user_id,attendance_id,recorded_at,source,latitude,longitude,label)
+  values(public.current_user_org_id(),auth.uid(),'f1400000-0000-4000-8000-000000000001',now(),'web_gps',91,121.56,'CI invalid');
+  raise exception 'invalid coordinates allowed';
+ exception when raise_exception then if sqlerrm not like '%定位座標無效%' then raise; end if; end;
+ begin
+  insert into public.location_checkins(organization_id,user_id,recorded_at,source,label)
+  values(public.current_user_org_id(),auth.uid(),now(),'manual','CI no shift');
+  raise exception 'missing shift allowed';
+ exception when raise_exception then if sqlerrm not like '%請先上班打卡%' then raise; end if; end;
+ begin
+  insert into public.location_checkins(organization_id,user_id,attendance_id,recorded_at,source,label)
+  values(public.current_user_org_id(),auth.uid(),'f1400000-0000-4000-8000-000000000001',now()+interval '1 hour','manual','CI future');
+  raise exception 'future location allowed';
+ exception when raise_exception then if sqlerrm not like '%地點時間不屬於目前班次%' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $$ begin
+ begin
+  insert into public.location_checkins(organization_id,user_id,attendance_id,recorded_at,source,label)
+  values(public.current_user_org_id(),auth.uid(),'f1400000-0000-4000-8000-000000000001',now(),'manual','CI other shift');
+  raise exception 'other user shift allowed';
+ exception when raise_exception then if sqlerrm not like '%施工地點與出勤班次不一致%' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+update public.attendance set status='clocked_out',clock_out_at=now() where id='f1400000-0000-4000-8000-000000000001';
+do $$ begin
+ begin
+  insert into public.location_checkins(organization_id,user_id,attendance_id,recorded_at,source,label)
+  values(public.current_user_org_id(),auth.uid(),'f1400000-0000-4000-8000-000000000001',now(),'manual','CI closed shift');
+  raise exception 'closed shift location allowed';
+ exception when raise_exception then if sqlerrm not like '%請先上班打卡%' then raise; end if; end;
+end $$;
+
 rollback;
