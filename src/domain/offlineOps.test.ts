@@ -9,6 +9,7 @@ import {
   claimNextPending,
   removeSyncedOfflineItems,
   markAttendanceCorrectionSubmitted,
+  updateOfflineQueueItem,
   enqueueOfflineOp,
   listOfflineQueue,
 } from '@/lib/offlineQueue'
@@ -89,7 +90,7 @@ describe('停用離線操作及保留歷史資料', () => {
 })
 
 describe('歷史離線資料不可自動領取或清理', () => {
-  it('保留待處理及已同步紀錄，正常人工更正仍可標記', () => {
+  it('保留待處理及已同步紀錄，禁止修改歷史紀錄或標記補送', () => {
     const actor = { id: 'worker', organizationId: 'org-a' }
     const pending = { clientOperationId: 'legacy-1', operationType: 'attendance_clock_in', payload: { userId: actor.id, organizationId: actor.organizationId }, requestHash: 'legacy', status: 'pending', attempts: 0, createdAt: '2020-01-01T00:00:00Z', updatedAt: '2020-01-01T00:00:00Z' }
     const before = JSON.stringify([pending, { ...pending, clientOperationId: 'legacy-2', status: 'synced' }])
@@ -97,7 +98,9 @@ describe('歷史離線資料不可自動領取或清理', () => {
     expect(claimNextPending(actor)).toBeNull()
     expect(removeSyncedOfflineItems(0)).toBe(0)
     expect(localStorage.getItem('eg.offlineQueue.v1')).toBe(before)
-    expect(markAttendanceCorrectionSubmitted('legacy-1', actor, 'correction-1').status).toBe('correction_submitted')
+    expect(() => markAttendanceCorrectionSubmitted('legacy-1', actor, 'correction-1')).toThrow(/僅供查閱/)
+    expect(() => updateOfflineQueueItem('legacy-1', { status: 'synced' })).toThrow(/僅供查閱/)
+    expect(localStorage.getItem('eg.offlineQueue.v1')).toBe(before)
     expect(listOfflineQueue()).toHaveLength(2)
     expect(listOfflineQueue().find(row => row.clientOperationId === 'legacy-2')).toMatchObject({ status: 'synced', attempts: 0 })
   })

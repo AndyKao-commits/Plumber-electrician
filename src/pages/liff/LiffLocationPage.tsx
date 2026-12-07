@@ -4,7 +4,7 @@ import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { beginOnlineOperation } from '@/lib/onlineOperation'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { formatTaipei } from '@/lib/time'
@@ -51,20 +51,23 @@ export function LiffLocationPage() {
     if (!user) return
     const myRun = ++runId.current
     let cancelled = false
+    const connection = beginOnlineOperation()
 
     async function run() {
       setPhase('locating')
       setError(null)
       setSummary(null)
       try {
-        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
+        connection.assertConnected()
         const open = formal
           ? await supabaseRepos.getOpenAttendance(user!.id)
           : localDb.getOpenAttendance(user!.id)
         if (cancelled || myRun !== runId.current) return
         if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
+        connection.assertConnected()
         const pos = await readGps()
         if (cancelled || myRun !== runId.current) return
+        connection.assertConnected()
         setPhase('saving')
         const latitude = pos.coords.latitude
         const longitude = pos.coords.longitude
@@ -80,7 +83,7 @@ export function LiffLocationPage() {
         if (cancelled || myRun !== runId.current) return
         const recordedAt = new Date(pos.timestamp).toISOString()
         let saved: { recordedAt: string; label?: string | null; address?: string | null }
-        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
+        connection.assertConnected()
         if (formal) {
           saved = await supabaseRepos.createLocationCheckin(user!, {
             label,
@@ -89,6 +92,7 @@ export function LiffLocationPage() {
             longitude,
             source: 'web_gps',
             expectedAttendanceId: open.id,
+            assertConnected: connection.assertConnected,
             recordedAt,
           })
         } else {
@@ -121,12 +125,15 @@ export function LiffLocationPage() {
         if (cancelled || myRun !== runId.current) return
         setError(geoErrorMessage(err))
         setPhase('error')
+      } finally {
+        connection.dispose()
       }
     }
 
     void run()
     return () => {
       cancelled = true
+      connection.dispose()
     }
   // Profile refreshes must not start a second location write for the same identity.
   }, [userId, organizationId, formal, nonce])

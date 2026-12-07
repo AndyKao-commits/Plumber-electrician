@@ -5912,10 +5912,13 @@ export const supabaseRepos = {
       note?: string | null
       source?: LocationCheckin['source']
       expectedAttendanceId?: string
+      assertConnected?: () => void
       recordedAt?: string
     },
   ): Promise<LocationCheckin> {
+    input.assertConnected?.()
     const open = await this.getOpenAttendance(actor.id)
+    input.assertConnected?.()
     if (!open) throw new AppError('請先上班打卡，再紀錄施工地點')
     if (input.expectedAttendanceId && open.id !== input.expectedAttendanceId) throw new AppError('原始定位班次已變更，請人工確認草稿')
     const recordedAt = input.recordedAt ?? new Date().toISOString()
@@ -5933,6 +5936,7 @@ export const supabaseRepos = {
         .lte('recorded_at', new Date(stamp + 60_000).toISOString())
         .order('recorded_at', { ascending: false })
         .limit(5)
+      input.assertConnected?.()
       if (recentError) throw new AppError(toUserMessage(recentError, '無法檢查重複定位'))
       const duplicate = recent?.find(row => row.latitude != null && row.longitude != null &&
         input.latitude != null && input.longitude != null &&
@@ -5940,6 +5944,7 @@ export const supabaseRepos = {
         Math.abs(Number(row.longitude) - input.longitude) < 0.0001)
       if (duplicate) return mapLocationCheckin(duplicate, new Map())
     }
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('location_checkins')
       .insert({

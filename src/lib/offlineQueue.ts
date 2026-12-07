@@ -37,10 +37,6 @@ function readAll(): OfflineQueueItem[] {
   }
 }
 
-function writeAll(items: OfflineQueueItem[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
-}
-
 export function listOfflineQueue(): OfflineQueueItem[] {
   return readAll().sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
@@ -67,17 +63,9 @@ export function updateOfflineQueueItem(
     >
   >,
 ): OfflineQueueItem | null {
-  const all = readAll()
-  const idx = all.findIndex((i) => i.clientOperationId === clientOperationId)
-  if (idx < 0) return null
-  const updated: OfflineQueueItem = {
-    ...all[idx],
-    ...patch,
-    updatedAt: patch.updatedAt ?? new Date().toISOString(),
-  }
-  all[idx] = updated
-  writeAll(all)
-  return updated
+  void clientOperationId
+  void patch
+  throw new Error('歷史離線紀錄僅供查閱，不可修改或補送')
 }
 
 /** Historical records are retained; automatic cleanup and replay are disabled. */
@@ -103,11 +91,8 @@ export function isOfflineItemOwnedBy(item: OfflineQueueItem, actor: { id: string
 }
 
 export function markAttendanceCorrectionSubmitted(clientOperationId: string, actor: { id: string; organizationId: string }, correctionId: string): OfflineQueueItem {
-  const item = readAll().find(i => i.clientOperationId === clientOperationId)
-  if (!item || !isOfflineItemOwnedBy(item, actor) || !item.operationType.startsWith('attendance_') || !correctionId || item.status === 'synced' || item.status === 'correction_submitted') {
-    throw new Error('無法更新此出勤草稿')
-  }
-  const updated = updateOfflineQueueItem(clientOperationId, { status: 'correction_submitted', serverResourceId: correctionId, lastError: null })
-  if (!updated) throw new Error('找不到原始出勤草稿')
-  return updated
+  void clientOperationId
+  void actor
+  void correctionId
+  throw new Error('歷史離線紀錄僅供查閱，請使用正式出勤更正流程')
 }
