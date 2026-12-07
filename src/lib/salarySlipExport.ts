@@ -1,3 +1,4 @@
+import JSZip from 'jszip'
 import {
   PAY_TYPE_LABELS,
   SALARY_CATEGORY_LABELS,
@@ -95,9 +96,8 @@ export function downloadSalarySlipExcel(
   )
 }
 
-export async function downloadSalarySlipPdf(
+export async function buildSalarySlipPdfBlob(
   input: Parameters<typeof buildSalarySlipCsv>[0],
-  filenameBase: string,
 ) {
   const summary = summarizeSalaryMonth(input.entries, input.payments)
   const period = `${input.year} 年 ${input.month} 月`
@@ -151,6 +151,25 @@ export async function downloadSalarySlipPdf(
     <table><thead><tr><th>支付日</th><th>金額</th><th>備註</th></tr></thead>
     <tbody>${pays || '<tr><td colspan="3">無</td></tr>'}</tbody></table>
     </body></html>`
-  const blob = await htmlPagesToPdfBlob([html])
-  downloadBlob(blob, sanitizeFilename(filenameBase || '薪資單') + '.pdf')
+  return htmlPagesToPdfBlob([html])
+}
+
+export async function downloadSalarySlipPdf(input: Parameters<typeof buildSalarySlipCsv>[0], filenameBase: string) {
+  downloadBlob(await buildSalarySlipPdfBlob(input), sanitizeFilename(filenameBase || '薪資單') + '.pdf')
+}
+
+/** Management preview only: no release, payment or snapshot mutation. */
+export async function downloadSalaryPreviewBatch(
+  members: Array<{ userId: string; input: Parameters<typeof buildSalarySlipCsv>[0] }>,
+  year: number, month: number, format: 'csv' | 'pdf',
+) {
+  if (!members.length) throw new Error('沒有可匯出的薪資資料')
+  const zip = new JSZip()
+  for (const [index, member] of members.entries()) {
+    const name = sanitizeFilename(`薪資預覽_${index + 1}_${member.input.employeeName}_${year}-${month}`)
+    const input = member.input
+    if (format === 'csv') zip.file(name + '.csv', buildSalarySlipCsv(input))
+    else zip.file(name + '.pdf', await buildSalarySlipPdfBlob(input))
+  }
+  downloadBlob(await zip.generateAsync({type:'blob'}), `薪資預覽_${year}-${month}_${format}.zip`)
 }

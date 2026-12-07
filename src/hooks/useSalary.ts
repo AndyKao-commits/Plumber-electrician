@@ -244,6 +244,8 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     payments: paymentsQuery.data ?? [],
     allEntries: allEntriesQuery.data ?? [],
     allPayments: allPaymentsQuery.data ?? [],
+    isTeamSalaryReady: allEntriesQuery.isSuccess && allPaymentsQuery.isSuccess && !allEntriesQuery.isFetching && !allPaymentsQuery.isFetching,
+    teamSalaryError: allEntriesQuery.error ?? allPaymentsQuery.error,
     attendance: attendanceQuery.data ?? [],
     isLoading:
       settingsQuery.isLoading ||

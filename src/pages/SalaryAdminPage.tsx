@@ -21,6 +21,7 @@ import { localDb } from '@/lib/localDb'
 import {
   downloadSalarySlipExcel,
   downloadSalarySlipPdf,
+  downloadSalaryPreviewBatch,
 } from '@/lib/salarySlipExport'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { taipeiDateString } from '@/lib/time'
@@ -33,6 +34,7 @@ export function SalaryAdminPage() {
   const [month, setMonth] = useState(now.month)
   const [selectedUserId, setSelectedUserId] = useState('')
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
+  const [batchExporting, setBatchExporting] = useState(false)
 
   const directoryQuery = useQuery({
     queryKey: [...userKeys.directory(), 'salary'],
@@ -57,6 +59,8 @@ export function SalaryAdminPage() {
     payments,
     allEntries,
     allPayments,
+    isTeamSalaryReady,
+    teamSalaryError,
     upsertSetting,
     createEntry,
     updateEntryStatus,
@@ -140,6 +144,22 @@ export function SalaryAdminPage() {
     return <div className="empty">僅老闆可進入薪資管理</div>
   }
 
+  async function exportTeamPreview(format: 'csv' | 'pdf') {
+    if (!isTeamSalaryReady || batchExporting || !user || !isBossLike(user)) return
+    setBatchExporting(true)
+    setFormError(null)
+    try {
+      const batch = members.flatMap(m => {
+        const memberEntries = allEntries.filter(e => e.userId === m.id && e.status !== 'cancelled')
+        const memberPayments = allPayments.filter(p => p.employeeId === m.id)
+        return memberEntries.length || memberPayments.length ? [{ userId: m.id, input: { employeeName: m.name, year, month, setting: null, entries: memberEntries, payments: memberPayments } }] : []
+      })
+      await downloadSalaryPreviewBatch(batch, year, month, format)
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : '批次匯出失敗')
+    } finally { setBatchExporting(false) }
+  }
+
   return (
     <div className="stack fade-up">
       <section className="panel stack">
@@ -168,6 +188,16 @@ export function SalaryAdminPage() {
         </div>
       </section>
 
+      <section className="panel stack">
+        <strong>全員薪資預覽匯出</strong>
+        <p className="muted">依選定月份下載個別檔案的 ZIP，包含待確認項目；不是正式發放薪資單，不會變更薪資狀態。</p>
+        <div className="grid-2">
+          <button type="button" className="btn btn-steel" disabled={!isTeamSalaryReady || batchExporting || directoryQuery.isFetching || !directoryQuery.isSuccess} onClick={() => void exportTeamPreview('csv')}>批次 Excel（CSV）</button>
+          <button type="button" className="btn btn-steel" disabled={!isTeamSalaryReady || batchExporting || directoryQuery.isFetching || !directoryQuery.isSuccess} onClick={() => void exportTeamPreview('pdf')}>批次 PDF</button>
+        </div>
+        {batchExporting ? <p role="status">匯出中…</p> : null}
+        {teamSalaryError || formError ? <p role="alert">{teamSalaryError?.message || formError}</p> : null}
+      </section>
       <section className="panel stack">
         <strong>
           {year}/{month} 尚未支付

@@ -662,9 +662,9 @@ export function ExpensesPage() {
           <button
             className="btn btn-steel"
             type="submit"
-            disabled={isCreatingReceipt || isUpsertingTemporaryLocation}
+            disabled={submittingEntry || isCreatingReceipt || isUpsertingTemporaryLocation}
           >
-            {isCreatingReceipt ? '送出中…' : '送出待確認'}
+            {submittingEntry || isCreatingReceipt ? '送出中…' : '送出待確認'}
           </button>
         </form>
       </section>
