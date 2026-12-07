@@ -182,6 +182,17 @@ do $$ declare s public.salary_statements; begin
  update public.salary_entries set amount=1200 where user_id=s.employee_id;
  if (select entries->0->>'amount' from public.salary_statements where id=s.id) <> '1000' then raise exception 'snapshot changed'; end if;
  if (public.confirm_salary_statement(s.employee_id,2026,11)).version<>2 then raise exception 'version not incremented'; end if;
+ if (select count(*) from public.audit_logs where target_type='salary_statement' and target_id=s.id::text and action in ('salary_statement.confirm','salary_statement.release'))<>2 then raise exception 'salary audit missing'; end if;
+ declare v2 public.salary_statements; begin
+ v2:=public.confirm_salary_statement(s.employee_id,2026,11);
+ update public.salary_entries set amount=1300 where user_id=s.employee_id;
+ begin
+ perform public.release_salary_statement(v2.id);
+ raise exception 'stale statement released';
+ exception when raise_exception then if sqlerrm not like '%薪資資料已變更%' then raise; end if;
+ end;
+ if (select status from public.salary_statements where id=v2.id)<>'confirmed' then raise exception 'stale state changed'; end if;
+ end;
  perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
  if (select count(*) from public.salary_statements)<>1 then raise exception 'released visibility mismatch'; end if;
  perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000006',true);
