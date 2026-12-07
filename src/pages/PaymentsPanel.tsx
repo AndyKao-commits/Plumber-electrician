@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import {
   PAYMENT_METHOD_LABELS,
   billingDocumentOpenAmount,
@@ -21,6 +22,7 @@ type Props = {
   quote: Quotation
   billingDocuments: BillingDocument[]
   payments: CustomerPayment[]
+  unlinkedFieldReceipts: number
   allocations: PaymentAllocation[]
   advances: CustomerAdvance[]
   advanceApplications: AdvanceApplication[]
@@ -53,6 +55,7 @@ export function PaymentsPanel({
   quote,
   billingDocuments,
   payments,
+  unlinkedFieldReceipts,
   allocations,
   advances,
   advanceApplications,
@@ -186,9 +189,14 @@ export function PaymentsPanel({
         </p>
       )}
 
+      {unlinkedFieldReceipts > 0 ? (
+        <p className="muted" style={{ margin: 0 }}>
+          此報價有 {unlinkedFieldReceipts} 筆已確認現場收款尚未建立帳務關聯。請先到 <Link to="/expenses">收支簿</Link> 連結，避免把同一筆款項再登錄一次。
+        </p>
+      ) : null}
       {canManage && gate.ok ? (
         <>
-          <form className="stack" onSubmit={(e) => void onPay(e)}>
+          {unlinkedFieldReceipts === 0 ? <form className="stack" onSubmit={(e) => void onPay(e)}>
             <strong>登錄收款</strong>
             <div className="grid-2">
               <div className="field">
@@ -219,7 +227,7 @@ export function PaymentsPanel({
             <button className="btn btn-steel" type="submit" disabled={saving}>
               確認收款
             </button>
-          </form>
+          </form> : null}
 
           <form className="stack" onSubmit={(e) => void onAlloc(e)}>
             <strong>分配收款 → 請款單</strong>
