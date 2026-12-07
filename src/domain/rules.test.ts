@@ -10,6 +10,7 @@ import {
   applyReturnAgainstInbound,
 } from './inventoryCost'
 import {
+  FEATURE_FLAGS, MORE_MENU, ADVANCED_ERP_PATHS,
   assertQuoteAssociation,
   assertQuoteDraftEditable,
   calcFinalPayable,
@@ -200,5 +201,20 @@ describe('Owner self approval', () => {
         requesterId: 'worker',
       }),
     ).toBe(true)
+  })
+})
+
+describe('V1.1 release surface', () => {
+  it('keeps online-only, same-day attendance and reply-only rules', () => {
+    expect(FEATURE_FLAGS.offlineFirst).toBe(false)
+    expect(FEATURE_FLAGS.overnightShiftsAllowed).toBe(false)
+    expect(FEATURE_FLAGS.lineProactivePush).toBe(false)
+    expect(FEATURE_FLAGS.autoDeductBreak).toBe(false)
+  })
+  it('does not advertise retired queue or disabled ERP routes', () => {
+    const paths: string[] = MORE_MENU.flatMap(group => Array.from(group.items).map(item => item.path))
+    expect(paths).not.toContain('/offline-queue')
+    expect(FEATURE_FLAGS.showAdvancedErp).toBe(false)
+    for (const path of ADVANCED_ERP_PATHS) expect(paths).not.toContain(path)
   })
 })

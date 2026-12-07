@@ -95,3 +95,7 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 ### 第 79 筆驗證及第 80 筆增補
 
 第 79 筆 `2adbd3cddf65b7e8347c4905b9f26be1d20da949`：Database #194、LINE #124 通過，Build #284 的 profileWrite.repository.test.ts 尚要求舊前端稽核呼叫，310/311 通過。第 80 筆修正該過時預期；額度設定同交易稽核，網站及 LINE 待辦完成同交易稽核（重複完成不新增稽核），網站通知單筆變更需確認實際影響筆數，個人新增待辦使用既有原子指派 RPC。新增 DB 隔離測試，待最新 SHA CI。一般通知仍為 best-effort 站內通知、不主動推播；未宣稱所有背景通知原子化。歷史 appendAuditLog 相容方法保留，正式 Repository 內不再由業務方法呼叫。採購緊急占額與採購資料分段交易、報價匯出版本與通知等仍需依實際啟用範圍核對，實機與回復驗收未完成，維持 14/15。
+
+### 第 80 筆驗證及第 81 筆增補
+
+第 80 筆 `1d1622f4e4fd9155aa6f9d0ca08ba72d99954939`：Build #285（79 檔／311 案例，238 檔清查、SW 9 靜態資源）、Database #195、LINE #125 全通過。第 81 筆回歸發現產品旗標 offlineFirst 與 overnightShiftsAllowed 仍為 true、更多選單仍宣傳離線佇列，已按既定規格修正並新增測試。停用帳號的組織、角色、有效功能 helper 增加啟用條件，LINE findProfile 過濾停用帳號，網站登入拒絕未啟用／不可存取 profile；新增停用、撤權與重新啟用隔離 DB 測試，待最新 SHA CI。進階 ERP 路由維持停用（showAdvancedErp=false），原始功能與歷史資料保留，不能把路由停用視同所有 legacy API 都已隔離。既有公開註冊空白公司時加入最早組織的規則及其他舊 RPC 仍需發布前確認，不自行改變註冊政策。維持 14/15，未進行正式部署。

@@ -1611,6 +1611,7 @@ async function findProfile(
     .from('profiles')
     .select('id, organization_id, name, line_user_id, role, access_template')
     .eq('line_user_id', lineUserId)
+    .eq('account_status', 'active')
     .maybeSingle()
   if (error) {
     throw new Error('profile lookup failed')

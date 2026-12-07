@@ -1122,7 +1122,7 @@ export const supabaseRepos = {
 
     const { data, error } = await selectProfileRow(auth.user.id)
     if (error) throw new AppError(toUserMessage(error, '無法讀取個人資料'))
-    if (!data) return null
+    if (!data || data.account_status === 'disabled') return null
     return mapUser({ ...data, email: data.email ?? auth.user.email ?? null })
   },
 
@@ -1145,7 +1145,10 @@ export const supabaseRepos = {
       data.user.id,
     )
     if (profileError) throw new AppError(toUserMessage(profileError, '無法讀取個人資料'))
-    if (!profile) throw new AppError('帳號已登入，但尚未建立 profiles 資料列')
+    if (!profile || profile.account_status === 'disabled') {
+      await client.auth.signOut()
+      throw new AppError('帳號未啟用或無法存取，請聯絡管理員')
+    }
     return mapUser({ ...profile, email: profile.email ?? data.user.email ?? null })
   },
 

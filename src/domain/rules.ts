@@ -55,8 +55,8 @@ export const DEFAULT_PURCHASE_RULES: PurchaseRuleSnapshot = {
 export const FEATURE_FLAGS = {
   /** V1.0：簡化現場流程；複雜 ERP 入口隱藏 */
   v1Simplified: true,
-  /** 現場離線先記、恢復網路後同步（正式上線必要） */
-  offlineFirst: true,
+  /** 正式業務僅限連線操作，不支援離線佇列及補送。 */
+  offlineFirst: false,
   gpsOptionalOnClockIn: true,
   autoDeductBreak: false,
   payrollMonthly: true,
@@ -68,7 +68,7 @@ export const FEATURE_FLAGS = {
   lineProactivePush: false,
   inAppNotificationsOnly: true,
   equalProjectPermissions: true,
-  overnightShiftsAllowed: true,
+  overnightShiftsAllowed: false,
   emailPasswordLoginPrimary: true,
   lineAsEntryOnly: true,
   movingAverageInventoryCost: false,
@@ -135,12 +135,6 @@ export const MORE_MENU = [
         label: '施工回報',
         path: '/reports',
         description: '文字回報列表',
-      },
-      {
-        id: 'offline-queue',
-        label: '離線佇列',
-        path: '/offline-queue',
-        description: '離線草稿與連線後同步',
       },
     ],
   },
