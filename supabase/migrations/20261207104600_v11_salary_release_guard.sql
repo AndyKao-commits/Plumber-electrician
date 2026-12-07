@@ -20,8 +20,8 @@ begin
  v:=coalesce(result.version,0)+1;
  insert into public.salary_statements(organization_id,employee_id,period_year,period_month,version,employee_name,entries,payments,confirmed_by)
  values(org,p_employee,p_year,p_month,v,employee_name,snapshot,payment_snapshot,auth.uid()) returning * into result;
- insert into public.audit_logs(organization_id,action,actor_id,target_type,target_id,after_json,result)
- values(org,'salary_statement.confirm',auth.uid(),'salary_statement',result.id::text,jsonb_build_object('version',result.version)::text,'ok');
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,after_json,result)
+ values(org,'salary_statement.confirm',auth.uid(),(select name from public.profiles where id=auth.uid()),'salary_statement',result.id::text,jsonb_build_object('version',result.version)::text,'ok');
  return result;
 end $$;
 create or replace function public.release_salary_statement(p_id uuid)
@@ -40,7 +40,7 @@ begin
  if exists(select 1 from public.salary_entries e where e.organization_id=result.organization_id and e.user_id=result.employee_id and e.period_year=result.period_year and e.period_month=result.period_month and e.status in ('draft','pending')) then raise exception '仍有待確認薪資'; end if;
  if exists(select 1 from public.salary_statements s where s.organization_id=result.organization_id and s.employee_id=result.employee_id and s.period_year=result.period_year and s.period_month=result.period_month and s.version>result.version) then raise exception '請發放最新版本'; end if;
  update public.salary_statements set status='released',released_by=auth.uid(),released_at=now() where id=p_id returning * into result;
- insert into public.audit_logs(organization_id,action,actor_id,target_type,target_id,after_json,result) values(result.organization_id,'salary_statement.release',auth.uid(),'salary_statement',result.id::text,jsonb_build_object('version',result.version)::text,'ok');
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,after_json,result) values(result.organization_id,'salary_statement.release',auth.uid(),(select name from public.profiles where id=auth.uid()),'salary_statement',result.id::text,jsonb_build_object('version',result.version)::text,'ok');
  return result;
 end $$;
 revoke execute on function public.confirm_salary_statement(uuid,int,int),public.release_salary_statement(uuid) from public,anon;
