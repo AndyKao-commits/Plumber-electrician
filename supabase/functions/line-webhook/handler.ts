@@ -2895,33 +2895,15 @@ async function assignAttendanceSite(
   }
 
   const now = new Date().toISOString()
-  const { error } = await admin
-    .from('attendance')
-    .update({ site_id: site.id, job_type: 'project' })
-    .eq('id', open.id)
-    .eq('user_id', profile.id)
-  if (error) {
-    console.warn('[line-webhook] assign site failed', error.message)
-    return [textMsg('更新工地失敗，請稍後再試。')]
-  }
-
-  // Append a visit record every time (never only overwrite attendance.site_id).
-  const { error: visitError } = await admin.from('location_checkins').insert({
-    organization_id: profile.organization_id,
-    user_id: profile.id,
-    recorded_at: now,
-    source: 'attendance_site',
-    site_id: site.id,
-    label: site.name,
-    attendance_id: open.id,
+  const { data, error } = await admin.rpc('assign_attendance_site_line_atomic', {
+    p_user_id: profile.id,
+    p_org_id: profile.organization_id,
+    p_site_id: site.id,
+    p_expected_attendance_id: open.id,
   })
-  if (visitError) {
-    console.warn('[line-webhook] attendance visit insert failed', visitError.message)
-    return [
-      textMsg(
-        `工地欄位已更新為「${site.name}」，但到訪紀錄寫入失敗，請再選一次或到網站補登。`,
-      ),
-    ]
+  if (error || !data || data.id !== open.id || data.site_id !== site.id) {
+    console.warn('[line-webhook] atomic assign site failed', error?.message)
+    return [textMsg('工地與到訪紀錄未確認完成，請重新查詢後再操作。')]
   }
 
   if (draft) await finalizeDraft(admin, draft.id, 'completed')

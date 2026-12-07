@@ -535,8 +535,7 @@ end $legacy$;
 
 -- Verify construction photo permissions for assigned worker and supervisor.
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
-insert into public.site_members(organization_id,site_id,user_id)
-values(public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','b1100000-0000-4000-8000-000000000004');
+select public.set_site_members_atomic('c1100000-0000-4000-8000-000000000001',array['b1100000-0000-4000-8000-000000000004'::uuid]);
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
 do $$ declare p text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/construction-ci.jpg'; begin
  insert into storage.objects(bucket_id,name) values('site-photos',p);

@@ -33,6 +33,8 @@ jobs:
         run: bash supabase/tests/replay-isolated.sh
       - name: V1.1 manager authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
+      - name: Atomic site assignment and membership authorization
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_site_assignment_atomic.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking

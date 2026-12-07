@@ -1327,26 +1327,10 @@ export const supabaseRepos = {
   ): Promise<void> {
     if (!isBossLike(actor)) throw new AppError('僅管理員可設定工地權限')
     const sid = requireUuid(siteId, '工地')
-    const { error: delError } = await sb()
-      .from('site_members')
-      .delete()
-      .eq('site_id', sid)
-    if (delError) throw new AppError(toUserMessage(delError, '無法更新工地權限'))
-    const rows = userIds.map((uid) => ({
-      site_id: sid,
-      user_id: requireUuid(uid, '成員'),
-      organization_id: actor.organizationId,
-      created_by: actor.id,
-    }))
-    if (rows.length === 0) return
-    const { error } = await sb().from('site_members').insert(rows)
+    const ids = [...new Set(userIds.map(uid => requireUuid(uid, '成員')))]
+    const { data, error } = await sb().rpc('set_site_members_atomic', { p_site_id: sid, p_user_ids: ids })
     if (error) throw new AppError(toUserMessage(error, '無法更新工地權限'))
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'site_members',
-      targetId: sid,
-      after: { userIds },
-    })
+    if (data !== sid) throw new AppError('未確認工地權限更新，請重新整理確認結果')
   },
 
   async updateProfile(
@@ -2539,41 +2523,10 @@ export const supabaseRepos = {
   async assignSite(userId: string, siteId: string): Promise<AttendanceRecord> {
     const uid = requireUuid(userId, '使用者')
     const sid = requireUuid(siteId, '工地')
-    const open = await this.getOpenAttendance(uid)
-    if (!open) throw new AppError('請先上班再選擇工地')
-
-    const { data, error } = await sb()
-      .from('attendance')
-      .update({ site_id: sid, job_type: 'project' })
-      .eq('id', open.id)
-      .eq('user_id', uid)
-      .select(
-        'id, organization_id, user_id, status, clock_in_at, clock_out_at, site_id, job_type, latitude, longitude, note',
-      )
-      .single()
+    const { data, error } = await sb().rpc('assign_attendance_site_atomic', { p_site_id: sid })
     if (error) throw new AppError(toUserMessage(error, '無法更新目前工地'))
-    const record = mapAttendance(data)
-
-    // Each site pick appends a visit row (do not only overwrite attendance.site_id).
-    const { data: siteRow } = await sb()
-      .from('sites')
-      .select('name')
-      .eq('id', sid)
-      .maybeSingle()
-    const siteName = siteRow?.name ? String(siteRow.name) : null
-    const { error: visitError } = await sb().from('location_checkins').insert({
-      organization_id: record.organizationId,
-      user_id: uid,
-      recorded_at: new Date().toISOString(),
-      source: 'attendance_site',
-      site_id: sid,
-      label: siteName,
-      attendance_id: open.id,
-    })
-    if (visitError) {
-      console.warn('[assignSite] visit insert failed', visitError.message)
-    }
-    return record
+    if (!data || data.user_id !== uid || data.site_id !== sid) throw new AppError('未確認工地指派，請重新整理確認結果')
+    return mapAttendance(data)
   },
 
   async listAttendanceCorrections(actor: AppUser): Promise<AttendanceCorrection[]> {
