@@ -1,3 +1,6 @@
+import { useSalaryStatements } from '@/hooks/useSalaryStatements'
+import { salaryStatementExportInput } from '@/domain/salaryStatement'
+import { downloadSalarySlipExcel, downloadSalarySlipPdf } from '@/lib/salarySlipExport'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { buildMonthGrid } from '@/domain/attendanceCalendar'
@@ -47,6 +50,8 @@ export function MySalaryPage() {
     month,
     user?.id,
   )
+  const statements = useSalaryStatements(year,month,user?.id ?? '',true)
+  const [downloadError,setDownloadError] = useState('')
   const summary = useMemo(
     () => summarizeSalaryMonth(entries, payments),
     [entries, payments],
@@ -253,6 +258,21 @@ export function MySalaryPage() {
             ? ` · 待確認 NT$${summary.pendingTotal.toLocaleString()}`
             : ''}
         </p>
+      </section>
+
+      <section className="panel stack">
+        <strong>已發放薪資單</strong>
+        {statements.loading ? <p>載入中…</p> : null}
+        {statements.error || downloadError ? <p role="alert">{statements.error?.message || downloadError}</p> : null}
+        {statements.statements.map(s=><div className="site-link stack" key={s.id}>
+          <strong>V{s.version} · 已發放</strong>
+          <p>發放日期：{s.released_at?.slice(0,10)}</p>
+          <div className="grid-2">
+            <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}>下載 CSV</button>
+            <button type="button" className="btn btn-ghost" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}>下載 PDF</button>
+          </div>
+        </div>)}
+        {!statements.loading && !statements.statements.length ? <p>本月尚無已發放薪資單</p> : null}
       </section>
 
       <section className="panel stack">

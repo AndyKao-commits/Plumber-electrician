@@ -88,7 +88,7 @@ export function buildDailyWageDrafts(input: {
   return drafts.sort((a, b) => a.attendanceDate.localeCompare(b.attendanceDate))
 }
 
-export function workDaysFromEntries(entries: SalaryEntry[]): number {
+export function workDaysFromEntries(entries: Pick<SalaryEntry, 'status' | 'category' | 'source' | 'dayFraction'>[]): number {
   let days = 0
   for (const e of entries) {
     if (e.status === 'cancelled' || e.status === 'draft') continue

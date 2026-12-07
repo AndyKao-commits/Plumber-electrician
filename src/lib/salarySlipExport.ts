@@ -29,13 +29,14 @@ export function buildSalarySlipCsv(input: {
   year: number
   month: number
   setting: EmployeePaySetting | null
-  entries: SalaryEntry[]
-  payments: SalaryPayment[]
+  statementLabel?: string
+  entries: Pick<SalaryEntry, 'id' | 'entryDate' | 'category' | 'title' | 'amount' | 'status' | 'note' | 'source' | 'attendanceDate' | 'dayFraction'>[]
+  payments: Pick<SalaryPayment, 'id' | 'paidOn' | 'settlementYear' | 'settlementMonth' | 'amount' | 'note'>[]
 }): string {
   const summary = summarizeSalaryMonth(input.entries, input.payments)
   const period = `${input.year}/${String(input.month).padStart(2, '0')}`
   const lines: string[] = [
-    ['薪資單', csvCell(input.employeeName), period].join(','),
+    [csvCell(input.statementLabel ?? '薪資單'), csvCell(input.employeeName), period].join(','),
     [
       '出工天數',
       summary.workDays,
@@ -52,7 +53,7 @@ export function buildSalarySlipCsv(input: {
       '薪資設定',
       input.setting
         ? `${PAY_TYPE_LABELS[input.setting.payType]} ${input.setting.baseAmount}`
-        : '未設定',
+        : input.statementLabel ? '未列入快照' : '未設定',
     ].join(','),
     '',
     ['日期', '類別', '項目', '金額', '狀態', '備註'].join(','),
@@ -132,7 +133,7 @@ export async function buildSalarySlipPdfBlob(
       .sum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
       .sum div{border:1px solid #eee;padding:8px;border-radius:8px}
     </style></head><body>
-    <h1>薪資單 · ${escapeHtml(input.employeeName)}</h1>
+    <h1>${escapeHtml(input.statementLabel ?? '薪資單')} · ${escapeHtml(input.employeeName)}</h1>
     <p class="meta">${escapeHtml(period)}${
       input.setting
         ? ` · ${PAY_TYPE_LABELS[input.setting.payType]} NT$${input.setting.baseAmount.toLocaleString()}`

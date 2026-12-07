@@ -121,8 +121,8 @@ export const SALARY_CATEGORY_COLORS: Record<SalaryEntryCategory, string> = {
 }
 
 export function summarizeSalaryMonth(
-  entries: SalaryEntry[],
-  payments: SalaryPayment[] = [],
+  entries: Pick<SalaryEntry, 'status' | 'amount' | 'category' | 'source' | 'dayFraction'>[],
+  payments: Pick<SalaryPayment, 'amount'>[] = [],
 ): SalaryMonthSummary {
   let confirmedTotal = 0
   let pendingTotal = 0

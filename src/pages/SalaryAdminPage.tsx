@@ -1,3 +1,5 @@
+import { useSalaryStatements } from '@/hooks/useSalaryStatements'
+import { salaryStatementExportInput } from '@/domain/salaryStatement'
 import { useEffect, useMemo, useState } from 'react'
 import { buildMonthGrid } from '@/domain/attendanceCalendar'
 import { isBossLike } from '@/domain/roleGroups'
@@ -52,6 +54,7 @@ export function SalaryAdminPage() {
   const members = directoryQuery.data ?? []
   const activeUserId = selectedUserId || members[0]?.id || ''
   const activeMember = members.find((m) => m.id === activeUserId)
+  const statements = useSalaryStatements(year, month, activeUserId)
 
   const {
     setting,
@@ -232,6 +235,26 @@ export function SalaryAdminPage() {
 
       {activeMember ? (
         <>
+          <section className="panel stack">
+            <strong>正式薪資單 · {activeMember.name}</strong>
+            <p className="muted">確認後保留快照；發放僅提供薪資單，不代表付款。</p>
+            {!statements.enabled ? <p>正式薪資單需連線至正式資料服務。</p> : <>
+              <button type="button" className="btn btn-steel" disabled={statements.busy || isSaving || statements.loading} onClick={() => { if(window.confirm('確認本月薪資單快照？')) void statements.confirm().catch(()=>undefined) }}>確認薪資單</button>
+              {statements.loading ? <p>載入中…</p> : null}
+              {statements.error ? <p role="alert">{statements.error.message}</p> : null}
+              {statements.statements.map((s,index) => <div className="site-link stack" key={s.id}>
+                <strong>V{s.version} · {s.status === 'released' ? '已發放' : '已確認'}</strong>
+                <p>{s.confirmed_at.slice(0,10)} 確認</p>
+                {index === 0 && s.status === 'confirmed' ? <button type="button" className="btn btn-steel" disabled={statements.busy || isSaving} onClick={()=>{if(window.confirm('發放此版本薪資單？不會執行付款。')) void statements.release(s.id).catch(()=>undefined)}}>發放薪資單</button> : null}
+                <div className="grid-2">
+                  <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${s.employee_name}_${year}-${month}_V${s.version}`)}>CSV</button>
+                  <button type="button" className="btn btn-ghost" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${s.employee_name}_${year}-${month}_V${s.version}`).catch(err=>setFormError(String(err)))}>PDF</button>
+                </div>
+              </div>)}
+              {!statements.loading && !statements.statements.length ? <p>尚無正式薪資單</p> : null}
+            </>}
+          </section>
+
           <section className="panel stack">
             <strong>{activeMember.name} · 薪資設定</strong>
             <div className="field">
