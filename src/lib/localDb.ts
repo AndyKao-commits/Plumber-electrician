@@ -1103,12 +1103,13 @@ export const localDb = {
   createRoleGroup(
     input: Omit<import('@/domain/roleGroups').RoleGroupDefinition, 'id' | 'builtIn'>,
   ): import('@/domain/roleGroups').RoleGroupDefinition {
+    if (input.template === 'finance') throw new Error('財務身分已停用')
     const all = this.listRoleGroups()
     const group = withNormalizedFeatures({
       id: `rg-${crypto.randomUUID()}`,
       name: input.name.trim(),
       template: input.template,
-      financeAuthorized: Boolean(input.financeAuthorized),
+      financeAuthorized: input.template === 'owner',
       features: input.features,
     })
     if (!group.name) throw new Error('請輸入身分組名稱')
@@ -1148,20 +1149,21 @@ export const localDb = {
       > | null
     },
   ): AppUser {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new Error('僅管理員可管理身分及權限')
     if (input.accessTemplate === 'owner' && !isBossLike(actor)) {
       throw new Error('僅老闆等級帳號可授權等同老闆權限')
     }
     const users = this.getUsers()
     const idx = users.findIndex((u) => u.id === targetUserId)
     if (idx < 0) throw new Error('找不到使用者')
+    if (users[idx].organizationId !== actor.organizationId) throw new Error('不得跨組織設定')
     if (isPrimaryBoss(users[idx])) throw new Error('不可變更老闆帳號的身分組')
     const updated: AppUser = {
       ...users[idx],
       roleGroupId: input.roleGroupId ?? null,
       roleGroupName: input.roleGroupName,
       accessTemplate: input.accessTemplate,
-      financeAuthorized: input.financeAuthorized,
+      financeAuthorized: input.accessTemplate === 'owner',
       features: input.features ?? null,
       permissionOverrides: input.permissionOverrides ?? null,
     }
@@ -3550,7 +3552,7 @@ export const localDb = {
   },
 
   createCaseOperatingCost(
-    actor: { id: string; role: string; financeAuthorized?: boolean },
+    actor: { id: string; role: string; accessTemplate?: string | null; financeAuthorized?: boolean },
     input: {
       quotationId: string
       kind: OperatingCostKind
@@ -3559,10 +3561,7 @@ export const localDb = {
       warrantyFree?: boolean
     },
   ): CaseOperatingCost {
-    assertCanRecordOperatingCost(
-      actor.role,
-      Boolean(actor.financeAuthorized),
-    )
+    assertCanRecordOperatingCost(permissionRoleOf(actor), false)
     assertOperatingCostAmount(input.amount)
     const quote = this.getQuotation(input.quotationId)
     if (!quote) throw new Error('找不到報價')

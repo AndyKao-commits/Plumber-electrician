@@ -1804,7 +1804,8 @@ export const supabaseRepos = {
       features?: import('@/domain/featureAccess').FeatureMap
     },
   ) {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可管理身分及權限')
+    if (input.template === 'finance') throw new AppError('財務身分已停用')
     const name = input.name.trim()
     if (!name) throw new AppError('請輸入身分組名稱')
     const features =
@@ -1815,7 +1816,7 @@ export const supabaseRepos = {
         organization_id: actor.organizationId,
         name,
         template: input.template,
-        finance_authorized: Boolean(input.financeAuthorized),
+        finance_authorized: input.template === 'owner',
         permissions: features,
         created_by: actor.id,
       })
@@ -1836,7 +1837,7 @@ export const supabaseRepos = {
     groupId: string,
     features: import('@/domain/featureAccess').FeatureMap,
   ) {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可管理身分及權限')
     const { data, error } = await sb()
       .from('org_role_groups')
       .update({ permissions: features })
@@ -1868,7 +1869,7 @@ export const supabaseRepos = {
       > | null
     },
   ): Promise<AppUser> {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可管理身分及權限')
     if (input.accessTemplate === 'owner' && !isBossLike(actor)) {
       throw new AppError('僅管理員可授予管理員等級權限')
     }
@@ -1877,7 +1878,7 @@ export const supabaseRepos = {
       p_target_user_id: tid,
       p_role_group_name: input.roleGroupName,
       p_access_template: input.accessTemplate,
-      p_finance_authorized: input.financeAuthorized,
+      p_finance_authorized: input.accessTemplate === 'owner',
       p_role_group_id: input.roleGroupId ?? null,
       p_features: input.features ?? null,
       p_permission_overrides: input.permissionOverrides ?? null,
