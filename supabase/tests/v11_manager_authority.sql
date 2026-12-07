@@ -234,4 +234,40 @@ do $$ declare l public.receipt_payment_links; begin
  exception when raise_exception then if sqlerrm not like '%僅管理員%' then raise; end if;
  end;
 end $$;
+-- Linked receipt/payment cannot diverge. An existing refund blocks atomic void.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.customer_refunds(organization_id,quotation_id,payment_id,refund_number,amount,method,reason,created_by)
+select l.organization_id,r.quotation_id,l.payment_id,'CI-REF-LINK',10,'cash','CI refund',auth.uid()
+from public.receipt_payment_links l join public.cash_receipt_reports r on r.id=l.receipt_id
+where l.receipt_id='f1100000-0000-4000-8000-000000000001';
+do $$ begin
+ begin
+  perform public.void_linked_receipt_payment('f1100000-0000-4000-8000-000000000001','CI test');
+  raise exception 'refunded payment void succeeded';
+ exception when raise_exception then
+  if sqlerrm not like '%已有請款分配或退款%' then raise; end if;
+ end;
+ if (select r.status from public.cash_receipt_reports r where r.id='f1100000-0000-4000-8000-000000000001')<>'confirmed'
+ then raise exception 'receipt changed after rejected void'; end if;
+end $$;
+delete from public.customer_refunds where refund_number='CI-REF-LINK';
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $$ begin
+ begin
+  perform public.void_linked_receipt_payment('f1100000-0000-4000-8000-000000000001','worker');
+  raise exception 'worker void succeeded';
+ exception when raise_exception then if sqlerrm not like '%僅管理員%' then raise; end if;
+ end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+do $$ declare l public.receipt_payment_links; begin
+ l:=public.void_linked_receipt_payment('f1100000-0000-4000-8000-000000000001','CI correction');
+ if (select status from public.cash_receipt_reports where id=l.receipt_id)<>'cancelled'
+   or (select status from public.customer_payments where id=l.payment_id)<>'void'
+ then raise exception 'atomic void state mismatch'; end if;
+ perform public.void_linked_receipt_payment(l.receipt_id,'CI duplicate');
+ if (select count(*) from public.audit_logs where action='receipt_payment.void' and target_id=l.receipt_id::text)<>1
+ then raise exception 'duplicate void audit'; end if;
+end $$;
+
 rollback;
