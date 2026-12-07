@@ -49,6 +49,12 @@ export function useFieldFinance(userId: string | undefined) {
     },
   })
 
+  const receiptLinksQuery = useQuery({
+    queryKey: [...fieldFinanceKeys.all, 'receipt-payment-links'],
+    enabled: Boolean(userId && user && formal && isBossLike(user)),
+    queryFn: () => supabaseRepos.listReceiptPaymentLinks(user!),
+  })
+
   const advancesQuery = useQuery({
     queryKey: [...fieldFinanceKeys.all, 'advances'],
     enabled: Boolean(userId),
@@ -311,6 +317,34 @@ export function useFieldFinance(userId: string | undefined) {
     onSuccess: invalidate,
   })
 
+  const linkReceiptPayment = useMutation({
+    mutationFn: async (input: { receiptId: string; paymentId?: string | null; method?: import('@/domain/types').PaymentMethod }) => {
+      if (!user || !formal) throw new Error('僅正式模式可整合收款')
+      if (!isBrowserOnline()) throw new Error('請先連線，再整合收款')
+      return supabaseRepos.linkReceiptPayment(user, input)
+    },
+    networkMode: 'always',
+    retry: false,
+    onSuccess: () => {
+      invalidate()
+      void queryClient.invalidateQueries({ queryKey: ['payments'] })
+    },
+  })
+
+  const voidLinkedReceiptPayment = useMutation({
+    mutationFn: async (input: { receiptId: string; reason: string }) => {
+      if (!user || !formal) throw new Error('僅正式模式可作廢關聯收款')
+      if (!isBrowserOnline()) throw new Error('請先連線，再作廢關聯收款')
+      return supabaseRepos.voidLinkedReceiptPayment(user, input.receiptId, input.reason)
+    },
+    networkMode: 'always',
+    retry: false,
+    onSuccess: () => {
+      invalidate()
+      void queryClient.invalidateQueries({ queryKey: ['payments'] })
+    },
+  })
+
   const createAdvance = useMutation({
     mutationFn: async (input: {
       siteId?: string | null
@@ -375,6 +409,7 @@ export function useFieldFinance(userId: string | undefined) {
   return {
     expenses: expensesQuery.data ?? [],
     receipts: receiptsQuery.data ?? [],
+    receiptPaymentLinks: receiptLinksQuery.data ?? [],
     advances: advancesQuery.data ?? [],
     createExpense: createExpense.mutateAsync,
     isCreatingExpense: createExpense.isPending,
@@ -388,6 +423,10 @@ export function useFieldFinance(userId: string | undefined) {
     confirmReceipt: confirmReceipt.mutateAsync,
     confirmReceiptError: confirmReceipt.error,
     linkReceiptQuote: linkReceiptQuote.mutateAsync,
+    linkReceiptPayment: linkReceiptPayment.mutateAsync,
+    isLinkingReceiptPayment: linkReceiptPayment.isPending,
+    voidLinkedReceiptPayment: voidLinkedReceiptPayment.mutateAsync,
+    isVoidingLinkedReceiptPayment: voidLinkedReceiptPayment.isPending,
     cancelReceipt: cancelReceipt.mutateAsync,
     purgeReceipt: purgeReceipt.mutateAsync,
     createAdvance: createAdvance.mutateAsync,
