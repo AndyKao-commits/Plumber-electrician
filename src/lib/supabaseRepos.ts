@@ -1,3 +1,4 @@
+import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import {
   assertCanApproveAttendanceCorrection,
   assertCanApprovePurchase,
@@ -1412,7 +1413,8 @@ export const supabaseRepos = {
       .single()
     let row = updated.data
     let updError = updated.error
-    if (updError && /role_group_name|access_template|column/i.test(updError.message)) {
+    if (updError && (updError.code === '42703' || updError.code === 'PGRST204') &&
+      /\b(role_group_name|role_group_id|access_template|features|permission_overrides)\b/.test(updError.message)) {
       const fallback = await sb()
         .from('profiles')
         .update(payload)
@@ -2217,7 +2219,7 @@ export const supabaseRepos = {
       .insert(payload)
       .select(SALARY_ENTRY_COLS)
       .single()
-    if (error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
+    if (error && input.source !== 'attendance_daily' && isLegacySalaryColumnError(error)) {
       delete payload.source
       delete payload.attendance_date
       delete payload.day_fraction
@@ -2226,6 +2228,9 @@ export const supabaseRepos = {
         .insert(payload)
         .select(SALARY_ENTRY_COLS_LEGACY)
         .single())
+    }
+    if (error && input.source === 'attendance_daily' && isDailyWageConflict(error)) {
+      throw new DailyWageAlreadyExistsError()
     }
     if (error) throw new AppError(toUserMessage(error, '無法新增薪資項目'))
     const row = mapSalaryEntry(data as Record<string, unknown>)
@@ -2355,8 +2360,7 @@ export const supabaseRepos = {
       dailyRate: setting.baseAmount,
       existingEntries: existing,
     })
-    let created = 0
-    for (const d of drafts) {
+    const created = await createMissingDailyWages(drafts, async (d) => {
       await this.createSalaryEntry(actor, {
         userId: uid,
         userName: input.userName,
@@ -2370,8 +2374,7 @@ export const supabaseRepos = {
         attendanceDate: d.attendanceDate,
         dayFraction: d.dayFraction,
       })
-      created += 1
-    }
+    })
     return { created }
   },
 
@@ -5987,16 +5990,41 @@ export const supabaseRepos = {
       longitude?: number | null
       note?: string | null
       source?: LocationCheckin['source']
+      expectedAttendanceId?: string
+      recordedAt?: string
     },
   ): Promise<LocationCheckin> {
     const open = await this.getOpenAttendance(actor.id)
+    if (!open) throw new AppError('請先上班打卡，再紀錄施工地點')
+    if (input.expectedAttendanceId && open.id !== input.expectedAttendanceId) throw new AppError('原始定位班次已變更，請人工確認草稿')
+    const recordedAt = input.recordedAt ?? new Date().toISOString()
+    const stamp = Date.parse(recordedAt)
+    if (!Number.isFinite(stamp) || stamp > Date.now() || stamp < Date.parse(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString()) throw new AppError('定位時間不屬於目前班次，請人工確認草稿')
     const source = input.source ?? 'manual'
+    if (source === 'web_gps') {
+      const { data: recent, error: recentError } = await sb()
+        .from('location_checkins')
+        .select('id, organization_id, user_id, recorded_at, source, site_id, label, address, latitude, longitude, note, attendance_id')
+        .eq('user_id', actor.id)
+        .eq('attendance_id', open.id)
+        .eq('source', 'web_gps')
+        .gte('recorded_at', new Date(stamp - 60_000).toISOString())
+        .lte('recorded_at', new Date(stamp + 60_000).toISOString())
+        .order('recorded_at', { ascending: false })
+        .limit(5)
+      if (recentError) throw new AppError(toUserMessage(recentError, '無法檢查重複定位'))
+      const duplicate = recent?.find(row => row.latitude != null && row.longitude != null &&
+        input.latitude != null && input.longitude != null &&
+        Math.abs(Number(row.latitude) - input.latitude) < 0.0001 &&
+        Math.abs(Number(row.longitude) - input.longitude) < 0.0001)
+      if (duplicate) return mapLocationCheckin(duplicate, new Map())
+    }
     const { data, error } = await sb()
       .from('location_checkins')
       .insert({
         organization_id: actor.organizationId,
         user_id: actor.id,
-        recorded_at: new Date().toISOString(),
+        recorded_at: recordedAt,
         source,
         site_id: input.siteId || null,
         label: input.label?.trim() || null,
@@ -8327,109 +8355,7 @@ export const supabaseRepos = {
    * Same client_operation_id + same hash → alreadyDone.
    * Same id + different hash → conflict.
    */
-  async claimSyncOperation(input: {
-    clientOperationId: string
-    operationType: string
-    requestHash: string
-    payload: Record<string, unknown>
-  }): Promise<{ alreadyDone: boolean; serverResourceId: string | null }> {
-    const me = await this.getCurrentUser()
-    if (!me) throw new AppError('尚未登入')
-    const clientOperationId = input.clientOperationId.trim()
-    if (!clientOperationId) throw new AppError('缺少操作識別碼')
 
-    const { data: existing, error: loadError } = await sb()
-      .from('sync_operations')
-      .select(
-        'id, client_operation_id, request_hash, status, server_resource_id',
-      )
-      .eq('user_id', me.id)
-      .eq('client_operation_id', clientOperationId)
-      .maybeSingle()
-    if (loadError) {
-      throw new AppError(toUserMessage(loadError, '無法讀取同步紀錄'))
-    }
-    if (existing) {
-      if (String(existing.request_hash) !== input.requestHash) {
-        throw new AppError('相同操作識別碼對應不同內容（IDEMPOTENCY_KEY_REUSED）')
-      }
-      // Only skip when a prior attempt already produced a server resource.
-      if (existing.server_resource_id) {
-        return {
-          alreadyDone: true,
-          serverResourceId: String(existing.server_resource_id),
-        }
-      }
-      await sb()
-        .from('sync_operations')
-        .update({
-          status: 'accepted',
-          error_message: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-      return { alreadyDone: false, serverResourceId: null }
-    }
-
-    const { error: insertError } = await sb().from('sync_operations').insert({
-      organization_id: me.organizationId,
-      user_id: me.id,
-      client_operation_id: clientOperationId,
-      operation_type: input.operationType,
-      request_hash: input.requestHash,
-      status: 'accepted',
-      payload: input.payload,
-    })
-    if (insertError) {
-      // Race: another tab inserted — re-read
-      if (String(insertError.code) === '23505') {
-        const { data: raced } = await sb()
-          .from('sync_operations')
-          .select('request_hash, server_resource_id')
-          .eq('user_id', me.id)
-          .eq('client_operation_id', clientOperationId)
-          .maybeSingle()
-        if (raced && String(raced.request_hash) !== input.requestHash) {
-          throw new AppError(
-            '相同操作識別碼對應不同內容（IDEMPOTENCY_KEY_REUSED）',
-          )
-        }
-        if (raced?.server_resource_id) {
-          return {
-            alreadyDone: true,
-            serverResourceId: String(raced.server_resource_id),
-          }
-        }
-        return { alreadyDone: false, serverResourceId: null }
-      }
-      throw new AppError(toUserMessage(insertError, '無法建立同步紀錄'))
-    }
-
-    return { alreadyDone: false, serverResourceId: null }
-  },
-
-  async completeSyncOperation(input: {
-    clientOperationId: string
-    serverResourceId: string | null
-    status: 'accepted' | 'conflict' | 'failed'
-    errorMessage?: string | null
-  }): Promise<void> {
-    const me = await this.getCurrentUser()
-    if (!me) return
-    const { error } = await sb()
-      .from('sync_operations')
-      .update({
-        status: input.status,
-        server_resource_id: input.serverResourceId,
-        error_message: input.errorMessage ?? null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', me.id)
-      .eq('client_operation_id', input.clientOperationId)
-    if (error) {
-      console.warn('[sync] completeSyncOperation failed', error.message)
-    }
-  },
   async listDailyLogs(siteId: string): Promise<DailyLog[]> {
     const sid = requireUuid(siteId, '工地')
     const { data, error } = await sb()

@@ -88,6 +88,7 @@ export function LiffLocationPage() {
             latitude,
             longitude,
             source: 'web_gps',
+            expectedAttendanceId: open.id,
             recordedAt,
           })
         } else {

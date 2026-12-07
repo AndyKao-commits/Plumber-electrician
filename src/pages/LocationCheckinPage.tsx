@@ -4,6 +4,7 @@ import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
+import { isBrowserOnline } from '@/lib/offlineQueue'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { formatTaipei } from '@/lib/time'
@@ -46,6 +47,8 @@ function geoErrorMessage(err: unknown): string {
 export function LocationCheckinPage() {
   const { user } = useUser()
   const formal = isFormalMode()
+  const userId = user?.id
+  const organizationId = user?.organizationId
   const runId = useRef(0)
   const [phase, setPhase] = useState<Phase>('locating')
   const [error, setError] = useState<string | null>(null)
@@ -62,6 +65,12 @@ export function LocationCheckinPage() {
       setError(null)
       setResult(null)
       try {
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
+        const open = formal
+          ? await supabaseRepos.getOpenAttendance(user!.id)
+          : localDb.getOpenAttendance(user!.id)
+        if (cancelled || myRun !== runId.current) return
+        if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
         const pos = await readGps()
         if (cancelled || myRun !== runId.current) return
         setPhase('saving')
@@ -76,6 +85,8 @@ export function LocationCheckinPage() {
         } catch {
           /* address optional */
         }
+        if (cancelled || myRun !== runId.current) return
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
         const saved = formal
           ? await supabaseRepos.createLocationCheckin(user!, {
               label,
@@ -83,9 +94,12 @@ export function LocationCheckinPage() {
               latitude,
               longitude,
               source: 'web_gps',
+              expectedAttendanceId: open.id,
+              recordedAt: new Date(pos.timestamp).toISOString(),
             })
           : (() => {
               const open = localDb.getOpenAttendance(user!.id)
+              if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
               const row = {
                 id: crypto.randomUUID(),
                 organizationId: user!.organizationId,
@@ -123,7 +137,8 @@ export function LocationCheckinPage() {
     return () => {
       cancelled = true
     }
-  }, [user, formal, nonce])
+  // Profile refreshes must not start a second location write for the same identity.
+  }, [userId, organizationId, formal, nonce])
 
   if (!user) return <div className="empty">請先登入</div>
 
