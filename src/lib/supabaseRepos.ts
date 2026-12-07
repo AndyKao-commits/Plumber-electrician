@@ -1660,7 +1660,16 @@ export const supabaseRepos = {
     const sid = requireUuid(siteId, '工地')
     const current = await this.getSite(sid, actor)
     if (!current) throw new AppError('找不到工地')
-    const photos = await this.listPhotoUploads(sid)
+    const { count: photoCount, error: photoCountError } = await sb()
+      .from('photo_uploads')
+      .select('id', { count: 'exact', head: true })
+      .neq('status', 'discarded')
+      .neq('source', 'app-receipt')
+      .not('storage_path', 'like', '%/receipt-%')
+      .eq('site_id', sid)
+    if (photoCountError || photoCount == null) {
+      throw new AppError(toUserMessage(photoCountError, '無法確認案件照片數量'))
+    }
     const expenses = (await this.listExpenseReports(actor)).filter(
       (e) => e.siteId === sid,
     )
@@ -1670,18 +1679,24 @@ export const supabaseRepos = {
     const quotes = (await this.listQuotations()).filter(
       (q) => q.projectId === sid && !q.deletedAt,
     )
-    const { data: attRows } = await sb()
+    const { count: attendanceCount, error: attendanceError } = await sb()
       .from('attendance')
-      .select('id')
+      .select('id', { count: 'exact', head: true })
       .eq('site_id', sid)
-    const { data: defectRows } = await sb()
-      .from('defects')
-      .select('id')
+    if (attendanceError || attendanceCount == null) {
+      throw new AppError(toUserMessage(attendanceError, '無法確認案件出勤紀錄'))
+    }
+    const { count: defectCount, error: defectError } = await sb()
+      .from('site_defects')
+      .select('id', { count: 'exact', head: true })
       .eq('site_id', sid)
+    if (defectError || defectCount == null) {
+      throw new AppError(toUserMessage(defectError, '無法確認案件缺失紀錄'))
+    }
     return buildSiteDeleteImpact({
       siteId: sid,
       siteName: current.name,
-      photoCount: photos.length,
+      photoCount,
       pendingExpenseCount: expenses.filter((e) => e.status === 'pending_review')
         .length,
       confirmedExpenseCount: expenses.filter((e) => e.status === 'confirmed')
@@ -1690,9 +1705,9 @@ export const supabaseRepos = {
         .length,
       confirmedReceiptCount: receipts.filter((r) => r.status === 'confirmed')
         .length,
-      attendanceCount: (attRows ?? []).length,
+      attendanceCount,
       quoteCount: quotes.length,
-      defectCount: (defectRows ?? []).length,
+      defectCount,
     })
   },
 
@@ -1706,8 +1721,22 @@ export const supabaseRepos = {
     const current = await this.getSite(sid, actor)
     if (!current) throw new AppError('找不到工地')
 
-    // Photos first — if this fails, site remains intact for retry.
+    // The gallery is limited to 200 rows. Never delete a partial photo set.
     const photos = await this.listPhotoUploads(sid)
+    if (photos.length !== impact.photoCount) {
+      throw new AppError('無法完整確認案件照片，請改用結案封存或聯絡管理員')
+    }
+    const quotes = (await this.listQuotations()).filter(
+      (q) => q.projectId === sid && !q.deletedAt,
+    )
+    if (quotes.length !== impact.quoteCount) {
+      throw new AppError('案件報價已變更，請重新確認刪除影響')
+    }
+    for (const q of quotes) {
+      assertSameOrganization(actor.organizationId, q.organizationId)
+      assertCanSoftDeleteQuoteCase(permissionRoleOf(actor), q)
+    }
+    // Storage and database writes are not yet one transaction.
     if (photos.length > 0) {
       await this.deletePhotoUploads(photos.map((p) => p.id))
     }
@@ -1717,10 +1746,7 @@ export const supabaseRepos = {
       .from('expense_reports')
       .update({ site_id: null, site_name: label })
       .eq('site_id', sid)
-    if (
-      expenseUnlinkError &&
-      !/column|relation|schema cache/i.test(expenseUnlinkError.message)
-    ) {
+    if (expenseUnlinkError) {
       throw new AppError(
         toUserMessage(expenseUnlinkError, '無法解除支出與工地關聯'),
       )
@@ -1729,18 +1755,12 @@ export const supabaseRepos = {
       .from('cash_receipt_reports')
       .update({ site_id: null, site_name: label })
       .eq('site_id', sid)
-    if (
-      receiptUnlinkError &&
-      !/column|relation|schema cache/i.test(receiptUnlinkError.message)
-    ) {
+    if (receiptUnlinkError) {
       throw new AppError(
         toUserMessage(receiptUnlinkError, '無法解除收款與工地關聯'),
       )
     }
 
-    const quotes = (await this.listQuotations()).filter(
-      (q) => q.projectId === sid && !q.deletedAt,
-    )
     for (const q of quotes) {
       await this.softDeleteQuotation(actor, q.id, '刪除工地案件')
     }
@@ -1756,9 +1776,12 @@ export const supabaseRepos = {
       )
     }
 
-    await sb().from('site_members').delete().eq('site_id', sid)
+    const { error: memberError } = await sb().from('site_members').delete().eq('site_id', sid)
+    if (memberError) {
+      throw new AppError(toUserMessage(memberError, '無法解除案件成員關聯'))
+    }
 
-    const { error } = await sb().from('sites').delete().eq('id', sid)
+    const { data: deletedSites, error } = await sb().from('sites').delete().eq('id', sid).select('id')
     if (error) {
       throw new AppError(
         toUserMessage(
@@ -1766,6 +1789,9 @@ export const supabaseRepos = {
           '照片可能已刪除，但案件刪除失敗。請重試或改用結案封存。',
         ),
       )
+    }
+    if (deletedSites?.length !== 1 || deletedSites[0].id !== sid) {
+      throw new AppError('案件未確認刪除，請重新整理確認資料狀態')
     }
     await this.appendAuditLog(actor, {
       action: 'site.delete',
