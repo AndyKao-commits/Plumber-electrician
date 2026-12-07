@@ -121,4 +121,40 @@ do $$ begin
  end;
  if (public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000002','cancel')).status <> 'cancelled' then raise exception 'confirmed cancellation failed'; end if;
 end $$;
+
+reset role;
+insert into public.profiles(id,organization_id,name,role,access_template) values
+('b1100000-0000-4000-8000-000000000006','a1100000-0000-4000-8000-000000000002','CI other owner','employee','owner');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000006',true);
+do $$ begin
+ begin
+ perform public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000001','cancel');
+ raise exception 'cross org manager RPC succeeded';
+ exception when raise_exception then if sqlerrm not like '%找不到收款回報%' then raise; end if;
+ end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000003',true);
+do $$ begin
+ begin
+ perform public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000001','cancel');
+ raise exception 'supervisor RPC succeeded';
+ exception when raise_exception then if sqlerrm not like '%僅管理員%' then raise; end if;
+ end;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.cash_receipt_reports(id,organization_id,site_id,site_name,amount,status,reported_by,reported_by_name)
+values('f1100000-0000-4000-8000-000000000003',public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','CI site A',300,'pending_confirm',auth.uid(),'CI owner');
+do $$ declare r public.cash_receipt_reports; begin
+ r:=public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000003','return','CI return reason');
+ if r.status <> 'returned' or r.confirm_note <> 'CI return reason' or r.site_sequence_no is not null then raise exception 'return state mismatch'; end if;
+ if not exists(select 1 from public.audit_logs where target_id=r.id::text and action='receipt.return') then raise exception 'return audit missing'; end if;
+ r:=public.review_cash_receipt_atomic(r.id,'confirm');
+ if r.site_sequence_no <> 3 then raise exception 'cancelled sequence was reused'; end if;
+ begin
+ update public.cash_receipt_reports set site_id=null where id=r.id;
+ raise exception 'historical site unlink succeeded';
+ exception when raise_exception then if sqlerrm not like '%歷史收款工地不得變更%' then raise; end if;
+ end;
+end $$;
 rollback;
