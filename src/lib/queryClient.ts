@@ -1,5 +1,11 @@
 import { MutationCache, onlineManager, QueryClient } from '@tanstack/react-query'
 
+/** A query that also performs a business write must never pause or auto-retry. */
+export const writeBearingQueryOptions = {
+  networkMode: 'always', retry: false, retryOnMount: false,
+  refetchOnReconnect: false, refetchOnWindowFocus: false,
+} as const
+
 export const queryClient = new QueryClient({
   mutationCache: new MutationCache({
     onMutate: () => {

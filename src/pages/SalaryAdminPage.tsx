@@ -1,4 +1,5 @@
 import { runSalaryMemberBatch, assertCompleteSalaryExport } from '@/domain/salaryBatch'
+import { beginOnlineOperation } from '@/lib/onlineOperation'
 import { useSearchParams } from 'react-router-dom'
 import { salaryStatementRepo } from '@/lib/salaryStatementRepo'
 import { useSalaryStatements } from '@/hooks/useSalaryStatements'
@@ -160,14 +161,17 @@ export function SalaryAdminPage() {
   async function runStatementBatch(action: 'confirm' | 'release' | 'csv' | 'pdf') {
     if (!user || !isBossLike(user) || !formal || batchLock.current || isSaving || statements.busy || !directoryQuery.isSuccess || directoryQuery.isFetching) return
     if ((action === 'confirm' || action === 'release') && !window.confirm(`${year}/${month} 全員批次${action==='confirm'?'確認快照':'發放已確認版本'}？不會執行付款。`)) return
+    const connection = beginOnlineOperation()
     batchLock.current = true
     setBatchExporting(true)
     setBatchStatus('')
     setFormError(null)
     try {
+      connection.assertConnected()
       const result = await runSalaryMemberBatch(members, async (member) => {
         if (action === 'confirm') {
           if (!allEntries.some(e => e.userId === member.id && e.status !== 'cancelled')) return null
+          connection.assertConnected()
           await salaryStatementRepo.confirm(user, member.id, year, month)
           return true as const
         }
@@ -175,20 +179,23 @@ export function SalaryAdminPage() {
         const latest = versions[0]
         if (!latest || (action === 'release' && latest.status === 'released')) return null
         if (action === 'release') {
+          connection.assertConnected()
           await salaryStatementRepo.release(user, latest.id)
           return true as const
         }
         return latest
-      })
-      const { done, skipped, failures } = result
+      }, connection.assertConnected)
+      const { done, skipped, failures, notAttempted, interrupted } = result
       if (action === 'csv' || action === 'pdf') {
+        if (interrupted) throw new Error(interrupted)
         assertCompleteSalaryExport(failures)
         const released = result.values.filter((value): value is import('@/domain/salaryStatement').SalaryStatement => value !== true)
         await downloadReleasedSalaryZip(released, year, month, action)
       }
-      setBatchStatus(`完成 ${done} 人、略過 ${skipped} 人、失敗 ${failures.length} 人${failures.length?'：'+failures.join('；'):''}`)
+      setBatchStatus(`完成 ${done} 人、略過 ${skipped} 人、失敗 ${failures.length} 人${failures.length?'：'+failures.join('；'):''}${notAttempted ? `；中斷，尚未處理 ${notAttempted} 人，請重新整理確認` : ''}`)
     } catch(err) { setFormError(err instanceof Error ? err.message : '批次操作失敗') }
     finally {
+      connection.dispose()
       await qc.invalidateQueries({queryKey:['salary','statements']})
       batchLock.current=false
       setBatchExporting(false)

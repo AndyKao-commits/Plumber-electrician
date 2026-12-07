@@ -100,8 +100,15 @@ export function SettingsPage() {
     if (otherIndex < 0 || otherIndex >= categories.length) return
     const current = categories[index]
     const other = categories[otherIndex]
-    await updateCategory({ id: current.id, sortOrder: other.sortOrder })
-    await updateCategory({ id: other.id, sortOrder: current.sortOrder })
+    const connection = beginOnlineOperation()
+    try {
+      connection.assertConnected()
+      await updateCategory({ id: current.id, sortOrder: other.sortOrder })
+      connection.assertConnected()
+      await updateCategory({ id: other.id, sortOrder: current.sortOrder })
+    } catch {
+      window.alert('排序操作尚未確認完成，請重新整理確認目前排序後再操作。')
+    } finally { connection.dispose() }
   }
 
   async function createLineRichMenu() {

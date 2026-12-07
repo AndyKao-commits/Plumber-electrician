@@ -77,6 +77,8 @@ describe('salary repository write boundary (mocked Supabase transport)', () => {
     expect(payloads[1]).not.toHaveProperty('source')
     expect(payloads[1]).not.toHaveProperty('attendance_date')
     expect(payloads[1]).not.toHaveProperty('day_fraction')
-    expect(audit).toHaveBeenCalledTimes(1)
+    // The authenticated salary INSERT now audits inside the database transaction.
+    // Do not issue a second post-commit write; SQL rollback tests verify actual audit persistence.
+    expect(audit).not.toHaveBeenCalled()
   })
 })

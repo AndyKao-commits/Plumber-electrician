@@ -7,6 +7,7 @@ import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/offlineQueue'
 import { runOnlineOperation } from '@/lib/onlineOperation'
+import { writeBearingQueryOptions } from '@/lib/queryClient'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { noticeKeys } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
@@ -48,6 +49,7 @@ export function useAttendance(userId: string | undefined) {
   const { user } = useUser()
 
   const openQuery = useQuery({
+    ...writeBearingQueryOptions,
     queryKey: attendanceKeys.open(userId ?? 'anon'),
     enabled: Boolean(userId),
     queryFn: async (): Promise<AttendanceRecord | null> => {
@@ -55,7 +57,7 @@ export function useAttendance(userId: string | undefined) {
       try {
         if (!formal) return localDb.getOpenAttendance(userId)
         requireConnection()
-        return await supabaseRepos.getOpenAttendance(userId)
+        return await runOnlineOperation(assertConnected => supabaseRepos.getOpenAttendance(userId, assertConnected))
       } catch (e) {
         throw new Error(toUserMessage(e, '無法讀取出勤狀態'))
       }

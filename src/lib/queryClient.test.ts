@@ -1,6 +1,6 @@
-import { onlineManager } from '@tanstack/react-query'
+import { onlineManager, QueryObserver } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { queryClient } from './queryClient'
+import { queryClient, writeBearingQueryOptions } from './queryClient'
 
 afterEach(() => {
   onlineManager.setOnline(true)
@@ -33,4 +33,30 @@ describe('online-only mutation execution', () => {
     expect(write).toHaveBeenCalledTimes(1)
     await expect(queryClient.fetchQuery({ queryKey: ['online-only-test'], queryFn: async () => 'read' })).resolves.toBe('read')
   })
+})
+
+it('does not replay a write-bearing attendance query on reconnect', async () => {
+  queryClient.mount()
+  onlineManager.setOnline(false)
+  const readWithWrite = vi.fn(async () => {
+    if (!onlineManager.isOnline()) throw new Error('offline')
+    return 'read'
+  })
+  const observer = new QueryObserver(queryClient, {
+    ...writeBearingQueryOptions,
+    queryKey: ['write-bearing-attendance-test'],
+    queryFn: readWithWrite,
+  })
+  const unsubscribe = observer.subscribe(() => {})
+  try {
+    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true))
+    expect(observer.getCurrentResult().fetchStatus).toBe('idle')
+    expect(readWithWrite).toHaveBeenCalledTimes(1)
+    onlineManager.setOnline(true)
+    await queryClient.resumePausedMutations()
+    await Promise.resolve()
+    expect(readWithWrite).toHaveBeenCalledTimes(1)
+    await expect(observer.refetch()).resolves.toMatchObject({ data: 'read' })
+    expect(readWithWrite).toHaveBeenCalledTimes(2)
+  } finally { unsubscribe() }
 })

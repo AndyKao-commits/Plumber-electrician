@@ -3,15 +3,26 @@ export type SalaryBatchResult<T> = {
   skipped: number
   failures: string[]
   values: T[]
+  notAttempted?: number
+  interrupted?: string
 }
 
 /** Run each member independently; a failed member must not prevent later members. */
 export async function runSalaryMemberBatch<Member extends { name: string }, T>(
   members: readonly Member[],
   action: (member: Member) => Promise<T | null>,
+  assertConnected?: () => void,
 ): Promise<SalaryBatchResult<T>> {
   const result: SalaryBatchResult<T> = { done: 0, skipped: 0, failures: [], values: [] }
-  for (const member of members) {
+  for (let index = 0; index < members.length; index++) {
+    const member = members[index]
+    try {
+      assertConnected?.()
+    } catch (error) {
+      result.notAttempted = members.length - index
+      result.interrupted = error instanceof Error ? error.message : '操作已中斷'
+      break
+    }
     try {
       const value = await action(member)
       if (value === null) result.skipped++

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { assertCompleteSalaryExport, runSalaryMemberBatch } from './salaryBatch'
+import { beginOnlineOperation } from '@/lib/onlineOperation'
 
 describe('salary batch partial failures', () => {
   it('continues to later members and reports exactly which member failed', async () => {
@@ -28,4 +29,20 @@ describe('salary batch partial failures', () => {
     expect(result.values).toEqual(['已發放快照'])
     expect(() => assertCompleteSalaryExport(result.failures)).not.toThrow()
   })
+})
+
+it('stops the batch after a network interruption even if connectivity returns', async () => {
+  const events = new EventTarget()
+  const connection = beginOnlineOperation(events, () => true)
+  const attempted: string[] = []
+  try {
+    const result = await runSalaryMemberBatch([{name:'甲'},{name:'乙'},{name:'丙'}], async ({name}) => {
+      attempted.push(name)
+      events.dispatchEvent(new Event('offline'))
+      events.dispatchEvent(new Event('online'))
+      return name
+    }, connection.assertConnected)
+    expect(attempted).toEqual(['甲'])
+    expect(result).toMatchObject({done:1,notAttempted:2,interrupted:expect.stringContaining('網路中斷')})
+  } finally { connection.dispose() }
 })
