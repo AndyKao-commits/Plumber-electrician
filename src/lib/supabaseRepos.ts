@@ -6140,6 +6140,7 @@ export const supabaseRepos = {
 
   async uploadAppPhoto(input: {
     file: File
+    assertConnected?: () => void
     siteId?: string | null
     photoType?: string | null
   }): Promise<PhotoUpload> {
@@ -6161,6 +6162,7 @@ export const supabaseRepos = {
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/${crypto.randomUUID()}.${ext}`
 
+    input.assertConnected?.()
     const { error: uploadError } = await sb().storage.from('site-photos').upload(path, input.file, {
       contentType: mime,
       upsert: false,
@@ -6169,6 +6171,11 @@ export const supabaseRepos = {
       throw new AppError(toUserMessage(uploadError, '無法上傳照片'))
     }
 
+    // Storage may already have accepted the file. Do not resume the metadata write
+    // after a connection interruption; report the incomplete upload for manual review.
+    try { input.assertConnected?.() } catch {
+      throw new AppError('上傳期間網路中斷，附件可能已上傳但未建立紀錄，請聯絡管理員確認後再操作')
+    }
     const { data, error } = await sb()
       .from('photo_uploads')
       .insert({
@@ -6534,6 +6541,7 @@ export const supabaseRepos = {
 
   async uploadReceiptPhoto(input: {
     file: File
+    assertConnected?: () => void
     siteId?: string | null
   }): Promise<string> {
     const me = await this.getCurrentUser()
@@ -6542,11 +6550,17 @@ export const supabaseRepos = {
     const mime = input.file.type || 'image/jpeg'
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/receipt-${crypto.randomUUID()}.${ext}`
+    input.assertConnected?.()
     const { error: uploadError } = await sb()
       .storage.from('site-photos')
       .upload(path, input.file, { contentType: mime, upsert: false })
     if (uploadError) {
       throw new AppError(toUserMessage(uploadError, '無法上傳收據照片'))
+    }
+    // Storage may already have accepted the file. Do not resume the metadata write
+    // after a connection interruption; report the incomplete upload for manual review.
+    try { input.assertConnected?.() } catch {
+      throw new AppError('上傳期間網路中斷，附件可能已上傳但未建立紀錄，請聯絡管理員確認後再操作')
     }
     const { error: insertError } = await sb().from('photo_uploads').insert({
       organization_id: me.organizationId,
@@ -6580,8 +6594,10 @@ export const supabaseRepos = {
       locationText?: string | null
       receiptPhotoPath?: string | null
       misc?: boolean
+      assertConnected?: () => void
     },
   ): Promise<ExpenseReport> {
+    input.assertConnected?.()
     let target: {
       siteId: string | null
       siteName: string | null
@@ -6620,6 +6636,7 @@ export const supabaseRepos = {
       settings.reportReviewThresholdNtd,
     )
     const now = new Date().toISOString()
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('expense_reports')
       .insert({
@@ -6873,8 +6890,10 @@ export const supabaseRepos = {
       locationText?: string | null
       receiptPhotoPath?: string | null
       misc?: boolean
+      assertConnected?: () => void
     },
   ): Promise<EmployeeAdvance> {
+    input.assertConnected?.()
     let target: {
       siteId: string | null
       siteName: string | null
@@ -6902,6 +6921,7 @@ export const supabaseRepos = {
       throw new AppError('正式工地與暫存地點只能擇一')
     }
     const amount = assertPositiveMoney(input.amount, '代墊金額')
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('employee_advances')
       .insert({
@@ -7013,8 +7033,10 @@ export const supabaseRepos = {
       misc?: boolean
       quotationId?: string | null
       receivedOn?: string | null
+      assertConnected?: () => void
     },
   ): Promise<CashReceiptReport> {
+    input.assertConnected?.()
     let target: {
       siteId: string | null
       siteName: string | null
@@ -7053,6 +7075,7 @@ export const supabaseRepos = {
       (input.receivedOn && /^\d{4}-\d{2}-\d{2}$/.test(input.receivedOn)
         ? input.receivedOn
         : null) || taipeiDateString()
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('cash_receipt_reports')
       .insert({

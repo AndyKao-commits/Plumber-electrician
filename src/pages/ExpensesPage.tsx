@@ -33,6 +33,7 @@ import {
 } from '@/lib/cashLedgerExport'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 function currentMonth(): string {
@@ -422,11 +423,12 @@ export function ExpensesPage() {
             if (!selectedExpenseCategory || entryLock.current) return
             entryLock.current = true
             setSubmittingEntry(true)
-            void (async () => {
+            void runOnlineOperation(async (assertConnected) => {
               const target = await resolveLocationTarget(
                 expenseLocationChoice,
                 expenseNewLocationName,
               )
+              assertConnected()
               const resetForm = () => {
                 setAmount('')
                 setSpentOn(taipeiDateString())
@@ -440,6 +442,7 @@ export function ExpensesPage() {
 
               if (isAdvanceExpense) {
                 await createAdvance({
+                  assertConnected,
                   siteId: target.siteId,
                   temporaryLocationId: target.temporaryLocationId,
                   misc: !target.siteId,
@@ -454,6 +457,7 @@ export function ExpensesPage() {
               }
 
               await createExpense({
+                  assertConnected,
                 siteId: target.siteId,
                 temporaryLocationId: target.temporaryLocationId,
                 misc: false,
@@ -466,7 +470,7 @@ export function ExpensesPage() {
                 receiptFiles,
               })
               resetForm()
-            })().catch((error) => window.alert((error as Error).message)).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
+            }).catch((error) => window.alert((error as Error).message)).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
           }}
         >
           <AccountingLocationPicker
@@ -584,12 +588,14 @@ export function ExpensesPage() {
             if (entryLock.current) return
             entryLock.current = true
             setSubmittingEntry(true)
-            void (async () => {
+            void runOnlineOperation(async (assertConnected) => {
               const target = await resolveLocationTarget(
                 receiptLocationChoice,
                 receiptNewLocationName,
               )
+              assertConnected()
               await createReceipt({
+                  assertConnected,
                 siteId: target.siteId,
                 temporaryLocationId: target.temporaryLocationId,
                 misc: !target.siteId,
@@ -608,7 +614,7 @@ export function ExpensesPage() {
               setSignaturePreviewUrl(null)
               setReceiptLocationChoice('')
               setReceiptNewLocationName('')
-            })().catch((error) => window.alert((error as Error).message)).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
+            }).catch((error) => window.alert((error as Error).message)).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
           }}
         >
           <AccountingLocationPicker

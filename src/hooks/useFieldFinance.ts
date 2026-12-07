@@ -4,6 +4,7 @@ import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/offlineQueue'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
 
@@ -83,15 +84,17 @@ export function useFieldFinance(userId: string | undefined) {
       misc?: boolean
       receiptPhotoPath?: string | null
       receiptFiles?: File[]
+      assertConnected?: () => void
     }) => {
       if (!user) throw new Error('尚未登入')
-      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
+      return runOnlineOperation(async (assertConnected) => {
       let receiptPhotoPath = input.receiptPhotoPath ?? null
       if (formal && input.receiptFiles?.length) {
         const paths: string[] = []
         for (const file of input.receiptFiles) {
           paths.push(
             await supabaseRepos.uploadReceiptPhoto({
+              assertConnected,
               file,
               siteId: input.misc ? null : input.siteId,
             }),
@@ -113,9 +116,11 @@ export function useFieldFinance(userId: string | undefined) {
         misc: input.misc,
         receiptPhotoPath,
       }
+      assertConnected()
       return formal
-        ? supabaseRepos.createExpenseReport(user, payload)
+        ? supabaseRepos.createExpenseReport(user, { ...payload, assertConnected })
         : localDb.createExpenseReport(user, payload)
+      }, input.assertConnected)
     },
     onSuccess: invalidate,
   })
@@ -155,12 +160,14 @@ export function useFieldFinance(userId: string | undefined) {
       quotationId?: string | null
       receivedOn?: string | null
       proofFiles?: File[]
+      assertConnected?: () => void
     }) => {
       if (!user) throw new Error('尚未登入')
-      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
+      return runOnlineOperation(async (assertConnected) => {
       let proofPhotoPath: string | null = null
       if (formal && input.proofFiles?.length) {
         proofPhotoPath = await supabaseRepos.uploadReceiptPhoto({
+              assertConnected,
           file: input.proofFiles[0],
           siteId: input.misc ? null : input.siteId,
         })
@@ -178,9 +185,11 @@ export function useFieldFinance(userId: string | undefined) {
         receivedOn: input.receivedOn,
         proofPhotoPath,
       }
+      assertConnected()
       return formal
-        ? supabaseRepos.createCashReceipt(user, payload)
+        ? supabaseRepos.createCashReceipt(user, { ...payload, assertConnected })
         : localDb.createCashReceipt(user, payload)
+      }, input.assertConnected)
     },
     onSuccess: invalidate,
   })
@@ -277,11 +286,14 @@ export function useFieldFinance(userId: string | undefined) {
       locationText?: string | null
       misc?: boolean
       receiptFiles?: File[]
+      assertConnected?: () => void
     }) => {
       if (!user) throw new Error('尚未登入')
+      return runOnlineOperation(async (assertConnected) => {
       let receiptPhotoPath: string | null = null
       if (formal && input.receiptFiles?.length) {
         receiptPhotoPath = await supabaseRepos.uploadReceiptPhoto({
+              assertConnected,
           file: input.receiptFiles[0],
           siteId: input.misc ? null : input.siteId,
         })
@@ -298,9 +310,11 @@ export function useFieldFinance(userId: string | undefined) {
         misc: input.misc,
         receiptPhotoPath,
       }
+      assertConnected()
       return formal
-        ? supabaseRepos.createEmployeeAdvance(user, payload)
+        ? supabaseRepos.createEmployeeAdvance(user, { ...payload, assertConnected })
         : localDb.createEmployeeAdvance(user, payload)
+      }, input.assertConnected)
     },
     onSuccess: invalidate,
   })

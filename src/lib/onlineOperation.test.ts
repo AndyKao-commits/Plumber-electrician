@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { beginOnlineOperation } from './onlineOperation'
+import { beginOnlineOperation, runOnlineOperation } from './onlineOperation'
 
 describe('online-only multi-step operation', () => {
   it('rejects an operation started offline even if connectivity returns', () => {
@@ -43,5 +43,20 @@ describe('online-only multi-step operation', () => {
     const op = beginOnlineOperation(new EventTarget(), () => true)
     op.dispose()
     expect(() => op.assertConnected()).toThrow(/操作已結束/)
+  })
+
+  it('shares one interrupted guard across location creation, upload and final write', async () => {
+    const events = new EventTarget()
+    const connection = beginOnlineOperation(events, () => true)
+    const writes: string[] = []
+    await expect(runOnlineOperation(async assertConnected => {
+      writes.push('location')
+      events.dispatchEvent(new Event('offline'))
+      events.dispatchEvent(new Event('online'))
+      await runOnlineOperation(async () => { writes.push('attachment') }, assertConnected)
+      writes.push('finance')
+    }, connection.assertConnected)).rejects.toThrow(/網路中斷/)
+    expect(writes).toEqual(['location'])
+    connection.dispose()
   })
 })

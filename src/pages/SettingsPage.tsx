@@ -8,6 +8,7 @@ import { useSites } from '@/hooks/useSites'
 import { selectAccountingSites } from '@/domain/siteStatus'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
+import { beginOnlineOperation } from '@/lib/onlineOperation'
 
 export function SettingsPage() {
   const { user } = useUser()
@@ -126,6 +127,9 @@ export function SettingsPage() {
         ? { width: 2500, height: 843 }
         : { width: 2500, height: 1686 }
 
+    const connection = beginOnlineOperation()
+    try {
+    connection.assertConnected()
     const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
       const url = URL.createObjectURL(lineRichMenuImage)
       const image = new Image()
@@ -158,6 +162,7 @@ export function SettingsPage() {
       form.append('kind', lineRichMenuKind)
       form.append('image', lineRichMenuImage)
 
+      connection.assertConnected()
       const { data, error } = await supabase.functions.invoke('line-rich-menu-admin', {
         body: form,
       })
@@ -201,6 +206,11 @@ export function SettingsPage() {
       )
     } finally {
       setLineRichMenuBusy(false)
+    }
+    } catch (error) {
+      setLineRichMenuError(error instanceof Error ? error.message : '目前無法完成操作')
+    } finally {
+      connection.dispose()
     }
   }
 

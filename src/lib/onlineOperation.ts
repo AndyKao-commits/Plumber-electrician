@@ -22,3 +22,18 @@ export function beginOnlineOperation(
     },
   }
 }
+
+/** Reuse the caller's guard across nested requests; never start a new operation after an await. */
+export async function runOnlineOperation<T>(
+  work: (assertConnected: () => void) => Promise<T>,
+  parentGuard?: () => void,
+): Promise<T> {
+  const connection = parentGuard ? null : beginOnlineOperation()
+  const assertConnected = parentGuard ?? connection!.assertConnected
+  try {
+    assertConnected()
+    return await work(assertConnected)
+  } finally {
+    connection?.dispose()
+  }
+}

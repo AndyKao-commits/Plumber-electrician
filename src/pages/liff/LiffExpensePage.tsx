@@ -11,7 +11,7 @@ import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { taipeiDateString } from '@/lib/time'
 
 type Kind = 'expense' | 'receipt'
@@ -134,16 +134,15 @@ export function LiffExpensePage() {
     if (!Number.isFinite(n) || n <= 0) return
 
     setSubmitError(null)
-    if (!isBrowserOnline()) {
-      setSubmitError('目前網路未連線，請重新連線後再操作')
-      return
-    }
     try {
+    await runOnlineOperation(async (assertConnected) => {
     const target = await resolveLocationTarget()
+    assertConnected()
     if (kind === 'expense') {
       if (!selectedCategory) return
       if (isAdvanceExpense) {
         await createAdvance({
+          assertConnected,
           siteId: target.siteId,
           temporaryLocationId: target.temporaryLocationId,
           misc: !target.siteId,
@@ -156,6 +155,7 @@ export function LiffExpensePage() {
         setDoneMsg(`已登記代墊 NT${n.toLocaleString()}`)
       } else {
         await createExpense({
+          assertConnected,
           siteId: target.siteId,
           temporaryLocationId: target.temporaryLocationId,
           misc: false,
@@ -171,6 +171,7 @@ export function LiffExpensePage() {
       }
     } else {
       await createReceipt({
+          assertConnected,
         siteId: target.siteId,
         temporaryLocationId: target.temporaryLocationId,
         misc: !target.siteId,
@@ -198,6 +199,7 @@ export function LiffExpensePage() {
     if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
     setSignaturePreviewUrl(null)
     setReceiptSignatureFile(null)
+    })
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : '送出失敗，請重新連線後再試')
     }
