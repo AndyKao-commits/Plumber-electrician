@@ -673,4 +673,55 @@ do $$ begin
  if not exists(select 1 from public.photo_uploads where id='f1900000-0000-4000-8000-000000000002') then raise exception 'historical photo removed'; end if;
  if has_function_privilege('anon','public.prepare_construction_photo_delete(uuid[])','execute') or has_function_privilege('anon','public.confirm_construction_photo_delete(uuid[])','execute') then raise exception 'anonymous photo deletion RPC'; end if;
 end $$;
+
+-- LINE cancellation must never remove already submitted evidence, even if the
+-- webhook did not finalize its draft and the photo is still marked pending.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+insert into storage.objects(bucket_id,name) values
+('site-photos','a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-formal.jpg'),
+('site-photos','a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-draft.jpg');
+insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_path,source,status,batch_id) values
+('f1910000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'c1100000-0000-4000-8000-000000000001','a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-formal.jpg','line','pending','f1920000-0000-4000-8000-000000000001'),
+('f1910000-0000-4000-8000-000000000002',public.current_user_org_id(),auth.uid(),'c1100000-0000-4000-8000-000000000001','a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-draft.jpg','line','pending','f1920000-0000-4000-8000-000000000001');
+insert into public.expense_reports(organization_id,site_id,site_name,item,amount,receipt_photo_path,status,reported_by,reported_by_name)
+values(public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','CI site A','CI formal receipt',50,'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-formal.jpg','pending_review',auth.uid(),'CI worker');
+do $$ begin
+ if has_function_privilege('authenticated','public.prepare_line_draft_media_delete(uuid,uuid,uuid)','execute') or has_function_privilege('anon','public.confirm_line_draft_media_delete(uuid,uuid,uuid,uuid[])','execute') then raise exception 'LINE cleanup exposed'; end if;
+end $$;
+set local role service_role;
+do $line_delete$
+declare
+ org uuid := 'a1100000-0000-4000-8000-000000000001';
+ usr uuid := 'b1100000-0000-4000-8000-000000000004';
+ batch uuid := 'f1920000-0000-4000-8000-000000000001';
+ pid uuid := 'f1910000-0000-4000-8000-000000000002';
+ path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-draft.jpg';
+ v jsonb;
+begin
+ v:=public.prepare_line_draft_media_delete(org,usr,batch);
+ if jsonb_array_length(v)<>1 or v->0->>'id' is distinct from pid::text then raise exception 'formal evidence included in delete list'; end if;
+ begin
+  update public.photo_uploads set status='linked' where id=pid;
+  raise exception 'deleting draft linked';
+ exception when raise_exception then if sqlerrm not like '%照片刪除確認中%' then raise; end if; end;
+ begin
+  insert into public.expense_reports(organization_id,site_id,site_name,item,amount,receipt_photo_path,status,reported_by,reported_by_name)
+  values(org,'c1100000-0000-4000-8000-000000000001','CI site A','CI late link',50,path,'pending_review',usr,'CI worker');
+  raise exception 'deleting draft attached to finance';
+ exception when raise_exception then if sqlerrm not like '%帳務附件不存在或正在刪除%' then raise; end if; end;
+ begin perform public.confirm_line_draft_media_delete(org,usr,batch,array[pid]); raise exception 'existing object confirmation allowed';
+ exception when raise_exception then if sqlerrm not like '%草稿照片刪除未確認%' then raise; end if; end;
+end $line_delete$;
+reset role;
+-- Simulated Storage API catalog effect in isolated PostgreSQL only.
+delete from storage.objects where bucket_id='site-photos' and name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-draft.jpg';
+set local role service_role;
+do $$ begin
+ if public.confirm_line_draft_media_delete('a1100000-0000-4000-8000-000000000001','b1100000-0000-4000-8000-000000000004','f1920000-0000-4000-8000-000000000001',array['f1910000-0000-4000-8000-000000000002'::uuid])<>1 then raise exception 'LINE confirm failed'; end if;
+end $$;
+reset role;
+do $$ begin
+ if not exists(select 1 from public.photo_uploads where id='f1910000-0000-4000-8000-000000000001') or not exists(select 1 from storage.objects where name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/line-formal.jpg') then raise exception 'formal evidence lost'; end if;
+ if exists(select 1 from public.photo_uploads where id='f1910000-0000-4000-8000-000000000002') or not exists(select 1 from public.audit_logs where action='photo.draft_delete' and target_id='f1910000-0000-4000-8000-000000000002') then raise exception 'LINE delete or audit incomplete'; end if;
+end $$;
 rollback;

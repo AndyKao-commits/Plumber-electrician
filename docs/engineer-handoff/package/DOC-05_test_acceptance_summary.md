@@ -51,3 +51,9 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 ### 第 71 筆驗證及第 72 筆增補
 
 第 71 筆 `c79b4c929bf3a21c248d6db105d219fbf8679c48`：Build #276（78 檔／305 案例）、Database #186、LINE #116 全通過；原子化工地權限及到訪測試成功。第 72 筆加入照片刪除確認協定：先記錄線上人工刪除意圖，Storage API 刪除檔案，再由 RPC 檢查 Storage catalog 並在同一交易刪除 metadata 與寫入稽核。失敗保留 metadata，無自動補送；歷史施工回報關聯／財務附件拒絕刪除。此限制為資料保護新增，正式發布前須 Owner 確認。Storage 實體檔案操作不是 DB 原子交易，須另外實機驗證。既有工地 ACL 查詢錯誤改為拒絕操作；通知共用連線防護，維持 reply-only。新 SHA CI 待驗。其餘稽核完整性、LINE 草稿附件清理及多步驟寫入仍須確認，維持 13/15。
+
+### 第 72 筆驗證及第 73 筆增補
+
+第 72 筆 `feae320a16628ddfabaf751235cbf94b2310491b`：Build #277（79 檔／309 案例）、Database #187、LINE #117 全通過，照片刪除人工確認測試成功。第 73 筆：LINE 草稿清理改由 service_role 專用 RPC 核對批次、組織、所有者、正式帳務及施工回報引用；只清理未正式引用的 pending 照片，記錄刪除意圖，Storage API 後確認 catalog，再以交易刪除 metadata 與稽核。舊草稿缺批次識別時停止清理，保留資料。新增正式附件關聯防護（僅新建或變更的非空路徑；既有歷史不重寫），並拒絕審核門檻查詢失敗後以預設值寫入。新增 LINE mock 與隔離 DB 測試，待新 SHA CI。
+
+尚未完成：正式帳務送出與 LINE 草稿 finalize 分開交易可能重複提交；多筆收據僅第一張正式關聯之既有規則須確認；部分前端 audit_logs 寫入仍在正式業務提交後執行（不可將稽核失敗視為業務未提交）；過期草稿被動清理及其他多步驟路徑仍需核對。不得宣稱 14/15，正式 Storage 實機與角色驗收待完成。

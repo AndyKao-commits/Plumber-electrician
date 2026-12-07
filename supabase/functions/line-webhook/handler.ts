@@ -1760,54 +1760,25 @@ export async function deletePhotoBatch(
   profileId: string,
 ): Promise<{ deleted: number; failed: number; error?: string }> {
   if (!batchId) return { deleted: 0, failed: 0 }
-  const { data: rows, error: loadError } = await admin
-    .from('photo_uploads')
-    .select('id, storage_path')
-    .eq('batch_id', batchId)
-    .eq('organization_id', organizationId)
-    .eq('uploaded_by', profileId)
-    .eq('status', 'pending')
-  if (loadError) {
-    console.warn('[line-webhook] load batch failed', loadError.message)
-    return { deleted: 0, failed: 0, error: '無法讀取待刪照片' }
+  const { data, error } = await admin.rpc('prepare_line_draft_media_delete', {
+    p_org: organizationId, p_user: profileId, p_batch: batchId,
+  })
+  if (error || !Array.isArray(data)) return { deleted: 0, failed: 0, error: '無法確認待刪照片，請人工確認後再取消' }
+  const rows = data as Array<{id: string; storage_path: string; object_exists: boolean}>
+  if (rows.length === 0) return { deleted: 0, failed: 0 }
+  if (rows.some(r => !r.id || !r.storage_path || typeof r.object_exists !== 'boolean') || new Set(rows.map(r => r.id)).size !== rows.length) {
+    return { deleted: 0, failed: rows.length, error: '照片刪除清單未確認' }
   }
-  const list = rows ?? []
-  if (list.length === 0) return { deleted: 0, failed: 0 }
-
-  const paths = list
-    .map((r) => String(r.storage_path || ''))
-    .filter(Boolean)
-  if (paths.length > 0) {
-    const { error: storageError } = await admin.storage
-      .from('site-photos')
-      .remove(paths)
-    if (storageError) {
-      console.warn('[line-webhook] storage remove failed', storageError.message)
-      return {
-        deleted: 0,
-        failed: list.length,
-        error: '雲端檔案刪除失敗，請再按一次「取消上傳」重試',
-      }
-    }
+  const paths = rows.filter(r => r.object_exists).map(r => r.storage_path)
+  if (paths.length) {
+    const { error: storageError } = await admin.storage.from('site-photos').remove(paths)
+    if (storageError) return { deleted: 0, failed: rows.length, error: '照片檔案刪除未確認，請人工確認後再取消' }
   }
-
-  const ids = list.map((r) => String(r.id))
-  const { error: delError } = await admin
-    .from('photo_uploads')
-    .delete()
-    .in('id', ids)
-    .eq('organization_id', organizationId)
-    .eq('uploaded_by', profileId)
-    .eq('status', 'pending')
-  if (delError) {
-    console.warn('[line-webhook] photo row delete failed', delError.message)
-    return {
-      deleted: 0,
-      failed: list.length,
-      error: '照片資料刪除失敗，請再按一次「取消上傳」重試',
-    }
-  }
-  return { deleted: ids.length, failed: 0 }
+  const { data: deleted, error: confirmError } = await admin.rpc('confirm_line_draft_media_delete', {
+    p_org: organizationId, p_user: profileId, p_batch: batchId, p_ids: rows.map(r => r.id),
+  })
+  if (confirmError || deleted !== rows.length) return { deleted: 0, failed: rows.length, error: '照片資料刪除未確認，請人工確認後再取消' }
+  return { deleted, failed: 0 }
 }
 
 async function cleanupDraftMedia(
@@ -1830,19 +1801,13 @@ async function cleanupDraftMedia(
     return { ok: true }
   }
   if (draft.flow_type === 'purchase') {
-    const paths = Array.isArray(payload.receiptPaths)
-      ? (payload.receiptPaths as string[]).filter(Boolean)
-      : []
-    if (paths.length === 0) return { ok: true }
-    const { error: storageError } = await admin.storage
-      .from('site-photos')
-      .remove(paths)
-    if (storageError) {
-      console.warn('[line-webhook] receipt cleanup failed', storageError.message)
-      return { ok: false, message: '收據照片刪除失敗，請再取消一次重試' }
-    }
-    const { error: rowError } = await admin.from('photo_uploads').delete().in('storage_path', paths).eq('organization_id', draft.organization_id).eq('uploaded_by', draft.profile_id).eq('status', 'pending')
-    if (rowError) return { ok: false, message: '收據資料清除失敗，請再取消一次重試' }
+    const paths = Array.isArray(payload.receiptPaths) ? payload.receiptPaths.filter(Boolean) : []
+    const batchId = String(payload.batchId ?? '')
+    if (!batchId) return paths.length || payload.receiptPhotoPath
+      ? { ok: false, message: '舊收據草稿缺少批次識別，請聯絡管理員確認，不會刪除附件' }
+      : { ok: true }
+    const result = await deletePhotoBatch(admin, batchId, draft.organization_id, draft.profile_id)
+    if (result.failed || result.error) return { ok: false, message: result.error || '收據刪除尚未確認' }
     return { ok: true }
   }
   return { ok: true }
@@ -3501,11 +3466,12 @@ async function submitFieldCash(
       : null
 
   let threshold = 3000
-  const { data: settings } = await admin
+  const { data: settings, error: settingsError } = await admin
     .from('org_spend_settings')
     .select('report_review_threshold_ntd')
     .eq('organization_id', profile.organization_id)
     .maybeSingle()
+  if (settingsError) return [textMsg('無法確認組織審核門檻，請重新查詢後再送出。')]
   if (settings?.report_review_threshold_ntd != null) {
     threshold = Number(settings.report_review_threshold_ntd)
   }

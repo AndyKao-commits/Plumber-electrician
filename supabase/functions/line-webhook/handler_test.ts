@@ -103,11 +103,23 @@ Deno.test('photo count query failure does not fabricate a count', async () => {
   equal(failed,true); equal(draft.draft_payload.photoCount,9)
 })
 
-function photoFixture(opts: {existing?: any; insertError?: boolean; uploadError?: boolean; removeError?: boolean; deleteError?: boolean; rows?: any[]} = {}) {
+function photoFixture(opts: {existing?: any; insertError?: boolean; uploadError?: boolean; removeError?: boolean; deleteError?: boolean; prepareError?: boolean; rows?: any[]} = {}) {
   const rows = [...(opts.rows ?? [])]
   const uploaded: string[] = [], removed: string[] = [], queries: any[] = []
   let lookups = 0, inserted = 0
   const client = {
+    async rpc(name: string, p: any) {
+      if (name==='prepare_line_draft_media_delete') {
+        if(opts.prepareError) return {data:null,error:{message:'prepare failed'}}
+        return {data:rows.filter(r=>r.organization_id===p.p_org&&r.uploaded_by===p.p_user&&r.batch_id===p.p_batch&&r.status==='pending'&&!r.formal).map(r=>({id:r.id,storage_path:r.storage_path,object_exists:!r.missing})),error:null}
+      }
+      if (name==='confirm_line_draft_media_delete') {
+        if(opts.deleteError) return {data:null,error:{message:'confirm failed'}}
+        const selected=rows.filter(r=>p.p_ids.includes(r.id)); for(const row of selected) rows.splice(rows.indexOf(row),1)
+        return {data:selected.length,error:null}
+      }
+      throw new Error('unexpected RPC '+name)
+    },
     from(table: string) {
       let mode = 'select', filters: any[] = [], head = false, patch: any = {}
       const filtered = () => rows.filter(row => filters.every(([key,value,op]) => op==='in' ? value.includes(row[key]) : row[key]===value))
@@ -208,4 +220,22 @@ Deno.test('complete links only owned pending photos in batch',async()=>{
   equal(f.rows.find(r=>r.id==='p').status,'linked')
   equal(f.rows.find(r=>r.id==='x').status,'pending')
   equal(f.removed.length,0); equal(result[0].altText,'上傳完成')
+})
+
+Deno.test('draft cancel never removes formally referenced pending receipt',async()=>{
+ const rows=batchRows(); rows.push({id:'f',batch_id:'batch',organization_id:'org',uploaded_by:'staff',status:'pending',storage_path:'formal.jpg',formal:true} as any)
+ const f=photoFixture({rows})
+ const result=await deletePhotoBatch(f.client,'batch','org','staff')
+ equal(result.deleted,1); equal(f.removed.join(','),'pending.jpg'); equal(f.rows.some(r=>r.id==='f'),true)
+})
+Deno.test('draft cancel fails closed before Storage when prepare fails',async()=>{
+ const f=photoFixture({rows:batchRows(),prepareError:true})
+ const result=await deletePhotoBatch(f.client,'batch','org','staff')
+ equal(Boolean(result.error),true); equal(f.removed.length,0); equal(f.rows.length,3)
+})
+Deno.test('explicit cancel confirms missing object without deleting again',async()=>{
+ const rows=batchRows(); Object.assign(rows[0],{missing:true})
+ const f=photoFixture({rows})
+ const result=await deletePhotoBatch(f.client,'batch','org','staff')
+ equal(result.deleted,1); equal(f.removed.length,0)
 })
