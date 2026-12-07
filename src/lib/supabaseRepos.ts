@@ -72,9 +72,6 @@ import {
   assertOperatingCostAmount,
 } from '@/domain/financeSummary'
 import {
-  assertProblemDescription,
-} from '@/domain/repairs'
-import {
   assertBossCancelFinance,
   assertBossFinalize,
   assertCanCancelExpense,
@@ -161,8 +158,6 @@ import type {
   QuoteExportFormat,
   QuoteExportSnapshot,
   QuoteWorkflowStatus,
-  RepairCase,
-  RepairCaseStatus,
   SiteDefect,
   SiteProject,
   TaxMode,
@@ -477,24 +472,6 @@ function mapCaseOperatingCostRow(
 
 
 
-function mapRepairCaseRow(row: Record<string, unknown>): RepairCase {
-  const problem =
-    String(row.problem_description || row.title || '').trim() || '（未填問題）'
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    caseNumber: String(row.case_number || `RC-${String(row.id).slice(0, 8)}`),
-    problemDescription: problem,
-    title: String(row.title || problem),
-    status: (row.status as RepairCaseStatus) || 'pending_schedule',
-    siteId: (row.site_id as string | null) ?? null,
-    customerId: (row.customer_id as string | null) ?? null,
-    customerName: (row.customer_name as string | null) ?? null,
-    createdAt: String(row.created_at),
-    updatedAt: (row.updated_at as string | null) ?? String(row.created_at),
-    createdBy: (row.created_by as string | null) ?? null,
-  }
-}
 
 
 
@@ -2312,19 +2289,6 @@ export const supabaseRepos = {
       asTodo: false,
     })
     return correction
-  },
-
-  async listRepairCases(): Promise<RepairCase[]> {
-    const { data, error } = await sb()
-      .from('repair_cases')
-      .select(
-        'id, organization_id, case_number, problem_description, title, status, site_id, customer_id, customer_name, created_at, updated_at, created_by',
-      )
-      .order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入維修案件'))
-    return (data ?? []).map((row) =>
-      mapRepairCaseRow(row as Record<string, unknown>),
-    )
   },
 
   async listQuotations(): Promise<Quotation[]> {
@@ -5455,43 +5419,6 @@ export const supabaseRepos = {
       .select('id')
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法永久刪除收款'))
-  },
-
-  async createRepairCase(
-    actor: AppUser,
-    input: {
-      problemDescription: string
-      customerName?: string | null
-      customerId?: string | null
-      siteId?: string | null
-      /** @deprecated use problemDescription */
-      title?: string
-    },
-  ): Promise<RepairCase> {
-    const problemDescription = assertProblemDescription(
-      input.problemDescription || input.title || '',
-    )
-    const caseNumber = `RC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
-    const { data, error } = await sb()
-      .from('repair_cases')
-      .insert({
-        organization_id: actor.organizationId,
-        case_number: caseNumber,
-        problem_description: problemDescription,
-        title: problemDescription,
-        status: 'pending_schedule',
-        customer_name: input.customerName?.trim() || null,
-        customer_id: optionalUuid(input.customerId, '客戶'),
-        site_id: optionalUuid(input.siteId, '工地'),
-        created_by: actor.id,
-        updated_at: new Date().toISOString(),
-      })
-      .select(
-        'id, organization_id, case_number, problem_description, title, status, site_id, customer_id, customer_name, created_at, updated_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立維修案件'))
-    return mapRepairCaseRow(data as Record<string, unknown>)
   },
 
   async listSiteDefects(siteId: string): Promise<SiteDefect[]> {

@@ -55,20 +55,6 @@ export function useQuotes(userId: string | undefined) {
     },
   })
 
-  const repairsQuery = useQuery({
-    queryKey: ['repair-cases'],
-    enabled: Boolean(userId),
-    queryFn: async () => {
-      try {
-        return formal
-          ? await supabaseRepos.listRepairCases()
-          : localDb.getRepairCases()
-      } catch (e) {
-        throw new Error(toUserMessage(e, '無法載入維修案件'))
-      }
-    },
-  })
-
   const changeOrdersQuery = useQuery({
     queryKey: quoteKeys.changeOrders(),
     enabled: Boolean(userId),
@@ -101,7 +87,6 @@ export function useQuotes(userId: string | undefined) {
     mutationFn: async (input: {
       title: string
       projectId?: string | null
-      repairCaseId?: string | null
       taxMode: TaxMode
       customerName?: string
       siteAddress?: string
@@ -130,7 +115,6 @@ export function useQuotes(userId: string | undefined) {
     changeOrders: changeOrdersQuery.data ?? [],
     billingDocuments: billingQuery.data ?? [],
     isLoading: listQuery.isLoading,
-    repairCases: repairsQuery.data ?? [],
     createQuote: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     createError: createMutation.error,

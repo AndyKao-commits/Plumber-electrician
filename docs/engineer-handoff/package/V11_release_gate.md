@@ -91,3 +91,7 @@
 ## 第 87 筆：移除 ERP 專屬 Hooks 與第一批正式 Repository 業務方法
 
 第 86 筆 c496495a1f29e6761a6b0ac9befdc8a43f200280：Build #291、Database #201、LINE #131 成功，79 檔／313 tests 通過。移除八個 ERP 專屬 Hooks、60 個 Supabase Repository 方法及其專屬 mapping/import；保留現行財務、報價、出勤、工程、照片、薪資及 LINE。報價頁另有建立維修案件入口，此筆移除建立表單及 Hook mutation；原有維修報價關聯選擇、歷史資料欄位與相容方法仍保留待核對，不刪歷史資料。既有 localDb 專屬方法與 domain/types/permissions、後端殘留待依賴確認；不得宣稱已全部清除。新增 CI 檢查已移除 Hooks 及 Repository 方法不復出。GitHub 批次全站檢索達工具呼叫上限，完整引用清查未完成；最新 CI 仍需驗證。14/15，不建立獨立環境或備份系統，不合併、不部署。
+
+## 第 88 筆：localDb 與報價入口精簡
+
+第 87 筆 bd37e21cd7d4956dda875d2ffc3c8400114e0673：Build #292、DB #202、LINE #132 均成功，79 檔／313 測試。移除 68 個 localDb legacy ERP 方法、停用舊 ERP demo seed 寫入（未呼叫 removeItem/clear，不刪任何歷史資料），移除兩個正式維修 Repository 方法及 mapping，報價新建表單僅保留原有正式工程關聯入口。保留歷史 repairCaseId 與 localDb.getRepairCases 唯讀相容 fixture（既有報價、請款、支付、退款、追加減、成本及軟刪除測試依賴），不得清除。移除 10 個專屬 ERP local tests 與五個專屬 Domain 及其測試，不刪核心測試；因退休功能測試被移除，測試數下降不能視為回歸失敗或完整覆蓋證明。權限 PURCHASE_SELF_APPROVE 與出勤更正自審仍有共用引用，不直接移除；其他 domain/types/permissions 及 API/RPC/Edge 待確認。LINE handler 靜態 .from/.rpc 清查未見採購、零用金、庫存或 repair_cases 資料表寫入；purchase 為現行記帳，保留訪客報修、詢價。尚未完整核對後端及所有引用，CI 待驗。14/15，維持 Draft、不部署、不另建環境、不新增備份系統。

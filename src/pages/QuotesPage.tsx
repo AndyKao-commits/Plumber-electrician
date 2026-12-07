@@ -25,7 +25,6 @@ export function QuotesPage() {
     changeOrders,
     billingDocuments,
     isLoading,
-    repairCases,
     createQuote,
     isCreating,
     createError,
@@ -57,9 +56,7 @@ export function QuotesPage() {
   const [title, setTitle] = useState('')
   const [customerName, setCustomerName] = useState('')
   const [siteAddress, setSiteAddress] = useState('')
-  const [linkType, setLinkType] = useState<'project' | 'repair'>('project')
   const [projectId, setProjectId] = useState('')
-  const [repairCaseId, setRepairCaseId] = useState('')
   const [taxMode, setTaxMode] = useState<TaxMode>('exclusive')
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -67,36 +64,19 @@ export function QuotesPage() {
     projectId && formalSites.some((s) => s.id === projectId)
       ? projectId
       : (formalSites[0]?.id ?? '')
-  const selectedRepairId =
-    repairCaseId && repairCases.some((r) => r.id === repairCaseId)
-      ? repairCaseId
-      : (repairCases[0]?.id ?? '')
-
   async function onCreate(event: FormEvent) {
     event.preventDefault()
     setFormError(null)
-    const nextProjectId = linkType === 'project' ? selectedProjectId : null
-    const nextRepairId = linkType === 'repair' ? selectedRepairId : null
-    if (linkType === 'project' && !nextProjectId) {
+    if (!selectedProjectId) {
       setFormError('請先選擇正式工程')
       return
     }
-    if (linkType === 'repair' && !nextRepairId) {
-      setFormError('請先選擇維修案件')
-      return
-    }
-    const site = formalSites.find((s) => s.id === nextProjectId)
-    const repair = repairCases.find((r) => r.id === nextRepairId)
+    const site = formalSites.find((s) => s.id === selectedProjectId)
     const created = await createQuote({
       title,
       taxMode,
-      projectId: nextProjectId,
-      repairCaseId: nextRepairId,
-      customerName:
-        customerName ||
-        repair?.customerName ||
-        site?.customerName ||
-        '',
+      projectId: selectedProjectId,
+      customerName: customerName || site?.customerName || '',
       siteAddress: siteAddress || site?.address || '',
     })
     setTitle('')
@@ -163,19 +143,6 @@ export function QuotesPage() {
             </div>
             <div className="grid-2">
               <div className="field">
-                <label htmlFor="q-link">關聯類型</label>
-                <select
-                  id="q-link"
-                  value={linkType}
-                  onChange={(e) =>
-                    setLinkType(e.target.value as 'project' | 'repair')
-                  }
-                >
-                  <option value="project">正式工程</option>
-                  <option value="repair">維修案件</option>
-                </select>
-              </div>
-              <div className="field">
                 <label htmlFor="q-tax">稅務模式</label>
                 <select
                   id="q-tax"
@@ -188,7 +155,6 @@ export function QuotesPage() {
                 </select>
               </div>
             </div>
-            {linkType === 'project' ? (
               <div className="field">
                 <label htmlFor="q-project">工程</label>
                 <select
@@ -215,32 +181,6 @@ export function QuotesPage() {
                   ))}
                 </select>
               </div>
-            ) : (
-              <div className="field">
-                <label htmlFor="q-repair">維修案件</label>
-                <select
-                  id="q-repair"
-                  value={selectedRepairId}
-                  onChange={(e) => {
-                    setRepairCaseId(e.target.value)
-                    const r = repairCases.find((x) => x.id === e.target.value)
-                    if (r && !customerName) setCustomerName(r.customerName || '')
-                  }}
-                  required
-                  disabled={repairCases.length === 0}
-                >
-                  {repairCases.length === 0 ? (
-                    <option value="">尚無維修案件</option>
-                  ) : null}
-                  {repairCases.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.problemDescription || r.title}
-                      {r.customerName ? `（${r.customerName}）` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
             {formError ? (
               <p style={{ color: 'var(--danger)', margin: 0 }}>{formError}</p>
             ) : null}
