@@ -234,6 +234,28 @@ do $$ declare l public.receipt_payment_links; begin
  exception when raise_exception then if sqlerrm not like '%僅管理員%' then raise; end if;
  end;
 end $$;
+-- An allocated accounting payment must remain linked to its issued billing document.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.billing_milestones(organization_id,quotation_id,code,title,planned_amount,created_by)
+values(public.current_user_org_id(),'d1100000-0000-4000-8000-000000000001','CI-LINK','CI linked billing',100,auth.uid());
+insert into public.billing_documents(organization_id,quotation_id,milestone_id,document_number,title,status,tax_mode,amount_before_tax,amount_after_tax,created_by)
+select public.current_user_org_id(),m.quotation_id,m.id,'CI-LINK-DOC','CI linked billing','issued','zero',100,100,auth.uid()
+from public.billing_milestones m where m.code='CI-LINK';
+insert into public.payment_allocations(organization_id,payment_id,billing_document_id,amount,created_by)
+select l.organization_id,l.payment_id,b.id,50,auth.uid()
+from public.receipt_payment_links l join public.billing_documents b on b.document_number='CI-LINK-DOC'
+where l.receipt_id='f1100000-0000-4000-8000-000000000001';
+do $$ begin
+ begin
+  perform public.void_linked_receipt_payment('f1100000-0000-4000-8000-000000000001','CI allocated');
+  raise exception 'allocated payment void succeeded';
+ exception when raise_exception then
+  if sqlerrm not like '%已有請款分配或退款%' then raise; end if;
+ end;
+end $$;
+delete from public.payment_allocations where billing_document_id in
+ (select id from public.billing_documents where document_number='CI-LINK-DOC');
+
 -- Linked receipt/payment cannot diverge. An existing refund blocks atomic void.
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
 insert into public.customer_refunds(organization_id,quotation_id,payment_id,refund_number,amount,method,reason,created_by)
