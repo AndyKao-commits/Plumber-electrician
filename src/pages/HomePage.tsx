@@ -11,6 +11,7 @@ import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { formatTaipei } from '@/lib/time'
 import { supabaseRepos } from '@/lib/supabaseRepos'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { useEffect, useRef, useState } from 'react'
 
 export function HomePage() {
@@ -30,8 +31,7 @@ export function HomePage() {
   useEffect(() => {
     if (!user || !isFormalMode() || warrantyChecked.current) return
     warrantyChecked.current = true
-    void supabaseRepos
-      .ensureWarrantyNotices(user, 30)
+    void runOnlineOperation(assertConnected => supabaseRepos.ensureWarrantyNotices(user, 30, assertConnected))
       .then((n) => {
         if (n > 0) {
           void queryClient.invalidateQueries({

@@ -60,7 +60,7 @@ export function LiffLocationPage() {
       try {
         connection.assertConnected()
         const open = formal
-          ? await supabaseRepos.getOpenAttendance(user!.id)
+          ? await supabaseRepos.getOpenAttendance(user!.id, connection.assertConnected)
           : localDb.getOpenAttendance(user!.id)
         if (cancelled || myRun !== runId.current) return
         if (!open) throw new Error('請先上班打卡，再紀錄施工地點')

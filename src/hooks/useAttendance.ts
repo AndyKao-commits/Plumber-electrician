@@ -6,6 +6,7 @@ import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/offlineQueue'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { noticeKeys } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
@@ -147,15 +148,16 @@ export function useAttendance(userId: string | undefined) {
   const clockIn = useMutation({
     mutationFn: async () => {
       if (!userId) throw new Error('尚未登入')
-      requireConnection()
+      return runOnlineOperation(async assertConnected => {
       const pos = await getPosition()
       try {
-        requireConnection()
+        assertConnected()
         if (formal) {
           return await supabaseRepos.clockIn({
             userId,
             latitude: pos.latitude,
             longitude: pos.longitude,
+            assertConnected,
           })
         }
         const localUser = localDb.getUser(userId)
@@ -173,6 +175,7 @@ export function useAttendance(userId: string | undefined) {
       } catch (e) {
         throw new Error(toUserMessage(e, '上班打卡失敗'))
       }
+      })
     },
     onSuccess: invalidate,
   })
@@ -182,7 +185,7 @@ export function useAttendance(userId: string | undefined) {
       if (!userId) throw new Error('尚未登入')
       try {
         requireConnection()
-        if (formal) return await supabaseRepos.clockOut(userId)
+        if (formal) return await runOnlineOperation(assertConnected => supabaseRepos.clockOut(userId, assertConnected))
         const open = localDb.getOpenAttendance(userId)
         if (!open) throw new Error('目前沒有進行中的班次')
         const closed = {

@@ -1885,7 +1885,8 @@ export const supabaseRepos = {
   },
 
   /** Create in-app notices for sites with warranty ending within daysAhead. */
-  async ensureWarrantyNotices(actor: AppUser, daysAhead = 30): Promise<number> {
+  async ensureWarrantyNotices(actor: AppUser, daysAhead = 30, assertConnected?: () => void): Promise<number> {
+    assertConnected?.()
     const today = taipeiDateString()
     const until = new Date()
     until.setDate(until.getDate() + daysAhead)
@@ -1901,14 +1902,17 @@ export const supabaseRepos = {
 
     let created = 0
     for (const site of sites ?? []) {
+      assertConnected?.()
       const title = `保固即將到期：${site.name}`
-      const { data: existing } = await sb()
+      const { data: existing, error: existingError } = await sb()
         .from('notices')
         .select('id')
         .eq('user_id', actor.id)
         .eq('title', title)
         .eq('status', 'open')
         .limit(1)
+      assertConnected?.()
+      if (existingError) throw new AppError(toUserMessage(existingError, '無法確認保固通知'))
       if (existing && existing.length > 0) continue
 
       const { error: noticeError } = await sb().rpc('create_org_notices', {
@@ -1919,19 +1923,22 @@ export const supabaseRepos = {
         p_href: `/sites/${site.id}`,
         p_as_todo: true,
       })
-      if (!noticeError) created += 1
+      if (noticeError) throw new AppError(toUserMessage(noticeError, '無法建立保固通知'))
+      created += 1
     }
     return created
   },
 
-  async getOpenAttendance(userId: string): Promise<AttendanceRecord | null> {
+  async getOpenAttendance(userId: string, assertConnected?: () => void): Promise<AttendanceRecord | null> {
     requireUuid(userId, '使用者')
+    assertConnected?.()
     const { error: autoCloseError } = await sb().rpc(
       'auto_close_my_expired_attendance',
     )
     if (autoCloseError) {
       throw new AppError(toUserMessage(autoCloseError, '無法檢查跨日出勤'))
     }
+    assertConnected?.()
     const { data, error } = await sb()
       .from('attendance')
       .select(
@@ -2127,6 +2134,7 @@ export const supabaseRepos = {
       source?: SalaryEntry['source']
       attendanceDate?: string | null
       dayFraction?: number | null
+      assertConnected?: () => void
     },
   ): Promise<SalaryEntry> {
     assertBossSalaryAction(actor)
@@ -2156,6 +2164,7 @@ export const supabaseRepos = {
       attendance_date: input.attendanceDate?.slice(0, 10) || null,
       day_fraction: input.dayFraction ?? null,
     }
+    input.assertConnected?.()
     let { data, error } = await sb()
       .from('salary_entries')
       .insert(payload)
@@ -2165,6 +2174,7 @@ export const supabaseRepos = {
       delete payload.source
       delete payload.attendance_date
       delete payload.day_fraction
+      input.assertConnected?.()
       ;({ data, error } = await sb()
         .from('salary_entries')
         .insert(payload)
@@ -2275,8 +2285,10 @@ export const supabaseRepos = {
       userName: string
       year: number
       month: number
+      assertConnected?: () => void
     },
   ): Promise<{ created: number }> {
+    input.assertConnected?.()
     assertBossSalaryAction(actor)
     const uid = requireUuid(input.userId, '使用者')
     const setting = await this.getEmployeePaySetting(actor, uid)
@@ -2303,7 +2315,9 @@ export const supabaseRepos = {
       existingEntries: existing,
     })
     const created = await createMissingDailyWages(drafts, async (d) => {
+      input.assertConnected?.()
       await this.createSalaryEntry(actor, {
+        assertConnected: input.assertConnected,
         userId: uid,
         userName: input.userName,
         entryDate: d.attendanceDate,
@@ -2458,11 +2472,14 @@ export const supabaseRepos = {
     userId: string
     latitude?: number | null
     longitude?: number | null
+    assertConnected?: () => void
   }): Promise<AttendanceRecord> {
     const userId = requireUuid(input.userId, '使用者')
-    const open = await this.getOpenAttendance(userId)
+    input.assertConnected?.()
+    const open = await this.getOpenAttendance(userId, input.assertConnected)
     if (open) throw new AppError('目前已在上班中，請先下班')
 
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('attendance')
       .insert({
@@ -2488,11 +2505,13 @@ export const supabaseRepos = {
     return record
   },
 
-  async clockOut(userId: string): Promise<AttendanceRecord> {
+  async clockOut(userId: string, assertConnected?: () => void): Promise<AttendanceRecord> {
     const uid = requireUuid(userId, '使用者')
-    const open = await this.getOpenAttendance(uid)
+    assertConnected?.()
+    const open = await this.getOpenAttendance(uid, assertConnected)
     if (!open) throw new AppError('目前沒有進行中的班次')
 
+    assertConnected?.()
     const { data, error } = await sb()
       .from('attendance')
       .update({
@@ -5917,7 +5936,7 @@ export const supabaseRepos = {
     },
   ): Promise<LocationCheckin> {
     input.assertConnected?.()
-    const open = await this.getOpenAttendance(actor.id)
+    const open = await this.getOpenAttendance(actor.id, input.assertConnected)
     input.assertConnected?.()
     if (!open) throw new AppError('請先上班打卡，再紀錄施工地點')
     if (input.expectedAttendanceId && open.id !== input.expectedAttendanceId) throw new AppError('原始定位班次已變更，請人工確認草稿')

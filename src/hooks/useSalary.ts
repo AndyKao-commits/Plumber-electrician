@@ -9,6 +9,7 @@ import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { useUser } from '@/hooks/useUser'
 
 export const salaryKeys = {
@@ -232,7 +233,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     }) => {
       if (!user) throw new Error('尚未登入')
       return formal
-        ? supabaseRepos.syncAttendanceDailyWages(user, input)
+        ? runOnlineOperation(assertConnected => supabaseRepos.syncAttendanceDailyWages(user, { ...input, assertConnected }))
         : localDb.syncAttendanceDailyWages(user, input)
     },
     onSuccess: invalidate,
