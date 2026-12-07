@@ -157,4 +157,39 @@ do $$ declare r public.cash_receipt_reports; begin
  exception when raise_exception then if sqlerrm not like '%歷史收款工地不得變更%' then raise; end if;
  end;
 end $$;
+
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.salary_entries(organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,created_by) values(public.current_user_org_id(),'b1100000-0000-4000-8000-000000000004','CI worker',2026,11,'2026-11-01','base',1000,'CI wage','pending',auth.uid());
+do $$ declare s public.salary_statements; begin
+ begin
+ perform public.confirm_salary_statement('b1100000-0000-4000-8000-000000000004',2026,11);
+ raise exception 'pending statement confirmed';
+ exception when raise_exception then if sqlerrm not like '%仍有待確認薪資%' then raise; end if;
+ end;
+ update public.salary_entries set status='confirmed' where user_id='b1100000-0000-4000-8000-000000000004';
+ s:=public.confirm_salary_statement('b1100000-0000-4000-8000-000000000004',2026,11);
+ if s.version<>1 or s.status<>'confirmed' then raise exception 'statement confirmation failed'; end if;
+ perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+ if exists(select 1 from public.salary_statements where id=s.id) then raise exception 'unreleased statement exposed'; end if;
+ perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
+ s:=public.release_salary_statement(s.id);
+ if s.status<>'released' then raise exception 'delegate release failed'; end if;
+ begin
+ update public.salary_statements set entries='[]' where id=s.id;
+ raise exception 'direct snapshot update allowed';
+ exception when insufficient_privilege then null;
+ end;
+ update public.salary_entries set amount=1200 where user_id=s.employee_id;
+ if (select entries->0->>'amount' from public.salary_statements where id=s.id) <> '1000' then raise exception 'snapshot changed'; end if;
+ if (public.confirm_salary_statement(s.employee_id,2026,11)).version<>2 then raise exception 'version not incremented'; end if;
+ perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+ if (select count(*) from public.salary_statements)<>1 then raise exception 'released visibility mismatch'; end if;
+ perform set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000006',true);
+ if exists(select 1 from public.salary_statements) then raise exception 'cross org snapshot exposed'; end if;
+ begin
+ perform public.release_salary_statement(s.id);
+ raise exception 'cross org release succeeded';
+ exception when raise_exception then if sqlerrm not like '%找不到薪資單%' then raise; end if;
+ end;
+end $$;
 rollback;
