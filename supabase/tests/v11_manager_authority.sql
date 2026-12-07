@@ -292,4 +292,26 @@ do $$ declare l public.receipt_payment_links; begin
  then raise exception 'duplicate void audit'; end if;
 end $$;
 
+
+-- Formal and void document history is immutable; late dependencies must fail.
+do $$ declare d uuid; p uuid; q uuid; begin
+ select id,quotation_id into d,q from public.billing_documents where document_number='CI-LINK-DOC';
+ select payment_id into p from public.receipt_payment_links where receipt_id='f1100000-0000-4000-8000-000000000001';
+ begin
+  update public.billing_documents set title='changed' where id=d;
+  raise exception 'issued document changed';
+ exception when raise_exception then if sqlerrm not like '%正式請款文件內容不可修改%' then raise; end if; end;
+ begin
+  insert into public.customer_refunds(organization_id,quotation_id,payment_id,refund_number,amount,method,reason,created_by)
+  values(public.current_user_org_id(),q,p,'CI-LATE-REFUND',1,'cash','CI late refund',auth.uid());
+  raise exception 'void payment refund allowed';
+ exception when raise_exception then if sqlerrm not like '%僅有效收款%' then raise; end if; end;
+ update public.billing_documents set status='void' where id=d;
+ if not exists(select 1 from public.billing_documents where id=d and voided_at is not null and voided_by=auth.uid()) then raise exception 'void metadata missing'; end if;
+ begin
+  delete from public.billing_documents where id=d;
+  raise exception 'void document deleted';
+ exception when raise_exception then if sqlerrm not like '%正式或作廢請款文件不可刪除%' then raise; end if; end;
+end $$;
+
 rollback;
