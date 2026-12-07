@@ -19,6 +19,7 @@ import type {
   TaxMode,
 } from '@/domain/types'
 import { useQuoteDetail } from '@/hooks/useQuotes'
+import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useUser } from '@/hooks/useUser'
 import {
   buildQuoteCsv,
@@ -41,6 +42,7 @@ export function QuoteDetailPage() {
   const [search] = useSearchParams()
   const navigate = useNavigate()
   const { user } = useUser()
+  const { receipts: fieldReceipts, receiptPaymentLinks } = useFieldFinance(user?.id)
   const {
     quote,
     items,
@@ -846,6 +848,7 @@ export function QuoteDetailPage() {
         quote={quote}
         billingDocuments={billingDocuments}
         payments={payments}
+        unlinkedFieldReceipts={fieldReceipts.filter((receipt) => receipt.quotationId === quote.id && receipt.status === 'confirmed' && !receiptPaymentLinks.some((link) => link.receiptId === receipt.id)).length}
         allocations={paymentAllocations}
         advances={advances}
         advanceApplications={advanceApplications}
