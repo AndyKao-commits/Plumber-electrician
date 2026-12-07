@@ -42,7 +42,7 @@ export function QuotesPage() {
     (hasPermission(effectiveRole, PERMISSIONS.QUOTE_EXPORT) ||
       hasPermission(effectiveRole, PERMISSIONS.QUOTE_PUBLISH))
 
-  const formalSites = sites.filter((s) => s.kind === 'formal')
+  const formalSites = openSites.filter((s) => s.kind === 'formal')
   const contractTotal = useMemo(
     () =>
       effectiveContractAmountWithChangeOrders({
