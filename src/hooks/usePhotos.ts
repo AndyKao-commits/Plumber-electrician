@@ -51,7 +51,7 @@ export function usePhotos(siteId?: string | null) {
 
   const deleteMutation = useMutation({
     mutationFn: async (photoIds: string[]) => {
-      return supabaseRepos.deletePhotoUploads(photoIds)
+      return runOnlineOperation(assertConnected => supabaseRepos.deletePhotoUploads(photoIds, assertConnected))
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: photoKeys.all }),
   })

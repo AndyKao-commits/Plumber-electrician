@@ -47,3 +47,7 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 第 70 筆 `81b7c95109d3cfb41d57ea38a622afc9bce71ba5`：Build #275（78 檔／305 案例）、Database #185、LINE #115 全數通過；9 靜態預快取不變。第 71 筆新增工地成員原子更新、網站與 LINE 工地指派及到訪歷史原子交易，隔離測試覆蓋管理員／同等管理員／主管／師傅／未登入授權邊界、跨組織與後段失敗回滾。新 SHA CI 待驗。
 
 照片刪除目前為 Storage remove 後刪除 metadata，跨服務無法宣稱同一 DB 交易；斷線或後段失敗可能留下缺少檔案的歷史 metadata，須設計明確人工確認與安全修復，不可自動重試或直接刪除 storage.objects。通知／稽核及其餘多段寫入仍須完成清查。進度維持 13/15，不得宣告 Online-only 完成。實機及正式備份回復未驗證。
+
+### 第 71 筆驗證及第 72 筆增補
+
+第 71 筆 `c79b4c929bf3a21c248d6db105d219fbf8679c48`：Build #276（78 檔／305 案例）、Database #186、LINE #116 全通過；原子化工地權限及到訪測試成功。第 72 筆加入照片刪除確認協定：先記錄線上人工刪除意圖，Storage API 刪除檔案，再由 RPC 檢查 Storage catalog 並在同一交易刪除 metadata 與寫入稽核。失敗保留 metadata，無自動補送；歷史施工回報關聯／財務附件拒絕刪除。此限制為資料保護新增，正式發布前須 Owner 確認。Storage 實體檔案操作不是 DB 原子交易，須另外實機驗證。既有工地 ACL 查詢錯誤改為拒絕操作；通知共用連線防護，維持 reply-only。新 SHA CI 待驗。其餘稽核完整性、LINE 草稿附件清理及多步驟寫入仍須確認，維持 13/15。

@@ -1303,12 +1303,8 @@ export const supabaseRepos = {
       .from('site_members')
       .select('site_id', { count: 'exact', head: true })
       .eq('organization_id', organizationId)
-    if (error) {
-      // Table missing / not applied yet → treat as not configured
-      console.warn('[site_members] count failed', error.message)
-      return false
-    }
-    return (count ?? 0) > 0
+    if (error || count === null) throw new AppError(toUserMessage(error, '無法確認工地授權範圍'))
+    return count > 0
   },
 
   async listSiteMemberIds(siteId: string): Promise<string[]> {
@@ -6055,36 +6051,31 @@ export const supabaseRepos = {
     if (error) throw new AppError(toUserMessage(error, '無法捨棄照片'))
   },
 
-  async deletePhotoUploads(photoIds: string[]): Promise<number> {
+  async deletePhotoUploads(photoIds: string[], assertConnected?: () => void): Promise<number> {
     const ids = [...new Set(photoIds.map((id) => requireUuid(id, '照片')))]
     if (ids.length === 0) return 0
-
-    const { data: rows, error: loadError } = await sb()
-      .from('photo_uploads')
-      .select('id, storage_path, uploaded_by, source')
-      .in('id', ids)
-    if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取照片'))
-    const me = await this.getCurrentUser()
-    if (!me || (rows ?? []).length !== ids.length) throw new AppError('部分照片不存在或無權刪除')
-    if ((rows ?? []).some(row => row.source === 'app-receipt' || String(row.storage_path).split('/')[2]?.startsWith('receipt-'))) throw new AppError('帳務附件不可透過施工照片功能刪除')
-    if (!isBossLike(me) && (rows ?? []).some(row => row.uploaded_by !== me.id)) throw new AppError('只能刪除本人上傳的照片')
-    const paths = (rows ?? [])
-      .map((r) => String(r.storage_path || ''))
-      .filter(Boolean)
-
-    if (paths.length > 0) {
-      const { error: storageError } = await sb()
-        .storage.from('site-photos')
-        .remove(paths)
-      if (storageError) {
-        throw new AppError(toUserMessage(storageError, '無法刪除照片檔案'))
-      }
+    assertConnected?.()
+    const { data, error } = await sb().rpc('prepare_construction_photo_delete', { p_ids: ids })
+    if (error) throw new AppError(toUserMessage(error, '無法確認照片刪除權限'))
+    const rows = data as Array<{ id: string; storage_path: string; object_exists: boolean }> | null
+    if (!Array.isArray(rows) || rows.length !== ids.length || new Set(rows.map(row => row.id)).size !== ids.length
+      || rows.some(row => !ids.includes(row.id) || !row.storage_path || typeof row.object_exists !== 'boolean')) {
+      throw new AppError('照片刪除狀態未確認，請重新整理後再操作')
     }
-
-    const { data: deleted, error } = await sb().from('photo_uploads').delete().in('id', ids).select('id')
-    if (error) throw new AppError(toUserMessage(error, '無法刪除照片紀錄'))
-    if ((deleted ?? []).length !== ids.length) throw new AppError('部分照片紀錄未刪除，請重新整理後確認')
-    return deleted!.length
+    try {
+      assertConnected?.()
+      const paths = rows.filter(row => row.object_exists).map(row => row.storage_path)
+      if (paths.length) {
+        const { error: storageError } = await sb().storage.from('site-photos').remove(paths)
+        if (storageError) throw new AppError(toUserMessage(storageError, '無法刪除照片檔案'))
+      }
+      assertConnected?.()
+      const { data: deleted, error: confirmError } = await sb().rpc('confirm_construction_photo_delete', { p_ids: ids })
+      if (confirmError || deleted !== ids.length) throw new AppError('照片刪除尚未確認完成')
+      return deleted
+    } catch {
+      throw new AppError('照片刪除尚未確認完成，可能已有部分檔案移除。請重新整理後人工確認，再決定是否重新操作；不會自動補送。')
+    }
   },
 
   async downloadPhotoBlobs(

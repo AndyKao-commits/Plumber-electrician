@@ -3449,7 +3449,7 @@ async function listSitesForProfile(
   profile: Profile,
 ): Promise<Array<{ id: string; name: string }>> {
   const all = await listSites(admin, profile.organization_id)
-  if (profile.role === 'boss' || profile.role === 'owner' || profile.role === 'admin') {
+  if (['boss', 'owner', 'admin'].includes(profile.role || '') || ['owner', 'admin'].includes(profile.access_template || '')) {
     return all
   }
   const { data, error } = await admin
@@ -3457,11 +3457,7 @@ async function listSitesForProfile(
     .select('site_id')
     .eq('user_id', profile.id)
     .eq('organization_id', profile.organization_id)
-  if (error) {
-    // Table not applied yet / query failed → bootstrap open access
-    console.warn('[line-webhook] site_members failed; show all sites', error.message)
-    return all
-  }
+  if (error) throw new Error('site access lookup failed')
   const allowed = new Set((data ?? []).map((r) => String(r.site_id)))
   if (allowed.size > 0) {
     return all.filter((s) => allowed.has(s.id))
@@ -3471,11 +3467,8 @@ async function listSitesForProfile(
     .from('site_members')
     .select('site_id', { count: 'exact', head: true })
     .eq('organization_id', profile.organization_id)
-  if (countError) {
-    console.warn('[line-webhook] site_members count failed', countError.message)
-    return all
-  }
-  if ((count ?? 0) === 0) return all
+  if (countError || count === null) throw new Error('site access count failed')
+  if (count === 0) return all
   return []
 }
 

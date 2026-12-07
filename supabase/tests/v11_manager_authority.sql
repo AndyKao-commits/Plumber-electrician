@@ -628,4 +628,49 @@ do $$ begin
  begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000013'); raise exception 'individual cross org deletion';
  exception when raise_exception then if sqlerrm not like '%找不到工地%' then raise; end if; end;
 end $$;
+
+-- Photo deletion intent: synthetic catalog rows only; no real Storage API in CI.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $photo_delete$
+declare
+ p text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/ci-delete.jpg';
+ pid uuid := 'f1900000-0000-4000-8000-000000000001';
+ linked_id uuid := 'f1900000-0000-4000-8000-000000000002';
+ linked_path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/ci-linked.jpg';
+ v_result jsonb;
+begin
+ insert into storage.objects(bucket_id,name) values('site-photos',p),('site-photos',linked_path);
+ insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_path,source,status)
+ values(pid,public.current_user_org_id(),auth.uid(),'c1100000-0000-4000-8000-000000000001',p,'app','linked'),
+ (linked_id,public.current_user_org_id(),auth.uid(),'c1100000-0000-4000-8000-000000000001',linked_path,'app','linked');
+ insert into public.construction_reports(organization_id,site_id,author_id,body,photo_upload_id)
+ values(public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001',auth.uid(),'CI historical report',linked_id);
+ begin perform public.prepare_construction_photo_delete(array[linked_id]); raise exception 'linked report deletion allowed'; exception when insufficient_privilege then null; end;
+ delete from storage.objects where name=p;
+ if found then raise exception 'storage removal without intent allowed'; end if;
+ delete from public.photo_uploads where id=pid;
+ if found then raise exception 'metadata removal without confirmation allowed'; end if;
+ v_result:=public.prepare_construction_photo_delete(array[pid]);
+ if v_result->0->>'object_exists' is distinct from 'true' then raise exception 'prepare did not find object'; end if;
+ begin perform public.confirm_construction_photo_delete(array[pid]); raise exception 'existing object confirmation allowed';
+ exception when raise_exception then if sqlerrm not like '%尚未確認刪除%' then raise; end if; end;
+ begin
+  insert into public.construction_reports(organization_id,site_id,author_id,body,photo_upload_id)
+  values(public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001',auth.uid(),'CI late report',pid);
+  raise exception 'new report linked to pending deletion';
+ exception when raise_exception then if sqlerrm not like '%照片刪除確認中%' then raise; end if; end;
+ delete from storage.objects where name=p;
+ if not found then raise exception 'prepared storage removal denied'; end if;
+ if not exists(select 1 from public.photo_uploads where id=pid and deletion_requested_at is not null) then raise exception 'interrupted metadata lost'; end if;
+ v_result:=public.prepare_construction_photo_delete(array[pid]);
+ if v_result->0->>'object_exists' is distinct from 'false' then raise exception 'manual reconciliation did not detect absence'; end if;
+ if public.confirm_construction_photo_delete(array[pid])<>1 then raise exception 'confirmation failed'; end if;
+ if exists(select 1 from public.photo_uploads where id=pid) then raise exception 'metadata still present'; end if;
+end $photo_delete$;
+reset role;
+do $$ begin
+ if not exists(select 1 from public.audit_logs where action='photo.delete' and target_id='f1900000-0000-4000-8000-000000000001') then raise exception 'photo deletion audit missing'; end if;
+ if not exists(select 1 from public.photo_uploads where id='f1900000-0000-4000-8000-000000000002') then raise exception 'historical photo removed'; end if;
+ if has_function_privilege('anon','public.prepare_construction_photo_delete(uuid[])','execute') or has_function_privilege('anon','public.confirm_construction_photo_delete(uuid[])','execute') then raise exception 'anonymous photo deletion RPC'; end if;
+end $$;
 rollback;
