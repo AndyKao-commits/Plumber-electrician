@@ -1,4 +1,4 @@
-import { webhookHandler, acquireEventLease, refreshPhotoCount, storeLineImage, deletePhotoBatch, completePhotoBatch } from './handler.ts'
+import { webhookHandler, acquireEventLease, refreshPhotoCount, storeLineImage, deletePhotoBatch, completePhotoBatch, submitFieldCash } from './handler.ts'
 function equal(a: unknown, b: unknown) { if (a !== b) throw new Error(`expected ${b}, received ${a}`) }
 async function signed(body: string) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('test-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
@@ -238,4 +238,17 @@ Deno.test('explicit cancel confirms missing object without deleting again',async
  const f=photoFixture({rows})
  const result=await deletePhotoBatch(f.client,'batch','org','staff')
  equal(result.deleted,1); equal(f.removed.length,0)
+})
+
+Deno.test('cash submit sends only the atomic draft RPC and uses persisted result',async()=>{
+ const calls:any[]=[]
+ const admin={async rpc(name:string,args:any){calls.push({name,args});return {data:{id:'expense-1',kind:'expense',status:'pending_review',amount:100,item:'材料',placeLabel:'工地'},error:null}}} as any
+ const result=await submitFieldCash(admin,{id:'staff',organization_id:'org',line_user_id:'Utest'} as any,{id:'draft'} as any)
+ equal(calls.length,1); equal(calls[0].name,'submit_line_cash_atomic'); equal(calls[0].args.p_draft_id,'draft'); equal(result[0].altText,'已送出支出（待審核）')
+})
+Deno.test('cash submission uncertainty does not automatically resend',async()=>{
+ let calls=0
+ const admin={async rpc(){calls++;return {data:null,error:{code:'network'}}}} as any
+ const result=await submitFieldCash(admin,{id:'staff',organization_id:'org',line_user_id:'Utest'} as any,{id:'draft'} as any)
+ equal(calls,1); equal(result[0].type,'text'); equal(String(result[0].text).includes('尚未確認'),true)
 })
