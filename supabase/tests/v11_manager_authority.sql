@@ -111,4 +111,14 @@ do $$ begin
  exception when raise_exception then if sqlerrm not like '%僅管理員%' then raise; end if;
  end;
 end $$;
+
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
+do $$ begin
+ begin
+ update public.cash_receipt_reports set site_sequence_no=99 where id='f1100000-0000-4000-8000-000000000002';
+ raise exception 'direct sequence update allowed';
+ exception when insufficient_privilege then null;
+ end;
+ if (public.review_cash_receipt_atomic('f1100000-0000-4000-8000-000000000002','cancel')).status <> 'cancelled' then raise exception 'confirmed cancellation failed'; end if;
+end $$;
 rollback;

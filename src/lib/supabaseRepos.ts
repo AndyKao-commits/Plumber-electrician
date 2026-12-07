@@ -7212,26 +7212,11 @@ export const supabaseRepos = {
     const note =
       input.note?.trim() ||
       (current.status === 'confirmed' ? '管理員刪除已確認收款' : '管理員刪除收款')
-    const { data, error } = await sb()
-      .from('cash_receipt_reports')
-      .update({
-        status: 'cancelled',
-        confirmed_by: actor.id,
-        confirmed_at: new Date().toISOString(),
-        confirm_note: note,
-      })
-      .eq('id', id)
-      .select(CASH_RECEIPT_SELECT)
-      .single()
+    const { data, error } = await sb().rpc('review_cash_receipt_atomic', {
+      p_id: id, p_decision: 'cancel', p_note: note,
+    })
     if (error) throw new AppError(toUserMessage(error, '無法刪除收款'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action: 'receipt.cancel',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     void safeNotify({
       recipientIds: [current.reportedBy],
       eventType: 'receipt.cancelled',
