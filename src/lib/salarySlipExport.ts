@@ -1,3 +1,4 @@
+import { salaryStatementExportInput, type SalaryStatement } from '@/domain/salaryStatement'
 import JSZip from 'jszip'
 import {
   PAY_TYPE_LABELS,
@@ -173,4 +174,20 @@ export async function downloadSalaryPreviewBatch(
     else zip.file(name + '.pdf', await buildSalarySlipPdfBlob(input))
   }
   downloadBlob(await zip.generateAsync({type:'blob'}), `薪資預覽_${year}-${month}_${format}.zip`)
+}
+
+/** Download exactly the supplied released historical versions, without any writes. */
+export async function buildReleasedSalaryZip(statements: SalaryStatement[], format: 'csv' | 'pdf') {
+  if (!statements.length) throw new Error('沒有已發放薪資單')
+  if (statements.some(s => s.status !== 'released')) throw new Error('僅可批次下載已發放版本')
+  const zip = new JSZip()
+  for (const [i,s] of statements.entries()) {
+    const name = sanitizeFilename(`薪資單_${i+1}_${s.employee_name}_${s.period_year}-${s.period_month}_V${s.version}`)
+    const input = salaryStatementExportInput(s)
+    zip.file(name+'.'+format, format==='csv' ? buildSalarySlipCsv(input) : await buildSalarySlipPdfBlob(input))
+  }
+  return zip.generateAsync({type:'blob'})
+}
+export async function downloadReleasedSalaryZip(statements: SalaryStatement[], year:number, month:number, format:'csv'|'pdf') {
+  downloadBlob(await buildReleasedSalaryZip(statements,format),`正式薪資單_${year}-${month}_${format}.zip`)
 }

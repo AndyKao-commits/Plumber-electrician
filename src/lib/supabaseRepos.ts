@@ -2132,14 +2132,15 @@ export const supabaseRepos = {
     actor: AppUser,
     input: { year: number; month: number; userId?: string },
   ): Promise<SalaryEntry[]> {
-    const run = async (cols: string) => {
+    const run = async (cols: string, offset: number) => {
       let q = sb()
         .from('salary_entries')
         .select(cols)
         .eq('period_year', input.year)
         .eq('period_month', input.month)
         .order('entry_date', { ascending: true })
-        .limit(500)
+        .order('id', { ascending: true })
+        .range(offset, offset + 99)
       if (input.userId) {
         const uid = requireUuid(input.userId, '使用者')
         if (!isBossLike(actor) && actor.id !== uid) {
@@ -2151,14 +2152,18 @@ export const supabaseRepos = {
       }
       return q
     }
-    let { data, error } = await run(SALARY_ENTRY_COLS)
-    if (error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
-      ;({ data, error } = await run(SALARY_ENTRY_COLS_LEGACY))
+    const rows: SalaryEntry[] = []
+    let cols = SALARY_ENTRY_COLS
+    for (let offset = 0; ; offset += 100) {
+      let {data,error} = await run(cols,offset)
+      if (offset === 0 && error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
+        cols = SALARY_ENTRY_COLS_LEGACY
+        ;({data,error} = await run(cols,offset))
+      }
+      if (error) throw new AppError(toUserMessage(error,'無法載入薪資明細'))
+      rows.push(...(data ?? []).map(row=>mapSalaryEntry(row as unknown as Record<string,unknown>)))
+      if (!data || data.length < 100) return rows
     }
-    if (error) throw new AppError(toUserMessage(error, '無法載入薪資明細'))
-    return (data ?? []).map((row) =>
-      mapSalaryEntry(row as unknown as Record<string, unknown>),
-    )
   },
 
   async createSalaryEntry(
@@ -2236,13 +2241,16 @@ export const supabaseRepos = {
     actor: AppUser,
     input: { year: number; month: number; employeeId?: string },
   ): Promise<SalaryPayment[]> {
+    const rows: SalaryPayment[] = []
+    for (let offset = 0; ; offset += 100) {
     let q = sb()
       .from('salary_payments')
       .select(SALARY_PAYMENT_COLS)
       .eq('settlement_year', input.year)
       .eq('settlement_month', input.month)
       .order('paid_on', { ascending: true })
-      .limit(200)
+      .order('id', { ascending: true })
+      .range(offset,offset+99)
     if (input.employeeId) {
       const uid = requireUuid(input.employeeId, '使用者')
       if (!isBossLike(actor) && actor.id !== uid) {
@@ -2254,12 +2262,11 @@ export const supabaseRepos = {
     }
     const { data, error } = await q
     if (error) {
-      if (/salary_payments|schema cache|relation/i.test(error.message)) {
-        return []
-      }
       throw new AppError(toUserMessage(error, '無法載入付款紀錄'))
     }
-    return (data ?? []).map((row) => mapSalaryPayment(row as Record<string, unknown>))
+    rows.push(...(data ?? []).map(row=>mapSalaryPayment(row as Record<string,unknown>)))
+    if (!data || data.length < 100) return rows
+    }
   },
 
   async createSalaryPayment(

@@ -1,6 +1,7 @@
+import { salaryStatementRepo } from '@/lib/salaryStatementRepo'
 import { useSalaryStatements } from '@/hooks/useSalaryStatements'
 import { salaryStatementExportInput } from '@/domain/salaryStatement'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildMonthGrid } from '@/domain/attendanceCalendar'
 import { isBossLike } from '@/domain/roleGroups'
 import {
@@ -17,13 +18,14 @@ import {
 import type { PayType, SalaryEntry, SalaryEntryCategory } from '@/domain/types'
 import { useSalaryPeriod } from '@/hooks/useSalary'
 import { useUser, userKeys } from '@/hooks/useUser'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFormalMode } from '@/lib/dataMode'
 import { localDb } from '@/lib/localDb'
 import {
   downloadSalarySlipExcel,
   downloadSalarySlipPdf,
   downloadSalaryPreviewBatch,
+  downloadReleasedSalaryZip,
 } from '@/lib/salarySlipExport'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { taipeiDateString } from '@/lib/time'
@@ -37,6 +39,9 @@ export function SalaryAdminPage() {
   const [selectedUserId, setSelectedUserId] = useState('')
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [batchExporting, setBatchExporting] = useState(false)
+  const [batchStatus, setBatchStatus] = useState('')
+  const batchLock = useRef(false)
+  const qc = useQueryClient()
 
   const directoryQuery = useQuery({
     queryKey: [...userKeys.directory(), 'salary'],
@@ -147,6 +152,46 @@ export function SalaryAdminPage() {
     return <div className="empty">僅老闆可進入薪資管理</div>
   }
 
+  async function runStatementBatch(action: 'confirm' | 'release' | 'csv' | 'pdf') {
+    if (!user || !isBossLike(user) || !formal || batchLock.current || isSaving || statements.busy || !directoryQuery.isSuccess || directoryQuery.isFetching) return
+    if ((action === 'confirm' || action === 'release') && !window.confirm(`${year}/${month} 全員批次${action==='confirm'?'確認快照':'發放已確認版本'}？不會執行付款。`)) return
+    batchLock.current = true
+    setBatchExporting(true)
+    setBatchStatus('')
+    setFormError(null)
+    const failures: string[] = []
+    let done = 0
+    let skipped = 0
+    const released: import('@/domain/salaryStatement').SalaryStatement[] = []
+    try {
+      for (const member of members) {
+        try {
+          if (action === 'confirm') {
+            if (!allEntries.some(e=>e.userId===member.id && e.status!=='cancelled')) { skipped++; continue }
+            await salaryStatementRepo.confirm(user,member.id,year,month)
+          } else {
+            const versions = await salaryStatementRepo.list(user,year,month,member.id,action==='csv'||action==='pdf')
+            const latest = versions[0]
+            if (!latest || (action==='release' && latest.status==='released')) { skipped++; continue }
+            if (action==='release') await salaryStatementRepo.release(user,latest.id)
+            else released.push(latest)
+          }
+          done++
+        } catch(err) { failures.push(member.name+'：'+(err instanceof Error ? err.message : '操作失敗')) }
+      }
+      if (action==='csv'||action==='pdf') {
+        if (failures.length) throw new Error('有成員資料載入失敗，未產生不完整ZIP：'+failures.join('；'))
+        await downloadReleasedSalaryZip(released,year,month,action)
+      }
+      setBatchStatus(`完成 ${done} 人、略過 ${skipped} 人、失敗 ${failures.length} 人${failures.length?'：'+failures.join('；'):''}`)
+    } catch(err) { setFormError(err instanceof Error ? err.message : '批次操作失敗') }
+    finally {
+      await qc.invalidateQueries({queryKey:['salary','statements']})
+      batchLock.current=false
+      setBatchExporting(false)
+    }
+  }
+
   async function exportTeamPreview(format: 'csv' | 'pdf') {
     if (!isTeamSalaryReady || batchExporting || !user || !isBossLike(user)) return
     setBatchExporting(true)
@@ -170,6 +215,7 @@ export function SalaryAdminPage() {
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <select
             value={year}
+            disabled={batchExporting}
             onChange={(e) => setYear(Number(e.target.value))}
           >
             {[now.year, now.year - 1].map((y) => (
@@ -180,6 +226,7 @@ export function SalaryAdminPage() {
           </select>
           <select
             value={month}
+            disabled={batchExporting}
             onChange={(e) => setMonth(Number(e.target.value))}
           >
             {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
@@ -191,6 +238,17 @@ export function SalaryAdminPage() {
         </div>
       </section>
 
+      <section className="panel stack">
+        <strong>全員正式薪資單</strong>
+        <p className="muted">確認及發放分開執行。下載每人最新已發放版本，不會變更付款紀錄。</p>
+        <div className="grid-2">
+          <button type="button" className="btn btn-steel" disabled={!formal || !isTeamSalaryReady || batchExporting || isSaving || statements.busy || !directoryQuery.isSuccess || directoryQuery.isFetching} onClick={()=>void runStatementBatch('confirm')}>批次確認</button>
+          <button type="button" className="btn btn-steel" disabled={!formal || batchExporting || isSaving || statements.busy || !directoryQuery.isSuccess || directoryQuery.isFetching} onClick={()=>void runStatementBatch('release')}>批次發放</button>
+          <button type="button" className="btn btn-ghost" disabled={!formal || batchExporting || !directoryQuery.isSuccess || directoryQuery.isFetching} onClick={()=>void runStatementBatch('csv')}>正式 CSV ZIP</button>
+          <button type="button" className="btn btn-ghost" disabled={!formal || batchExporting || !directoryQuery.isSuccess || directoryQuery.isFetching} onClick={()=>void runStatementBatch('pdf')}>正式 PDF ZIP</button>
+        </div>
+        {batchStatus ? <p role="status">{batchStatus}</p> : null}
+      </section>
       <section className="panel stack">
         <strong>全員薪資預覽匯出</strong>
         <p className="muted">依選定月份下載個別檔案的 ZIP，包含待確認項目；不是正式發放薪資單，不會變更薪資狀態。</p>
@@ -239,13 +297,13 @@ export function SalaryAdminPage() {
             <strong>正式薪資單 · {activeMember.name}</strong>
             <p className="muted">確認後保留快照；發放僅提供薪資單，不代表付款。</p>
             {!statements.enabled ? <p>正式薪資單需連線至正式資料服務。</p> : <>
-              <button type="button" className="btn btn-steel" disabled={statements.busy || isSaving || statements.loading} onClick={() => { if(window.confirm('確認本月薪資單快照？')) void statements.confirm().catch(()=>undefined) }}>確認薪資單</button>
+              <button type="button" className="btn btn-steel" disabled={batchExporting || statements.busy || isSaving || statements.loading} onClick={() => { if(window.confirm('確認本月薪資單快照？')) void statements.confirm().catch(()=>undefined) }}>確認薪資單</button>
               {statements.loading ? <p>載入中…</p> : null}
               {statements.error ? <p role="alert">{statements.error.message}</p> : null}
               {statements.statements.map((s,index) => <div className="site-link stack" key={s.id}>
                 <strong>V{s.version} · {s.status === 'released' ? '已發放' : '已確認'}</strong>
                 <p>{s.confirmed_at.slice(0,10)} 確認</p>
-                {index === 0 && s.status === 'confirmed' ? <button type="button" className="btn btn-steel" disabled={statements.busy || isSaving} onClick={()=>{if(window.confirm('發放此版本薪資單？不會執行付款。')) void statements.release(s.id).catch(()=>undefined)}}>發放薪資單</button> : null}
+                {index === 0 && s.status === 'confirmed' ? <button type="button" className="btn btn-steel" disabled={batchExporting || statements.busy || isSaving} onClick={()=>{if(window.confirm('發放此版本薪資單？不會執行付款。')) void statements.release(s.id).catch(()=>undefined)}}>發放薪資單</button> : null}
                 <div className="grid-2">
                   <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${s.employee_name}_${year}-${month}_V${s.version}`)}>CSV</button>
                   <button type="button" className="btn btn-ghost" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${s.employee_name}_${year}-${month}_V${s.version}`).catch(err=>setFormError(String(err)))}>PDF</button>
