@@ -345,4 +345,31 @@ do $$ declare ids uuid[]; e1 uuid; e2 uuid; begin
  if (select status from public.expense_reports where id=e1)<>'cancelled' or (select status from public.expense_reports where id=e2)<>'confirmed' then raise exception 'independent cancellation failed'; end if;
 end $$;
 
+
+-- Below-threshold self confirmation remains valid; threshold and above require review.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $$ begin
+ insert into public.expense_reports(organization_id,site_name,item,amount,status,reported_by,reported_by_name,reviewed_by,reviewed_at)
+ values(public.current_user_org_id(),'CI','CI small expense',100,'confirmed',auth.uid(),'CI worker',auth.uid(),now());
+ begin
+  insert into public.expense_reports(organization_id,site_name,item,amount,status,reported_by,reported_by_name,reviewed_by,reviewed_at)
+  values(public.current_user_org_id(),'CI','CI threshold expense',3000,'confirmed',auth.uid(),'CI worker',auth.uid(),now());
+  raise exception 'threshold bypass';
+ exception when insufficient_privilege then null; end;
+ insert into public.expense_reports(organization_id,site_name,item,amount,status,reported_by,reported_by_name)
+ values(public.current_user_org_id(),'CI','CI large expense',4000,'pending_review',auth.uid(),'CI worker');
+ update public.expense_reports set status='confirmed' where item='CI large expense';
+ if found then raise exception 'worker approved pending expense'; end if;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000003',true);
+do $$ begin
+ update public.expense_reports set status='confirmed' where item='CI large expense';
+ if found then raise exception 'supervisor approved pending expense'; end if;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
+do $$ begin
+ update public.expense_reports set status='confirmed',reviewed_by=auth.uid(),reviewed_at=now() where item='CI large expense';
+ if not found then raise exception 'delegated owner approval denied'; end if;
+end $$;
+
 rollback;

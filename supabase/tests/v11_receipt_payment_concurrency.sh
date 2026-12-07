@@ -134,3 +134,20 @@ do $$ begin
  if (select status from public.cash_receipt_reports where id='e1400000-0000-4000-8000-000000000003') is distinct from 'cancelled' then raise exception 'void receipt state lost'; end if;
 end $$;
 SQL
+
+# Independent advance settlement: the second administrator waits, then rejects the duplicate.
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+select set_config('request.jwt.claim.sub','b1400000-0000-4000-8000-000000000001',false);
+insert into public.employee_advances(id,organization_id,employee_id,employee_name,site_id,item,amount,status)
+values('a1430000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'CI boss','c1400000-0000-4000-8000-000000000001','CI advance race',123,'open');
+SQL
+dependency_race \
+ "select public.settle_employee_advances_atomic(array['a1430000-0000-4000-8000-000000000001'::uuid]);" \
+ "select public.settle_employee_advances_atomic(array['a1430000-0000-4000-8000-000000000001'::uuid]);" \
+ '代墊已核銷'
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+do $$ begin
+ if (select count(*) from public.employee_advances a join public.expense_reports e on e.id=a.expense_report_id where a.id='a1430000-0000-4000-8000-000000000001' and a.status='settled' and e.status='confirmed' and e.amount=123)<>1 then raise exception 'settlement state mismatch'; end if;
+ if (select count(*) from public.expense_reports where organization_id='a1400000-0000-4000-8000-000000000001' and item='代墊核銷 · 1 筆')<>1 then raise exception 'duplicate expense persisted'; end if;
+end $$;
+SQL
