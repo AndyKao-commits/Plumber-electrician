@@ -113,6 +113,18 @@ export function useExpenseCategories(
     onSuccess: invalidate,
   })
 
+  const swap = useMutation({
+    mutationFn: async (input: { first: ExpenseCategory; second: ExpenseCategory }) => {
+      if (!user || !isBossLike(user)) throw new Error('僅管理員可管理支出分類')
+      const { data, error } = await sb().rpc('swap_expense_category_order_atomic', {
+        p_first: input.first.id, p_second: input.second.id,
+        p_first_order: input.first.sortOrder, p_second_order: input.second.sortOrder,
+      })
+      if (error || data !== 2) throw new Error(toUserMessage(error, '分類排序未確認，請重新整理'))
+    },
+    onSuccess: invalidate,
+  })
+
   return {
     categories: query.data ?? [],
     isLoading: query.isLoading,
@@ -121,7 +133,8 @@ export function useExpenseCategories(
     isCreating: create.isPending,
     createError: create.error,
     updateCategory: update.mutateAsync,
-    isUpdating: update.isPending,
-    updateError: update.error,
+    swapCategoryOrder: swap.mutateAsync,
+    isUpdating: update.isPending || swap.isPending,
+    updateError: update.error ?? swap.error,
   }
 }

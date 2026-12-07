@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
@@ -31,6 +31,7 @@ export function SettingsPage() {
     isCreating,
     createError,
     updateCategory,
+    swapCategoryOrder,
     isUpdating: isUpdatingCategory,
     updateError: categoryUpdateError,
   } = useExpenseCategories(user, { includeInactive: true })
@@ -49,6 +50,7 @@ export function SettingsPage() {
     includeMerged: false,
   })
 
+  const categoryMoveLock = useRef(false)
   const [reportThreshold, setReportThreshold] = useState('')
   const [saved, setSaved] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState('')
@@ -100,15 +102,13 @@ export function SettingsPage() {
     if (otherIndex < 0 || otherIndex >= categories.length) return
     const current = categories[index]
     const other = categories[otherIndex]
-    const connection = beginOnlineOperation()
+    if (categoryMoveLock.current || isUpdatingCategory) return
+    categoryMoveLock.current = true
     try {
-      connection.assertConnected()
-      await updateCategory({ id: current.id, sortOrder: other.sortOrder })
-      connection.assertConnected()
-      await updateCategory({ id: other.id, sortOrder: current.sortOrder })
+      await swapCategoryOrder({ first: current, second: other })
     } catch {
       window.alert('排序操作尚未確認完成，請重新整理確認目前排序後再操作。')
-    } finally { connection.dispose() }
+    } finally { categoryMoveLock.current = false }
   }
 
   async function createLineRichMenu() {
