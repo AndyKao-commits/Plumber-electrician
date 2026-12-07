@@ -487,3 +487,11 @@ export function summarizeLedger(rows: LedgerEntry[]): {
     cancelledCount,
   }
 }
+
+/** Pending reviews span all months; the monthly summary never inherits ledger filters. */
+export function pendingFinanceFilter(kind: LedgerEntryKind) {
+  return { month: '', kind, status: kind === 'expense' ? 'pending_review' : 'pending_confirm', siteId: 'all' } as const
+}
+export function monthlyConfirmedFinance(rows: LedgerEntry[], month: string) {
+  return summarizeLedger(filterCashLedger(rows, { month, status: 'confirmed' }))
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
@@ -15,7 +15,8 @@ import {
   pickAutoQuoteId,
   receiptConfirmOverContractWarning,
   sumAcceptedContractForSite,
-  summarizeLedger,
+  monthlyConfirmedFinance,
+  pendingFinanceFilter,
   type LedgerEntryKind,
 } from '@/domain/fieldFinance'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
@@ -102,6 +103,8 @@ export function ExpensesPage() {
 
   const [searchParams] = useSearchParams()
   const pendingType = searchParams.get('pending')
+  const [submittingEntry, setSubmittingEntry] = useState(false)
+  const entryLock = useRef(false)
   const [entryForm, setEntryForm] = useState<'expense' | 'receipt' | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [filterMonth, setFilterMonth] = useState(currentMonth)
@@ -112,10 +115,11 @@ export function ExpensesPage() {
   const [progressSiteId, setProgressSiteId] = useState('')
   useEffect(() => {
     if (pendingType !== 'expense' && pendingType !== 'receipt') return
-    setFilterMonth('')
-    setFilterKind(pendingType)
-    setFilterStatus(pendingType === 'expense' ? 'pending_review' : 'pending_confirm')
-    setFilterSiteId('all')
+    const filter = pendingFinanceFilter(pendingType)
+    setFilterMonth(filter.month)
+    setFilterKind(filter.kind)
+    setFilterStatus(filter.status)
+    setFilterSiteId(filter.siteId)
     setDetailsOpen(true)
   }, [pendingType])
 
@@ -219,16 +223,17 @@ export function ExpensesPage() {
   )
 
   const ledgerSummary = useMemo(
-    () => summarizeLedger(filterCashLedger(ledgerAll, { month: currentMonth(), status: 'confirmed' })),
+    () => monthlyConfirmedFinance(ledgerAll, currentMonth()),
     [ledgerAll],
   )
   const pendingExpenses = visibleExpenses.filter(e => e.status === 'pending_review')
   const pendingReceipts = visibleReceipts.filter(r => r.status === 'pending_confirm')
   function showPending(kind: LedgerEntryKind) {
-    setFilterMonth('')
-    setFilterKind(kind)
-    setFilterStatus(kind === 'expense' ? 'pending_review' : 'pending_confirm')
-    setFilterSiteId('all')
+    const filter = pendingFinanceFilter(kind)
+    setFilterMonth(filter.month)
+    setFilterKind(filter.kind)
+    setFilterStatus(filter.status)
+    setFilterSiteId(filter.siteId)
     setDetailsOpen(true)
     document.getElementById('finance-details')?.scrollIntoView({ block: 'start' })
   }
@@ -358,8 +363,8 @@ export function ExpensesPage() {
       <section className="panel stack">
         <strong>收支管理</strong>
         <div className="grid-2">
-          <button type="button" className="btn btn-steel" aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>新增支出</button>
-          <button type="button" className="btn btn-steel" aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>新增收款</button>
+          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>新增支出</button>
+          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>新增收款</button>
         </div>
       </section>
       <section className="panel stack" hidden={entryForm !== 'expense'} style={{ display: entryForm === 'expense' ? undefined : 'none' }}>
@@ -368,7 +373,9 @@ export function ExpensesPage() {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            if (!selectedExpenseCategory) return
+            if (!selectedExpenseCategory || entryLock.current) return
+            entryLock.current = true
+            setSubmittingEntry(true)
             void (async () => {
               const target = await resolveLocationTarget(
                 expenseLocationChoice,
@@ -413,7 +420,7 @@ export function ExpensesPage() {
                 receiptFiles,
               })
               resetForm()
-            })().catch((error) => window.alert((error as Error).message))
+            })().catch((error) => window.alert((error as Error).message)).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
           }}
         >
           <AccountingLocationPicker
@@ -506,7 +513,7 @@ export function ExpensesPage() {
           <button
             className="btn btn-steel"
             type="submit"
-            disabled={(isAdvanceExpense ? isCreatingAdvance : isCreatingExpense) || !selectedExpenseCategory}
+            disabled={submittingEntry || (isAdvanceExpense ? isCreatingAdvance : isCreatingExpense) || !selectedExpenseCategory}
           >
             {isAdvanceExpense
               ? isCreatingAdvance
@@ -528,6 +535,9 @@ export function ExpensesPage() {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
+            if (entryLock.current) return
+            entryLock.current = true
+            setSubmittingEntry(true)
             void (async () => {
               const target = await resolveLocationTarget(
                 receiptLocationChoice,
@@ -552,7 +562,7 @@ export function ExpensesPage() {
               setSignaturePreviewUrl(null)
               setReceiptLocationChoice('')
               setReceiptNewLocationName('')
-            })().catch((error) => window.alert((error as Error).message))
+            })().catch((error) => window.alert((error as Error).message)).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
           }}
         >
           <AccountingLocationPicker
