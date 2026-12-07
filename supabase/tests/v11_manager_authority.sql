@@ -82,7 +82,7 @@ do $$ begin
  end;
 end $$;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000005',true);
-do $ begin
+do $$ begin
  if exists(select 1 from public.case_operating_costs where id='e1100000-0000-4000-8000-000000000001') then raise exception 'cross-org cost exposed'; end if;
-end $;
+end $$;
 rollback;

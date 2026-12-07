@@ -4450,10 +4450,7 @@ export const supabaseRepos = {
       warrantyFree?: boolean
     },
   ): Promise<CaseOperatingCost> {
-    assertCanRecordOperatingCost(
-      actor.role,
-      Boolean(actor.financeAuthorized),
-    )
+    assertCanRecordOperatingCost(permissionRoleOf(actor), false)
     assertOperatingCostAmount(input.amount)
     const quote = await this.getQuotation(input.quotationId)
     assertSameOrganization(actor.organizationId, quote.organizationId)
@@ -7155,6 +7152,7 @@ export const supabaseRepos = {
       actorId: actor.id,
       reporterId: current.reportedBy,
     })
+    assertSameOrganization(actor.organizationId, current.organizationId)
     assertCanConfirmReceipt(current.status)
     const status =
       input.decision === 'confirm'
@@ -7176,6 +7174,8 @@ export const supabaseRepos = {
         confirm_note: input.note?.trim() || null,
       })
       .eq('id', id)
+      .eq('organization_id', actor.organizationId)
+      .eq('status', current.status)
       .select(CASH_RECEIPT_SELECT)
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法確認收款'))

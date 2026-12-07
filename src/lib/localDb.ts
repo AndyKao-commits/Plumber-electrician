@@ -4928,7 +4928,7 @@ export const localDb = {
   },
 
   confirmCashReceipt(
-    actor: { id: string; name: string; role: AppUser['role'] },
+    actor: Pick<AppUser, 'id' | 'name' | 'role' | 'accessTemplate' | 'organizationId'>,
     input: {
       id: string
       decision: 'confirm' | 'return' | 'cancel'
@@ -4944,6 +4944,7 @@ export const localDb = {
       actorId: actor.id,
       reporterId: current.reportedBy,
     })
+    if (actor.organizationId !== current.organizationId) throw new Error('不得存取其他組織資料')
     assertCanConfirmReceipt(current.status)
     const status =
       input.decision === 'confirm'

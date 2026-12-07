@@ -165,3 +165,22 @@ describe('V1.0 field finance local', () => {
     })
   })
 })
+
+describe('V1.1 manager receipt confirmation', () => {
+  it.each(['boss', 'delegate'])('allows %s to confirm own receipt once', (kind) => {
+    const actor = kind === 'boss' ? boss() : { ...worker(), accessTemplate: 'owner' as const }
+    const row = localDb.createCashReceipt(actor, { siteId: localDb.getSites()[0].id, amount: 123 })
+    const confirmed = localDb.confirmCashReceipt(actor, { id: row.id, decision: 'confirm' })
+    expect(confirmed.confirmedBy).toBe(actor.id)
+    expect(confirmed.status).toBe('confirmed')
+    expect(() => localDb.confirmCashReceipt(actor, { id: row.id, decision: 'confirm' })).toThrow(/僅待確認/)
+  })
+  it('rejects supervisors, workers and cross-organization managers', () => {
+    const w = worker()
+    const row = localDb.createCashReceipt(w, { siteId: localDb.getSites()[0].id, amount: 321 })
+    for (const actor of [w, { ...w, accessTemplate: 'admin' as const }, { ...boss(), organizationId: 'other-org' }]) {
+      expect(() => localDb.confirmCashReceipt(actor, { id: row.id, decision: 'confirm' })).toThrow()
+    }
+    expect(localDb.listCashReceipts().find(r => r.id === row.id)?.status).toBe('pending_confirm')
+  })
+})
