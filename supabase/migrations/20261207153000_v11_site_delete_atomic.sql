@@ -10,6 +10,8 @@ declare
  v_site public.sites%rowtype;
  v_quotes uuid[];
  v_attendance jsonb;
+ v_expenses jsonb;
+ v_receipts jsonb;
 begin
  if v_actor is null or v_org is null or not public.current_user_feature_enabled('site_delete') then
   raise exception '無權刪除案件' using errcode='42501';
@@ -66,12 +68,23 @@ begin
  end if;
  -- Record the original site ID/name and attendance associations before FK unlink.
  select coalesce(jsonb_agg(id order by id),'[]'::jsonb) into v_attendance from public.attendance where site_id=p_site_id;
- update public.expense_reports set site_id=null,
-  site_name=case when coalesce(site_name,'') like '%原案件已刪除%' then site_name else coalesce(nullif(btrim(site_name),''),v_site.name)||'（原案件已刪除）' end
- where site_id=p_site_id and organization_id=v_org;
- update public.cash_receipt_reports set site_id=null,
-  site_name=case when coalesce(site_name,'') like '%原案件已刪除%' then site_name else coalesce(nullif(btrim(site_name),''),v_site.name)||'（原案件已刪除）' end
- where site_id=p_site_id and organization_id=v_org;
+ -- The existing temporary-location trigger clears site_name on unlink.
+ -- Capture original labels before unlink; restore only the snapshot column
+ -- afterwards, within this same transaction. Do not change the global trigger.
+ select coalesce(jsonb_agg(jsonb_build_object('id',id,'site_name',
+  case when coalesce(site_name,'') like '%原案件已刪除%' then site_name else coalesce(nullif(btrim(site_name),''),v_site.name)||'（原案件已刪除）' end)),'[]'::jsonb)
+ into v_expenses from public.expense_reports where site_id=p_site_id and organization_id=v_org;
+ select coalesce(jsonb_agg(jsonb_build_object('id',id,'site_name',
+  case when coalesce(site_name,'') like '%原案件已刪除%' then site_name else coalesce(nullif(btrim(site_name),''),v_site.name)||'（原案件已刪除）' end)),'[]'::jsonb)
+ into v_receipts from public.cash_receipt_reports where site_id=p_site_id and organization_id=v_org;
+ update public.expense_reports set site_id=null where site_id=p_site_id and organization_id=v_org;
+ update public.cash_receipt_reports set site_id=null where site_id=p_site_id and organization_id=v_org;
+ update public.expense_reports e set site_name=x.site_name
+ from jsonb_to_recordset(v_expenses) as x(id uuid,site_name text)
+ where e.id=x.id and e.organization_id=v_org;
+ update public.cash_receipt_reports r set site_name=x.site_name
+ from jsonb_to_recordset(v_receipts) as x(id uuid,site_name text)
+ where r.id=x.id and r.organization_id=v_org;
  update public.quotations set project_id=null,deleted_at=coalesce(deleted_at,now()),
   deleted_by=case when deleted_at is null then v_actor else deleted_by end,
   delete_reason=case when deleted_at is null then '刪除工地案件' else delete_reason end
