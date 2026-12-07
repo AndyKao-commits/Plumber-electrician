@@ -61,3 +61,9 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 ### 第 73 筆驗證及第 74 筆增補
 
 第 73 筆 `cdcccbe8dc8f32170888734b2e5ccbd0a5adf099`：Build #278（79 檔／309 案例）、Database #188、LINE #118 全通過。第 74 筆：LINE 記帳由 service_role 專用 RPC 鎖定草稿、驗證綁定身分與工地授權、讀取審核門檻、建立正式帳務、附件批次保護、通知、稽核與完成草稿，全部同一 DB 交易。重複確認同一草稿回傳已保存的結果。確認按鈕綁定草稿 ID，避免舊按鈕送出新草稿。確認階段文字取消改走安全清理。歷史草稿無法判定是否曾提交，部署前既有草稿拒絕直接送出並要求管理員核對；不改寫歷史。新批次所有附件受帳務證據保護，第一張仍為現行主要關聯，其他附件顯示方式待 Owner 決定。待新 SHA CI；既有其他業務的非原子稽核、多階段操作、實機 Storage 與角色驗收仍待完成，維持 13/15。
+
+### 第 74 筆驗證及第 75 筆增補
+
+第 74 筆 `f5420e66b5865cead8fd87cabc5b1b7bb1129b12`：Build #279（79 檔／309 案例）、Database #189、LINE #119 全通過；Atomic LINE cash submission and rollback 實際執行成功。第 75 筆：網站及 LIFF 正式支出、收款、代墊新增／異動／刪除的 authenticated 寫入與 invoker 核銷交易由 DB trigger 同交易記錄稽核；移除十個 Repository 方法的第二段稽核寫入，已由 definer RPC 記錄的操作不重複。支出審核／取消、收款關聯報價增加狀態比對，永久刪除維持既有作廢限制且確認實際影響資料。AuditPage 查詢及 RLS 限有效管理員，新增稽核限制 actor_id=auth.uid()。既有非原子稽核暫保持 best-effort，失敗記錄警告、不補送、不將已完成業務誤報失敗。新 SHA CI 待驗。
+
+未結案：其他薪資、帳號權限、設定、待辦之非原子稽核與直接 API 路徑仍需逐項核對；查明 LINE 過期草稿被動清理與已開始刪除意圖的處理、實機 Storage 及角色驗收未完成。維持 13/15，不得宣告 Online-only 最終通過。

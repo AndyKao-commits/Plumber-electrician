@@ -6360,7 +6360,13 @@ export const supabaseRepos = {
       message?: string
     },
   ): Promise<void> {
-    await sb().from('audit_logs').insert({
+    // Legacy post-commit audit only. A failed audit must not invite a duplicate business submission.
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        console.warn('[audit] post-commit audit skipped while offline', input.action)
+        return
+      }
+      const { error } = await sb().from('audit_logs').insert({
       action: input.action,
       actor_id: actor.id,
       actor_name: actor.name,
@@ -6370,7 +6376,11 @@ export const supabaseRepos = {
       after_json: input.after == null ? null : JSON.stringify(input.after),
       result: input.result || 'ok',
       message: input.message || null,
-    })
+      })
+      if (error) console.warn('[audit] post-commit audit failed', input.action, error.code)
+    } catch {
+      console.warn('[audit] post-commit audit failed', input.action)
+    }
   },
 
   async listAuditLogs(): Promise<AuditLogEntry[]> {
@@ -6647,12 +6657,6 @@ export const supabaseRepos = {
       reviewedAt: (data.reviewed_at as string | null) ?? null,
       reviewNote: (data.review_note as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action: 'expense.create',
-      targetType: 'expense_report',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -6688,6 +6692,7 @@ export const supabaseRepos = {
         review_note: input.note?.trim() || null,
       })
       .eq('id', id)
+      .eq('status', current.status)
       .select(
         'id, organization_id, site_id, site_name, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
       )
@@ -6710,18 +6715,6 @@ export const supabaseRepos = {
       reviewedAt: (data.reviewed_at as string | null) ?? null,
       reviewNote: (data.review_note as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action:
-        input.decision === 'confirm'
-          ? 'expense.confirm'
-          : input.decision === 'return'
-            ? 'expense.return'
-            : 'expense.cancel',
-      targetType: 'expense_report',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     if (input.decision === 'return' || input.decision === 'cancel') {
       const reason = input.note?.trim() || ''
       void safeNotify({
@@ -6761,6 +6754,7 @@ export const supabaseRepos = {
         review_note: note,
       })
       .eq('id', id)
+      .eq('status', current.status)
       .select(
         'id, organization_id, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
       )
@@ -6784,13 +6778,6 @@ export const supabaseRepos = {
       reviewedAt: (data.reviewed_at as string | null) ?? null,
       reviewNote: (data.review_note as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action: 'expense.cancel',
-      targetType: 'expense_report',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     void safeNotify({
       recipientIds: [current.reportedBy],
       eventType: 'expense.cancelled',
@@ -6814,16 +6801,8 @@ export const supabaseRepos = {
     if (current.status !== 'cancelled') {
       throw new AppError('僅已取消（作廢）的支出可永久刪除')
     }
-    const { error } = await sb().from('expense_reports').delete().eq('id', id)
+    const { error } = await sb().from('expense_reports').delete().eq('id', id).eq('status', 'cancelled').select('id').single()
     if (error) throw new AppError(toUserMessage(error, '無法永久刪除支出'))
-    await this.appendAuditLog(actor, {
-      action: 'expense.cancel',
-      targetType: 'expense_report',
-      targetId: id,
-      before: current,
-      after: { purged: true },
-      message: '永久刪除已作廢支出',
-    })
   },
 
   async listEmployeeAdvances(actor: AppUser): Promise<EmployeeAdvance[]> {
@@ -6906,12 +6885,6 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法登記代墊'))
     const row = mapEmployeeAdvance(data)
-    await this.appendAuditLog(actor, {
-      action: 'advance.create',
-      targetType: 'employee_advance',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -6930,10 +6903,6 @@ export const supabaseRepos = {
     const advances = (await this.listEmployeeAdvances(actor)).filter(a => ids.includes(a.id))
     const expense = expenses[0]
     if (!expense || expenses.length !== ids.length || advances.length !== ids.length) throw new AppError('核銷已送出，請重新整理確認結果，勿重複提交')
-    await this.appendAuditLog(actor, {
-      action: 'advance.settle', targetType: 'employee_advance', targetId: expense.id,
-      after: { expenseIds, advanceIds: ids, total: expenses.reduce((sum, e) => sum + e.amount, 0) },
-    })
     return { expense, expenses, advances }
   },
 
@@ -6954,16 +6923,7 @@ export const supabaseRepos = {
     if (error) throw new AppError(toUserMessage(error, '無法取消代墊'))
     const row = (await this.listEmployeeAdvances(actor)).find(a => a.id === id)
     if (!row || row.status !== 'cancelled') throw new AppError('取消已送出，請重新整理確認')
-    await this.appendAuditLog(actor, {
-      action: 'advance.cancel', targetType: 'employee_advance', targetId: row.id,
-      before: current, after: row,
-    })
     if (linked && linked.status !== 'cancelled' && current.status === 'settled') {
-      const after = (await this.listExpenseReports(actor)).find(e => e.id === linked.id)
-      if (after) await this.appendAuditLog(actor, {
-        action: 'expense.cancel', targetType: 'expense_report', targetId: linked.id,
-        before: linked, after,
-      })
       void safeNotify({
         recipientIds: [linked.reportedBy], eventType: 'expense.cancelled',
         title: `支出已取消（作廢）：${linked.item}`,
@@ -7059,12 +7019,6 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法建立收款'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action: 'receipt.create',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -7126,17 +7080,11 @@ export const supabaseRepos = {
       .from('cash_receipt_reports')
       .update({ quotation_id: quotationId })
       .eq('id', id)
+      .eq('status', current.status)
       .select(CASH_RECEIPT_SELECT)
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法關聯報價'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action: 'receipt.link_quote',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     return row
   },
 
@@ -7184,15 +7132,10 @@ export const supabaseRepos = {
       .from('cash_receipt_reports')
       .delete()
       .eq('id', id)
+      .eq('status', 'cancelled')
+      .select('id')
+      .single()
     if (error) throw new AppError(toUserMessage(error, '無法永久刪除收款'))
-    await this.appendAuditLog(actor, {
-      action: 'receipt.cancel',
-      targetType: 'cash_receipt',
-      targetId: id,
-      before: current,
-      after: { purged: true },
-      message: '永久刪除已作廢收款',
-    })
   },
 
   async listSuppliers(): Promise<Supplier[]> {
