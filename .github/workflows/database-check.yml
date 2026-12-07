@@ -35,5 +35,7 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
+      - name: Concurrent field receipt and Payment ID linking
+        run: bash supabase/tests/v11_receipt_payment_concurrency.sh
       - name: Concurrent salary statement confirmation and isolated period writes
         run: bash supabase/tests/v11_salary_concurrency.sh
