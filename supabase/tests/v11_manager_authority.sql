@@ -449,4 +449,106 @@ do $$ begin
  exception when raise_exception then if sqlerrm not like '%請先上班打卡%' then raise; end if; end;
 end $$;
 
+
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $storage_test$
+declare own_path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/receipt-ci.jpg';
+ other_path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000003/receipt-ci.jpg';
+begin
+ insert into storage.objects(bucket_id,name) values('site-photos',own_path);
+ if not exists(select 1 from storage.objects where bucket_id='site-photos' and name=own_path) then raise exception 'own storage object invisible'; end if;
+ update storage.objects set name=own_path||'.renamed' where bucket_id='site-photos' and name=own_path;
+ if found then raise exception 'worker storage rename allowed'; end if;
+ if not exists(select 1 from storage.objects where bucket_id='site-photos' and name=own_path) then raise exception 'storage original object missing'; end if;
+
+ begin
+  insert into storage.objects(bucket_id,name) values('site-photos',other_path);
+  raise exception 'other user storage insert allowed';
+ exception when insufficient_privilege then null;
+ end;
+ delete from storage.objects where bucket_id='site-photos' and name=own_path;
+ if not found then raise exception 'unlinked own storage cleanup blocked'; end if;
+ insert into storage.objects(bucket_id,name) values('site-photos',own_path);
+ insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status)
+ values(public.current_user_org_id(),auth.uid(),'c1100000-0000-4000-8000-000000000001',own_path,'app-receipt','linked');
+ insert into public.expense_reports(organization_id,site_id,site_name,item,amount,receipt_photo_path,status,reported_by,reported_by_name)
+ values(public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','CI site A','CI linked receipt',50,own_path,'pending_review',auth.uid(),'CI worker');
+ delete from storage.objects where bucket_id='site-photos' and name=own_path;
+ if found then raise exception 'linked evidence deletion allowed'; end if;
+end $storage_test$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000003',true);
+do $storage_test$
+begin
+ if exists(select 1 from storage.objects where name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/receipt-ci.jpg') then raise exception 'other staff receipt visible'; end if;
+end $storage_test$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+do $storage_test$
+begin
+ if not exists(select 1 from storage.objects where name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/receipt-ci.jpg') then raise exception 'manager receipt read blocked'; end if;
+ update storage.objects set name=name||'.renamed' where bucket_id='site-photos' and name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/receipt-ci.jpg';
+ if found then raise exception 'manager evidence rename allowed'; end if;
+
+ delete from storage.objects where name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/receipt-ci.jpg';
+ if found then raise exception 'manager deleted linked evidence'; end if;
+end $storage_test$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000005',true);
+do $storage_test$
+begin
+ if exists(select 1 from storage.objects where name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/receipt-ci.jpg') then raise exception 'cross-org storage read allowed'; end if;
+end $storage_test$;
+-- Legacy LINE financial evidence has no receipt filename prefix.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $legacy$
+declare path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/legacy-line-ci.jpg';
+begin
+ insert into storage.objects(bucket_id,name) values('site-photos',path);
+ insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status)
+ values(public.current_user_org_id(),auth.uid(),'c1100000-0000-4000-8000-000000000001',path,'line','linked');
+ insert into public.expense_reports(organization_id,site_id,site_name,item,amount,receipt_photo_path,status,reported_by,reported_by_name)
+ values(public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','CI site A','CI legacy evidence',50,path,'pending_review',auth.uid(),'CI worker');
+ if not exists(select 1 from storage.objects where name=path) or not exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy owner read blocked'; end if;
+ delete from storage.objects where name=path;
+ if found then raise exception 'legacy evidence deletion allowed'; end if;
+ delete from public.photo_uploads where storage_path=path;
+ if found then raise exception 'legacy metadata deletion allowed'; end if;
+end $legacy$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000003',true);
+do $legacy$
+declare path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/legacy-line-ci.jpg';
+begin
+ if exists(select 1 from storage.objects where name=path) or exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy evidence exposed to other staff'; end if;
+end $legacy$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+do $legacy$
+declare path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/legacy-line-ci.jpg';
+begin
+ if not exists(select 1 from storage.objects where name=path) or not exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy manager read blocked'; end if;
+ delete from storage.objects where name=path;
+ if found then raise exception 'manager deleted legacy evidence'; end if;
+end $legacy$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000005',true);
+do $legacy$
+declare path text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/legacy-line-ci.jpg';
+begin
+ if exists(select 1 from storage.objects where name=path) or exists(select 1 from public.photo_uploads where storage_path=path) then raise exception 'legacy evidence exposed across organizations'; end if;
+end $legacy$;
+
+-- Verify construction photo permissions for assigned worker and supervisor.
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.site_members(organization_id,site_id,user_id)
+values(public.current_user_org_id(),'c1100000-0000-4000-8000-000000000001','b1100000-0000-4000-8000-000000000004');
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
+do $$ declare p text := 'a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/construction-ci.jpg'; begin
+ insert into storage.objects(bucket_id,name) values('site-photos',p);
+ insert into public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,source,status)
+ values(public.current_user_org_id(),auth.uid(),'c1100000-0000-4000-8000-000000000001',p,'app','linked');
+ if not exists(select 1 from storage.objects where name=p) then raise exception 'assigned worker photo invisible'; end if;
+end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000003',true);
+do $$ begin
+ if not exists(select 1 from storage.objects where name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/construction-ci.jpg') then raise exception 'supervisor construction photo invisible'; end if;
+ delete from storage.objects where name='a1100000-0000-4000-8000-000000000001/b1100000-0000-4000-8000-000000000004/construction-ci.jpg';
+ if found then raise exception 'supervisor deleted another uploader photo'; end if;
+end $$;
+
 rollback;
