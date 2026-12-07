@@ -107,3 +107,11 @@ Also required before go-live: backup restore drill evidence for RPO 1h / RTO 4h.
 ### 第 82 筆驗證及第 83 筆：封閉式帳號開通（Owner 已確認）
 
 第 82 筆 `3f315e0b9d48ebdef1e6a9dc72efb5e2bcf351f3`：Build #287、Database #197、LINE #127 全通過。Owner 明確確認工程管家不接受陌生人註冊，由管理員從網站後台開通帳號；取代第 82 筆保留公開建立獨立公司的暫定策略。正式資料庫唯讀 catalog 查核發現 `complete_signup(text,text,text)` 仍存在，anon/authenticated 具 EXECUTE，保留加入最早組織的舊邏輯；函式要求 auth.uid()，不代表匿名已成功註冊。profiles/organizations 已啟用 RLS，未見 INSERT/ALL policy，未執行任何寫入或建立測試帳號。第 83 筆候選 migration 取消舊 RPC 執行權限且函式本體拒絕，新增直接 INSERT restrictive RLS，保留後台 service-role 開通。網站相容 signUp 方法直接拒絕，正式開通限有效管理員／同等管理員（單獨 account 功能授權不再可開新帳，其他管理操作不變），新增角色測試與拒絕註冊資料庫回歸。CLI config 設定 enable_signup=false、enable_anonymous_sign_ins=false、email.enable_signup=false；此設定尚未套用 hosted Auth。發布前須於正式 Auth Dashboard 確認 Allow new users to sign up 關閉、匿名登入關閉，並在隔離環境驗證 admin.createUser 及首次改密碼。未修改正式資料庫、Auth 設定、未部署。CI 待新 SHA；14/15。
+
+## 第 86 筆：Owner 確認最終收尾範圍（取代此前驗收規劃）
+
+第 85 筆 1a238101719504f267373a27c64fef3fb37c6f60：Build #290、Database #200、LINE #130 均通過。七張 legacy ERP 表候選唯讀防護已通過 CI。
+
+最終七項：完整移除八項進階 ERP 功能；清除無用程式碼及相依；核心功能與角色；封閉式帳號註冊；PR #120/#123 相容性；三套 CI；正式發布前實際操作驗收。不另建測試環境、不新增備份系統、不執行備份回復演練；既有 CI 保留、既有備份不更動，重大資料變更仍遵守安全規範。此前文件內的獨立環境與備份演練要求不再是 V1.1 gate。
+
+本筆移除八個專屬頁面、八個路由、AdvancedErpGate、showAdvancedErp 與舊路由 export；保留 fallback、核心路由及 LINE。新增 Build Check 路由/檔案移除與核心入口回歸檢查。Hooks、Repository、domain、歷史資料庫 schema 與專屬後端尚待依賴清查，不宣稱 ERP 已完整移除。GitHub code search 未返回匹配，不能證明全站無相依；以後續 CI 及實際原始碼清查補足。不得刪除歷史資料或因 ERP 移除破壞現行收支、報價、出勤、LINE。正式 Auth hosted 設定未查核；仍待確認。14/15，未合併、未部署。

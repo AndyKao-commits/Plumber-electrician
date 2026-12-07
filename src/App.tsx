@@ -1,18 +1,12 @@
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { AdvancedErpGate } from '@/components/AdvancedErpGate'
 import { AppShell } from '@/components/AppShell'
 import { RequireAuth } from '@/components/RequireAuth'
 import { queryClient } from '@/lib/queryClient'
 import { backendConfigState } from '@/lib/supabaseConfig'
-import { AnalyticsPage } from '@/pages/AnalyticsPage'
 import { AttendancePage } from '@/pages/AttendancePage'
-import { ComplaintsPage } from '@/pages/ComplaintsPage'
-import { CustomersPage } from '@/pages/CustomersPage'
 import { HomePage } from '@/pages/HomePage'
-import { RepairsPage } from '@/pages/RepairsPage'
-import { InventoryPage } from '@/pages/InventoryPage'
 import { LineBindCallbackPage } from '@/pages/LineBindCallbackPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MorePage } from '@/pages/MorePage'
@@ -25,7 +19,6 @@ import { AccessPage } from '@/pages/AccessPage'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
 import { ProfilePage } from '@/pages/ProfilePage'
 import { SalaryAdminPage } from '@/pages/SalaryAdminPage'
-import { PurchasesPage } from '@/pages/PurchasesPage'
 import { ReportsPage } from '@/pages/ReportsPage'
 import { QuoteDetailPage } from '@/pages/QuoteDetailPage'
 import { QuotesPage } from '@/pages/QuotesPage'
@@ -34,8 +27,6 @@ import { SitesPage } from '@/pages/SitesPage'
 import { TeamPage } from '@/pages/TeamPage'
 import { AuditPage } from '@/pages/AuditPage'
 import { ExpensesPage } from '@/pages/ExpensesPage'
-import { PettyCashPage } from '@/pages/PettyCashPage'
-import { SuppliersPage } from '@/pages/SuppliersPage'
 import { TodosPage } from '@/pages/TodosPage'
 import { LiffAttendancePage } from '@/pages/liff/LiffAttendancePage'
 import { LiffExpensePage } from '@/pages/liff/LiffExpensePage'
@@ -44,14 +35,6 @@ import { LiffLocationPage } from '@/pages/liff/LiffLocationPage'
 
 function Protected({ children }: { children: ReactNode }) {
   return <RequireAuth>{children}</RequireAuth>
-}
-
-function Advanced({ children }: { children: ReactNode }) {
-  return (
-    <Protected>
-      <AdvancedErpGate>{children}</AdvancedErpGate>
-    </Protected>
-  )
 }
 
 function subscribeConnectivity(notify: () => void) {
@@ -142,15 +125,6 @@ export default function App() {
             <Route path="/location-checkin" element={<Protected><LocationCheckinPage /></Protected>} />
             <Route path="/reports" element={<Protected><ReportsPage /></Protected>} />
             <Route path="/audit" element={<Protected><AuditPage /></Protected>} />
-            {/* Advanced ERP: kept for code, hidden in V1.0 navigation */}
-            <Route path="/customers" element={<Advanced><CustomersPage /></Advanced>} />
-            <Route path="/repairs" element={<Advanced><RepairsPage /></Advanced>} />
-            <Route path="/complaints" element={<Advanced><ComplaintsPage /></Advanced>} />
-            <Route path="/analytics" element={<Advanced><AnalyticsPage /></Advanced>} />
-            <Route path="/purchases" element={<Advanced><PurchasesPage /></Advanced>} />
-            <Route path="/inventory" element={<Advanced><InventoryPage /></Advanced>} />
-            <Route path="/petty-cash" element={<Advanced><PettyCashPage /></Advanced>} />
-            <Route path="/suppliers" element={<Advanced><SuppliersPage /></Advanced>} />
             <Route path="/offline-queue" element={<Navigate to="/attendance" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

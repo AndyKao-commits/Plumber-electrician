@@ -53,7 +53,7 @@ export const DEFAULT_PURCHASE_RULES: PurchaseRuleSnapshot = {
 }
 
 export const FEATURE_FLAGS = {
-  /** V1.0：簡化現場流程；複雜 ERP 入口隱藏 */
+  /** V1.1：簡化現場流程 */
   v1Simplified: true,
   /** 正式業務僅限連線操作，不支援離線佇列及補送。 */
   offlineFirst: false,
@@ -73,8 +73,6 @@ export const FEATURE_FLAGS = {
   lineAsEntryOnly: true,
   movingAverageInventoryCost: false,
   quoteTaxChosenPerDocument: true,
-  /** 隱藏：緊急額度／供應商信用／零用金／序號成本等 */
-  showAdvancedErp: false,
 } as const
 
 export const BACKUP_TARGETS = {
@@ -85,7 +83,7 @@ export const BACKUP_TARGETS = {
 /**
  * V1.0 information architecture
  * Bottom nav: 首頁 / 工地 / 收支 / 出勤 / 更多
- * Hidden for good: inventory stocktake, suppliers, petty cash ERP, analytics CRM packs.
+ * V1.1 removes the advanced ERP routes.
  */
 export const HOME_SHORTCUTS = [
   { id: 'photos', label: '施工照片', path: '/photos' },
@@ -184,18 +182,6 @@ export const MORE_MENU = [
       },
     ],
   },
-] as const
-
-/** Routes kept for deep links / LINE but not shown in V1 menus. */
-export const ADVANCED_ERP_PATHS = [
-  '/inventory',
-  '/petty-cash',
-  '/suppliers',
-  '/analytics',
-  '/customers',
-  '/repairs',
-  '/complaints',
-  '/purchases',
 ] as const
 
 export type FinalPayableInput = {

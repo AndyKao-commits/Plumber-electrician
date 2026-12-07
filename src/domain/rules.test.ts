@@ -10,7 +10,7 @@ import {
   applyReturnAgainstInbound,
 } from './inventoryCost'
 import {
-  FEATURE_FLAGS, MORE_MENU, ADVANCED_ERP_PATHS,
+  FEATURE_FLAGS, MORE_MENU,
   assertQuoteAssociation,
   assertQuoteDraftEditable,
   calcFinalPayable,
@@ -211,11 +211,10 @@ describe('V1.1 release surface', () => {
     expect(FEATURE_FLAGS.lineProactivePush).toBe(false)
     expect(FEATURE_FLAGS.autoDeductBreak).toBe(false)
   })
-  it('does not advertise retired queue or disabled ERP routes', () => {
+  it('does not advertise retired queue or removed ERP routes', () => {
     const paths: string[] = []
     for (const group of MORE_MENU) for (const item of group.items) paths.push(item.path)
     expect(paths).not.toContain('/offline-queue')
-    expect(FEATURE_FLAGS.showAdvancedErp).toBe(false)
-    for (const path of ADVANCED_ERP_PATHS) expect(paths).not.toContain(path)
+    for (const path of ["/inventory","/petty-cash","/suppliers","/analytics","/customers","/repairs","/complaints","/purchases"]) expect(paths).not.toContain(path)
   })
 })

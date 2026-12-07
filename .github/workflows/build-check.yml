@@ -22,6 +22,8 @@ jobs:
           cache: npm
       - name: Inventory online-only source entry points
         run: node scripts/inventory-online-only.mjs
+      - name: Verify retired ERP routes and source pages
+        run: node scripts/verify-retired-erp.mjs
       - name: Install
         run: npm ci
       - name: Unit tests
