@@ -1497,7 +1497,10 @@ async function prepareActiveDraft(
   if (age === 'expired') {
     const cleanup = await cleanupDraftMedia(admin, draft)
     if (!cleanup.ok) throw new Error('expired draft cleanup failed')
-    await finalizeDraft(admin, draft.id, 'expired')
+    const { data: expired, error: expireError } = await admin.rpc('expire_line_draft_atomic', {
+      p_id: draft.id, p_org: draft.organization_id, p_profile: draft.profile_id, p_last_activity: draft.last_activity_at,
+    })
+    if (expireError || expired !== true) throw new Error('expired draft state changed or cleanup unconfirmed')
     const extra = ''
     return {
       draft: null,

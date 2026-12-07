@@ -1406,12 +1406,6 @@ export const supabaseRepos = {
       throw new AppError(toUserMessage(updError, '無法更新個人資料'))
     }
     const mapped = mapUser(row)
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'profile',
-      targetId: tid,
-      after: mapped,
-    })
     return mapped
   },
 
@@ -1822,12 +1816,6 @@ export const supabaseRepos = {
     }
     if (!data) throw new AppError('無法設定權限')
     const mapped = mapUser(data as Parameters<typeof mapUser>[0])
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'profile',
-      targetId: tid,
-      after: mapped,
-    })
     return mapped
   },
 
@@ -6244,21 +6232,11 @@ export const supabaseRepos = {
     const title = input.title.trim()
     if (!title) throw new AppError('請填寫待辦標題')
     const assignee = requireUuid(input.assigneeUserId, '指派對象')
-    const { error } = await sb().rpc('create_org_notices', {
-      p_recipient_ids: [assignee],
-      p_kind: 'todo',
-      p_title: title,
-      p_detail: input.detail?.trim() || `由 ${actor.name} 指派`,
-      p_href: input.href ?? '/todos',
-      p_as_todo: true,
+    if (!actor.id) throw new AppError('尚未登入')
+    const { data, error } = await sb().rpc('create_assigned_todo_atomic', {
+      p_assignee: assignee, p_title: title, p_detail: input.detail?.trim() || '', p_href: input.href ?? '/todos',
     })
-    if (error) throw new AppError(toUserMessage(error, '無法指派待辦'))
-    await this.appendAuditLog(actor, {
-      action: 'todo.assign',
-      targetType: 'todo',
-      targetId: assignee,
-      after: { title, assigneeUserId: assignee },
-    })
+    if (error || !data) throw new AppError(toUserMessage(error, '無法指派待辦'))
   },
 
   async appendAuditLog(
