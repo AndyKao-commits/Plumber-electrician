@@ -186,7 +186,9 @@ begin
   );
 end;
 $function$;
-alter policy case_operating_costs_finance_all on public.case_operating_costs
+drop policy if exists case_operating_costs_org_all on public.case_operating_costs;
+drop policy if exists case_operating_costs_finance_all on public.case_operating_costs;
+create policy case_operating_costs_finance_all on public.case_operating_costs for all to authenticated
 using (organization_id = public.current_user_org_id() and public.current_user_is_boss_like()
 and exists (select 1 from public.quotations q where q.id = case_operating_costs.quotation_id and q.organization_id = public.current_user_org_id()))
 with check (organization_id = public.current_user_org_id() and public.current_user_is_boss_like()

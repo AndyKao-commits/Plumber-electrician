@@ -25,16 +25,22 @@ insert into public.profiles(id,organization_id,name,role,access_template,finance
 ('b1100000-0000-4000-8000-000000000003','a1100000-0000-4000-8000-000000000001','CI supervisor','employee','admin',true),
 ('b1100000-0000-4000-8000-000000000004','a1100000-0000-4000-8000-000000000001','CI worker','employee','member',true),
 ('b1100000-0000-4000-8000-000000000005','a1100000-0000-4000-8000-000000000002','CI outsider','employee','member',false);
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
+insert into public.sites(id,organization_id,name) values ('c1100000-0000-4000-8000-000000000001','a1100000-0000-4000-8000-000000000001','CI site A');
+insert into public.quotations(id,organization_id,project_id,title,tax_mode,workflow_status,quote_number,created_by) values ('d1100000-0000-4000-8000-000000000001','a1100000-0000-4000-8000-000000000001','c1100000-0000-4000-8000-000000000001','CI quote','exclusive','accepted','CI-V11',auth.uid());
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
 do $$ begin
  if not public.current_user_is_boss_like() or public.current_user_role() <> 'boss' then raise exception 'owner authority regression'; end if;
+ insert into public.case_operating_costs(id,organization_id,quotation_id,kind,description,amount,created_by) values ('e1100000-0000-4000-8000-000000000001',public.current_user_org_id(),'d1100000-0000-4000-8000-000000000001','material','CI cost',100,auth.uid());
  perform public.boss_set_member_access('b1100000-0000-4000-8000-000000000004','師傅','member',true);
  if exists(select 1 from public.profiles where id='b1100000-0000-4000-8000-000000000004' and finance_authorized) then raise exception 'legacy finance flag accepted'; end if;
 end $$;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
 do $$ begin
  if not public.current_user_is_boss_like() or public.current_user_role() <> 'boss' then raise exception 'delegated owner authority regression'; end if;
+ update public.case_operating_costs set amount=150 where id='e1100000-0000-4000-8000-000000000001';
+ if not found then raise exception 'manager cost update blocked'; end if;
  perform public.boss_set_member_access('b1100000-0000-4000-8000-000000000004','師傅','member',false);
  begin
   perform public.boss_set_member_access('b1100000-0000-4000-8000-000000000005','管理員','owner',true);
@@ -46,6 +52,12 @@ end $$;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000003',true);
 do $$ begin
  if public.current_user_is_boss_like() or public.current_user_role() <> 'admin' then raise exception 'supervisor escalated'; end if;
+ if exists(select 1 from public.case_operating_costs where id='e1100000-0000-4000-8000-000000000001') then raise exception 'legacy finance flag exposes costs'; end if;
+ begin
+ insert into public.case_operating_costs(organization_id,quotation_id,kind,description,amount,created_by) values(public.current_user_org_id(),'d1100000-0000-4000-8000-000000000001','material','CI denied',100,auth.uid());
+ raise exception 'supervisor cost insert allowed';
+ exception when insufficient_privilege then null;
+ end;
  begin
   perform public.boss_set_member_access('b1100000-0000-4000-8000-000000000004','管理員','owner',true);
   raise exception 'unexpected supervisor grant';
@@ -69,4 +81,8 @@ do $$ begin
   if sqlerrm not like '%僅老闆可設定權限%' then raise; end if;
  end;
 end $$;
+select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000005',true);
+do $ begin
+ if exists(select 1 from public.case_operating_costs where id='e1100000-0000-4000-8000-000000000001') then raise exception 'cross-org cost exposed'; end if;
+end $;
 rollback;
