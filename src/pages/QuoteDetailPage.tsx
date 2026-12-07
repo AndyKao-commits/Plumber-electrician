@@ -42,7 +42,7 @@ export function QuoteDetailPage() {
   const [search] = useSearchParams()
   const navigate = useNavigate()
   const { user } = useUser()
-  const { receipts: fieldReceipts, receiptPaymentLinks } = useFieldFinance(user?.id)
+  const { receipts: fieldReceipts, receiptPaymentLinks, receiptPaymentReady } = useFieldFinance(user?.id)
   const {
     quote,
     items,
@@ -848,6 +848,7 @@ export function QuoteDetailPage() {
         quote={quote}
         billingDocuments={billingDocuments}
         payments={payments}
+        receiptPaymentReady={receiptPaymentReady}
         unlinkedFieldReceipts={fieldReceipts.filter((receipt) => receipt.quotationId === quote.id && receipt.status === 'confirmed' && !receiptPaymentLinks.some((link) => link.receiptId === receipt.id)).length}
         allocations={paymentAllocations}
         advances={advances}
