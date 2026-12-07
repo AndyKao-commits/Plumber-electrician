@@ -55,6 +55,7 @@ export function ExpensesPage() {
     expenses,
     receipts,
     receiptPaymentLinks,
+    receiptPaymentReady,
     advances,
     createExpense,
     isCreatingExpense,
@@ -1179,9 +1180,9 @@ export function ExpensesPage() {
                       </div>
                     ) : (
                       <button type="button" className="btn btn-ghost"
-                        disabled={loadingPaymentCandidates}
+                        disabled={loadingPaymentCandidates || !receiptPaymentReady}
                         onClick={() => void openPaymentLink(rc)}>
-                        {loadingPaymentCandidates ? '載入帳務收款中…' : '連結報價帳務'}
+                        {!receiptPaymentReady ? '核對帳務關聯中…' : loadingPaymentCandidates ? '載入帳務收款中…' : '連結報價帳務'}
                       </button>
                     )}
                   </div>
