@@ -29,9 +29,6 @@ export function QuotesPage() {
     createQuote,
     isCreating,
     createError,
-    createRepairCase,
-    isCreatingRepair,
-    createRepairError,
   } = useQuotes(user?.id)
 
   const effectiveRole = user ? permissionRoleOf(user) : 'member'
@@ -65,9 +62,6 @@ export function QuotesPage() {
   const [repairCaseId, setRepairCaseId] = useState('')
   const [taxMode, setTaxMode] = useState<TaxMode>('exclusive')
   const [formError, setFormError] = useState<string | null>(null)
-  const [repairTitle, setRepairTitle] = useState('')
-  const [repairCustomer, setRepairCustomer] = useState('')
-  const [repairSiteId, setRepairSiteId] = useState('')
 
   const selectedProjectId =
     projectId && formalSites.some((s) => s.id === projectId)
@@ -264,70 +258,6 @@ export function QuotesPage() {
             </button>
           </form>
 
-          <details>
-            <summary>建立維修案件</summary>
-            <form
-              className="stack"
-              style={{ marginTop: 12 }}
-              onSubmit={(e) => {
-                e.preventDefault()
-                void createRepairCase({
-                  problemDescription: repairTitle,
-                  customerName: repairCustomer || null,
-                  siteId: repairSiteId || null,
-                }).then(() => {
-                  setRepairTitle('')
-                  setRepairCustomer('')
-                  setRepairSiteId('')
-                })
-              }}
-            >
-              <div className="field">
-                <label htmlFor="repair-title">問題描述（必填）</label>
-                <input
-                  id="repair-title"
-                  value={repairTitle}
-                  onChange={(e) => setRepairTitle(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="repair-customer">客戶（選填）</label>
-                <input
-                  id="repair-customer"
-                  value={repairCustomer}
-                  onChange={(e) => setRepairCustomer(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="repair-site">關聯工地（選填）</label>
-                <select
-                  id="repair-site"
-                  value={repairSiteId}
-                  onChange={(e) => setRepairSiteId(e.target.value)}
-                >
-                  <option value="">不指定</option>
-                  {openSites.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {createRepairError ? (
-                <p style={{ color: 'var(--danger)', margin: 0 }}>
-                  {createRepairError.message}
-                </p>
-              ) : null}
-              <button
-                className="btn btn-ghost"
-                type="submit"
-                disabled={isCreatingRepair}
-              >
-                新增維修案件
-              </button>
-            </form>
-          </details>
         </section>
       ) : null}
 

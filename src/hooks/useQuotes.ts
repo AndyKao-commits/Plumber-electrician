@@ -125,33 +125,6 @@ export function useQuotes(userId: string | undefined) {
     },
   })
 
-  const createRepairMutation = useMutation({
-    mutationFn: async (input: {
-      problemDescription: string
-      customerName?: string | null
-      siteId?: string | null
-      /** @deprecated */
-      title?: string
-    }) => {
-      if (!user) throw new Error('尚未登入')
-      const payload = {
-        problemDescription:
-          input.problemDescription || input.title || '',
-        customerName: input.customerName || null,
-        siteId: input.siteId || null,
-      }
-      return formal
-        ? supabaseRepos.createRepairCase(user, payload)
-        : localDb.createRepairCase(
-            { id: user.id, name: user.name },
-            payload,
-          )
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['repair-cases'] })
-    },
-  })
-
   return {
     quotes: listQuery.data ?? [],
     changeOrders: changeOrdersQuery.data ?? [],
@@ -161,11 +134,6 @@ export function useQuotes(userId: string | undefined) {
     createQuote: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     createError: createMutation.error,
-    createRepairCase: createRepairMutation.mutateAsync,
-    isCreatingRepair: createRepairMutation.isPending,
-    createRepairError: createRepairMutation.error
-      ? new Error(toUserMessage(createRepairMutation.error))
-      : null,
   }
 }
 

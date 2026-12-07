@@ -87,3 +87,7 @@
 最終七項：完整移除八項進階 ERP 功能；清除無用程式碼及相依；核心功能與角色；封閉式帳號註冊；PR #120/#123 相容性；三套 CI；正式發布前實際操作驗收。不另建測試環境、不新增備份系統、不執行備份回復演練；既有 CI 保留、既有備份不更動，重大資料變更仍遵守安全規範。此前文件內的獨立環境與備份演練要求不再是 V1.1 gate。
 
 本筆移除八個專屬頁面、八個路由、AdvancedErpGate、showAdvancedErp 與舊路由 export；保留 fallback、核心路由及 LINE。新增 Build Check 路由/檔案移除與核心入口回歸檢查。Hooks、Repository、domain、歷史資料庫 schema 與專屬後端尚待依賴清查，不宣稱 ERP 已完整移除。GitHub code search 未返回匹配，不能證明全站無相依；以後續 CI 及實際原始碼清查補足。不得刪除歷史資料或因 ERP 移除破壞現行收支、報價、出勤、LINE。正式 Auth hosted 設定未查核；仍待確認。14/15，未合併、未部署。
+
+## 第 87 筆：移除 ERP 專屬 Hooks 與第一批正式 Repository 業務方法
+
+第 86 筆 c496495a1f29e6761a6b0ac9befdc8a43f200280：Build #291、Database #201、LINE #131 成功，79 檔／313 tests 通過。移除八個 ERP 專屬 Hooks、60 個 Supabase Repository 方法及其專屬 mapping/import；保留現行財務、報價、出勤、工程、照片、薪資及 LINE。報價頁另有建立維修案件入口，此筆移除建立表單及 Hook mutation；原有維修報價關聯選擇、歷史資料欄位與相容方法仍保留待核對，不刪歷史資料。既有 localDb 專屬方法與 domain/types/permissions、後端殘留待依賴確認；不得宣稱已全部清除。新增 CI 檢查已移除 Hooks 及 Repository 方法不復出。GitHub 批次全站檢索達工具呼叫上限，完整引用清查未完成；最新 CI 仍需驗證。14/15，不建立獨立環境或備份系統，不合併、不部署。
