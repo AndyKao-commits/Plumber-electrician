@@ -71,3 +71,11 @@
 - 正式 DB 唯讀查核：舊 complete_signup 尚有 EXECUTE 權限及最早組織邏輯。候選 migration 封鎖，但尚未部署。
 - 本機 CLI config 已標記停用 signup 和匿名登入；hosted Supabase Auth 設定未能由現有工具直接核對，未變更。正式發布必要條件：關閉 Allow new users to sign up、關閉匿名登入，隔離驗證管理員開通、初次登入改密碼、非管理員拒絕及舊 RPC 拒絕。不得以正式環境建立陌生測試帳號。 
 - R01–R16 仍未取得真實裝置及完整 Auth／Storage API 驗證證據。
+
+## 第 85 筆：停用 ERP 第一批後端寫入防護
+
+第 84 筆 Build #289 / Database #199 / LINE #129 均成功。新增候選 migration 限制 purchases、emergency_limit_events、materials 及四張 petty_cash 表直接 client INSERT/UPDATE/DELETE/TRUNCATE；以 restrictive policies 保護未來誤授權，歷史 SELECT 仍依舊政策且只允許有效同組織帳號。未縮減現有 active 帳號歷史讀取角色範圍，未授予新讀取權限。沒有改正式資料或 service-role 權限。新增 SQL role regression，未聲稱已測 PostgREST HTTP。此次 repository/SQL 靜態核對：採購及緊急額度事件為 legacy 採購方法；材料/庫存及零用金為各 legacy repository 方法。LINE flow_type purchase 實際是現行記帳，必須保留。現行報價的 customer_payments/advances/credit_notes/refunds 不屬停用客戶管理，保留。repair_cases 與報價歷史 FK、customers 與 sites FK 等須另核對；不得一律撤權。其他候選表 customers/customer_contacts/customer_site_links、repair_cases/assignments/visits、warranties/warranty_assessments、complaints/related_repair_cases、material_usages/units/serials、stock_locations/balances/reservations/movements、suppliers 及 analytics 讀取來源、RPC/Edge/service-role 依賴仍待完整核對。正式 catalog 未見多數擴充表，不代表候選環境不存在。
+
+兩 PR 相對 main 共有 45 個重疊檔案，migration 檔名重疊為 0；須逐檔語意合併及完整回歸，不能視為可直接合併。第 84 筆 27 個候選 migration 加本筆共 28 個；前 27 未列正式 ledger，本筆尚未部署。現有 connector 沒有 hosted Auth 設定或備份管理讀取工具，仍須 Dashboard 確認 Disable signup/anonymous、備份保留期及真實回復證據。
+
+隔離演練：使用獨立 Docker/Supabase CLI workspace（獨立 project_id、本機 URL/keys，禁止連結正式），合成資料及獨立 LINE 測試設定；先以 PostgreSQL 17 相容環境驗證歷史基線和依序 migration，再測真實 Auth/REST/Storage/Edge 與 R01–R16。備份需包含 DB schema/data、Auth 與 Storage metadata、Storage 物件內容，以及獨立安全保存部署版本與必要設定；不得把 secrets 放 repo。先在隔離環境製作、還原及驗證樣本筆數、檔案雜湊、關聯資料與角色功能，記錄 RPO/RTO（目標 1h/4h，尚無達標證據）；網站回退不能撤銷 DB migration，資料庫需 forward fix 或經授權的還原計畫。CI 不等同完整隔離演練。14/15，禁止正式發布。
