@@ -131,9 +131,9 @@ export function HomePage() {
       {!isBoss ? (
         <section className="panel stack">
           <strong>現場快捷操作</strong>
-          <div className="grid-2">
-            <Link className="btn btn-steel" to="/expenses?focus=expense">我花錢了</Link>
-            <Link className="btn btn-steel" to="/expenses?focus=receipt">我收錢了</Link>
+          <div className="field-action-grid">
+            <Link className="btn btn-primary" to="/expenses?focus=expense">我花錢了</Link>
+            <Link className="btn btn-primary" to="/expenses?focus=receipt">我收錢了</Link>
             {hasFeature(user, 'photos') ? <Link className="btn btn-ghost" to="/photos">拍照</Link> : null}
             <Link className="btn btn-ghost" to="/reports">今日回報</Link>
           </div>
