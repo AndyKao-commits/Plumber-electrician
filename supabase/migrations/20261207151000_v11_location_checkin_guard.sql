@@ -29,3 +29,40 @@ revoke all on function public.guard_location_checkin_insert() from public,anon,a
 drop trigger if exists trg_zz_guard_location_checkin_insert on public.location_checkins;
 create trigger trg_zz_guard_location_checkin_insert before insert on public.location_checkins
 for each row execute function public.guard_location_checkin_insert();
+
+-- Independent location deletion does not change attendance assignment, times,
+-- salary or other location records. Explicit manager preview and confirmation.
+create or replace function public.get_location_checkin_delete_preview(p_location_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $preview$
+declare v_row public.location_checkins%rowtype;
+begin
+ if auth.uid() is null or public.current_user_org_id() is null or not coalesce(public.current_user_is_boss_like(),false)
+ then raise exception '無權刪除施工地點紀錄' using errcode='42501'; end if;
+ select * into v_row from public.location_checkins where id=p_location_id and organization_id=public.current_user_org_id();
+ if not found then raise exception '找不到地點紀錄或無權操作' using errcode='42501'; end if;
+ return jsonb_build_object('id',v_row.id,'userId',v_row.user_id,'attendanceId',v_row.attendance_id,
+ 'siteId',v_row.site_id,'recordedAt',v_row.recorded_at,'source',v_row.source,'revision',md5(to_jsonb(v_row)::text));
+end $preview$;
+create or replace function public.delete_location_checkin_confirmed(p_location_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $delete$
+declare v_row public.location_checkins%rowtype; v_preview jsonb;
+begin
+ if auth.uid() is null or public.current_user_org_id() is null or not coalesce(public.current_user_is_boss_like(),false)
+ then raise exception '無權刪除施工地點紀錄' using errcode='42501'; end if;
+ select * into v_row from public.location_checkins where id=p_location_id and organization_id=public.current_user_org_id() for update;
+ if not found then raise exception '找不到地點紀錄或無權操作' using errcode='42501'; end if;
+ v_preview:=public.get_location_checkin_delete_preview(p_location_id);
+ if p_preview is distinct from v_preview then raise exception '地點紀錄已變更，請重新確認'; end if;
+ delete from public.location_checkins where id=v_row.id and organization_id=v_row.organization_id;
+ if not found then raise exception '地點紀錄刪除未完成'; end if;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_row.organization_id,'location_checkin.delete',auth.uid(),p.name,'location_checkin',v_row.id::text,
+  (v_preview-'revision')::text,'ok' from public.profiles p where p.id=auth.uid() and p.organization_id=v_row.organization_id;
+ if not found then raise exception '地點刪除稽核未完成'; end if;
+ return v_preview;
+end $delete$;
+revoke all on function public.get_location_checkin_delete_preview(uuid),public.delete_location_checkin_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.get_location_checkin_delete_preview(uuid),public.delete_location_checkin_confirmed(uuid,jsonb) to authenticated;
+drop policy if exists v11_location_no_direct_delete on public.location_checkins;
+create policy v11_location_no_direct_delete on public.location_checkins as restrictive for delete to authenticated using(false);
+notify pgrst,'reload schema';
