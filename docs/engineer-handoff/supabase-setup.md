@@ -1,3 +1,5 @@
+> **V1.1 最新規範優先：** 下方為歷史接線文件，不是正式部署指令。禁止在正式環境重新執行舊版 apply/schema/seed 或重播舊 migration。依最新發布驗收文件及實際 ledger 套用未部署候選。ERP 移除後，舊版安裝腳本會拒絕執行；不得移除防護。帳號只能由網站管理員後台開通。LINE 維持既有行為，不因 ERP 移除重新部署圖文選單。
+
 # Supabase 接線說明
 
 專案 URL：`https://rhpzvqvkmllbdtkpouwn.supabase.co`

@@ -50,6 +50,14 @@ drop table if exists
  public.suppliers
  restrict;
 
+-- Permanent schema version marker for legacy installer refusal.
+create table private.v11_retired_erp_marker (
+ retired boolean primary key default true check(retired)
+);
+alter table private.v11_retired_erp_marker enable row level security;
+revoke all on table private.v11_retired_erp_marker from public,anon,authenticated,service_role;
+insert into private.v11_retired_erp_marker(retired) values(true);
+
 -- One canonical exact attachment plan for both inventory and the future
 -- explicitly confirmed Storage operation. Never expose object paths through
 -- the public count RPC; this private helper grants no delete permission.

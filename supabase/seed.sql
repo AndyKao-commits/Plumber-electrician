@@ -1,3 +1,12 @@
+-- Historical installer only. V1.1 retirement is irreversible by legacy setup.
+-- Fail before any DDL or seed write when the retirement marker exists.
+do $v11_installer_guard$
+begin
+ if to_regclass('private.v11_retired_erp_marker') is not null then
+  raise exception 'V1.1 已移除 ERP，禁止重跑舊版安裝或示範資料腳本';
+ end if;
+end $v11_installer_guard$;
+
 -- Optional demo seed AFTER schema.sql (or use apply.sql once).
 -- If you see "organizations does not exist", run schema.sql / apply.sql first.
 

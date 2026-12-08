@@ -1,3 +1,5 @@
+> **歷史文件（非 V1.1 部署指令）：** 不得重新執行舊版 apply.sql/schema.sql/seed.sql 或已套用 migration。依最新 V1.1 release gate 與實際 ledger 部署；已移除 ERP 不得重建。
+
 # V1.0 field finance / profile / site access — apply & redeploy
 
 ## Migrations to apply (Supabase SQL editor or CLI)

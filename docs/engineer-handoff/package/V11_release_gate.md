@@ -247,3 +247,7 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 
 ## 第 135 筆：Owner 最終簡化範圍，ERP schema 移除候選
 第 134 筆 Build #339、DB #249、LINE #179 全通過。正式唯讀確認 8 張舊 ERP 表共 15 筆，1 筆維修報價無有效工地。依最新需求，移除 25 張明確 ERP 專屬表與舊整案 purge RPC，不採 CASCADE；未知外部依賴須使 migration 失敗。保留報價內容及版本；有真實同組織工地才轉入 project_id，無工地的歷史報價不捏造案件，新增報價需工程案件。移除 repair_case_id 與正式 repository 存取，工地 purge 改為現行資料關聯，暫存地點、出勤薪資、財務、照片、LINE 核心保留。CI 升級 fixture 驗證兩種舊報價保留、25 表不存在與兩類角色寫入失敗；現行暫存地點測試保留。歷史已套用 migration 不改寫；全序重播後驗證不存在。第 135 筆待 CI；舊安裝腳本、殘留前端 domain/本機相容、LINE 記帳入口與客服行為仍待查。破壞性候選未部署、不合併 main。
+
+## 第 136 筆：阻止舊安裝入口重新建立已移除 ERP
+第 135 筆 Build #340、LINE #180 通過；DB #250 已通過 migration replay（25 表不存在、兩種舊報價保留及寫入拒絕）與核心工地 purge，查核當下並行測試仍執行中。依 Owner 最新指示 LINE 本身未改動，不另安排 LINE 專項實機驗收/重複開發，維持既有自動化 CI；現行 LINE 功能不改動。
+發現 README、Supabase 接線及舊部署文件仍指示重跑 legacy apply/schema/seed。於未部署的第 33 筆候選加入私有 schema retirement marker（不是 ERP 業務資料），撤銷 client/service-role 存取；三支歷史安裝/seed 腳本起始以 marker 拒絕重新安裝，保留歷史 replay 基線，更新部署指示。新增 marker 權限與存在性 CI 測試；尚須驗證實際拒絕重跑、殘留本機 demo/Domain、雙 PR/正式 schema 與核心建立刪除矩陣。不改 LINE、不部署、不合併 main。
