@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { isBossLike } from '@/domain/roleGroups'
+import { toUserMessage } from '@/lib/errors'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { useAttendance } from '@/hooks/useAttendance'
 import { usePhotos } from '@/hooks/usePhotos'
@@ -18,11 +20,36 @@ export function ReportsPage() {
   const [siteId, setSiteId] = useState(presetSite)
   const [body, setBody] = useState('')
   const [photoId, setPhotoId] = useState('')
-  const { reports, isLoading, error, createReport, isCreating, createError } = useReports(
+  const { reports, isLoading, error, createReport, isCreating, createError, deleteReport, isDeleting } = useReports(
     siteId || undefined,
   )
 
+  const deleting = useRef(false)
+  const [deleteError, setDeleteError] = useState('')
+  const [deleted, setDeleted] = useState<{ siteId: string; photoPreserved: boolean } | null>(null)
   const submitting = useRef(false)
+
+  async function onDelete(reportId: string, siteName?: string | null) {
+    if (!isBossLike(user) || deleting.current || submitting.current) return
+    deleting.current = true
+    setDeleteError('')
+    setDeleted(null)
+    try {
+      const result = await deleteReport({
+        reportId,
+        confirm: hasPhoto => window.confirm(
+          `確定永久刪除「${siteName || '工地'}」的這筆施工回報？` +
+          (hasPhoto ? '\n附加照片會保留在工地照片，需另外確認刪除。' : '') +
+          '\n此操作無法復原。',
+        ),
+      })
+      if (result) setDeleted({ siteId: result.siteId, photoPreserved: result.photoPreserved })
+    } catch (e) {
+      setDeleteError(toUserMessage(e, '施工回報刪除未確認，請重新整理後核對'))
+    } finally {
+      deleting.current = false
+    }
+  }
   const pendingPhotos = useMemo(
     () => photos.filter((p) => p.status === 'pending' && (!p.siteId || p.siteId === siteId)),
     [photos, siteId],
@@ -30,7 +57,7 @@ export function ReportsPage() {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
-    if (!siteId || submitting.current) return
+    if (!siteId || submitting.current || deleting.current) return
     submitting.current = true
     try {
       await createReport({
@@ -118,7 +145,7 @@ export function ReportsPage() {
           {createError ? (
             <p style={{ color: 'var(--danger)', margin: 0 }}>{createError.message}</p>
           ) : null}
-          <button className="btn btn-steel" type="submit" disabled={isCreating || !siteId}>
+          <button className="btn btn-steel" type="submit" disabled={isCreating || isDeleting || !siteId}>
             {isCreating ? '送出中…' : '送出回報'}
           </button>
         </form>
@@ -126,6 +153,15 @@ export function ReportsPage() {
 
       <section className="stack">
         <strong>最近回報</strong>
+        {deleteError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{deleteError}</p> : null}
+        {deleted ? (
+          <div role="status" className="panel stack">
+            <strong>施工回報已刪除</strong>
+            {deleted.photoPreserved ? (
+              <Link to={`/photos?siteId=${encodeURIComponent(deleted.siteId)}`}>查看工地照片並確認是否需要清除</Link>
+            ) : null}
+          </div>
+        ) : null}
         {isLoading ? <div className="empty">載入中…</div> : null}
         {error ? (
           <div className="empty" style={{ color: 'var(--danger)' }}>
@@ -150,6 +186,12 @@ export function ReportsPage() {
               <Link to={`/sites/${report.siteId}`}>看工地</Link>
             </p>
             {report.body ? <p style={{ margin: 0 }}>{report.body}</p> : null}
+            {isBossLike(user) ? (
+              <button type="button" className="btn btn-danger" disabled={isDeleting || isCreating}
+                onClick={() => void onDelete(report.id, report.siteName)}>
+                {isDeleting ? '處理中…' : '刪除回報'}
+              </button>
+            ) : null}
             {report.photoPreviewUrl ? (
               <img
                 src={report.photoPreviewUrl}
