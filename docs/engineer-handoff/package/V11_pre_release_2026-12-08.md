@@ -12,6 +12,7 @@
 | 正式 Vercel | `plumber-electrician-seven.vercel.app` 指向 `main` `2dfcfb4fd41a5c80a5eb12cbc91f5721f072d6e1`；Production 環境變數名稱存在 | 不把 Preview 直接升正式；需 Production 環境重新建置與實際登入驗收 |
 | 正式 Supabase | `rhpzvqvkmllbdtkpouwn`，PostgreSQL 17.11，22 筆 migration，最新 `20261207015600` | CI 隔離 PG15 通過不等於正式 PG17 相容；核對 catalog、資料相依、權限及還原點 |
 | 候選 V1.1 migration | 下列 31 個版本均未列正式 ledger；`receipt_payment_links`、`salary_statements` 尚不存在 | 只依序套用確認缺少且已審核的版本；禁止 reset、push 全歷史或刪除既有資料 |
+| 正式 Edge Function | `line-webhook` ACTIVE Version 42、`admin-create-member` ACTIVE Version 7、`line-push` ACTIVE Version 10 | 先核對候選程式與正式設定；維持 Version 42 至正式發布步驟，不重部署 `line-push`。必要更新只在 schema/權限門檻成立後進行 |
 | 註冊與歷史清除 RPC | 正式 `complete_signup(text,text,text)` 為 SECURITY DEFINER，匿名及登入角色有 EXECUTE；三支舊工地清除 RPC 仍允許登入角色執行 | 候選 migration 封閉註冊與撤銷舊清除 RPC；還須核對 hosted Auth 關閉公開與匿名註冊 |
 | 備份／回復 | Owner 表示 Supabase 無法備份且不要求新增備份；目前未取得可用還原點證據 | 明列無備份風險；網站回退不能回復資料庫。逐筆審核影響並準備前向修復，重大資料變更仍受專案安全規範限制 |
 | 實際驗收 | R01–R16 的真實角色、手機、桌面、LINE、Storage／Auth 尚未完成 | 以既有授權帳號逐項記錄版本、裝置、角色、結果；不得用 CI 冒稱實機成功 |
