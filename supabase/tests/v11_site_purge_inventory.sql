@@ -574,7 +574,19 @@ insert into public.repair_assignments(organization_id,repair_case_id,assignee_us
 insert into public.repair_visits(organization_id,repair_case_id,visitor_user_id,visitor_name,created_by) values
  (public.current_user_org_id(),'e2330000-0000-4000-8000-000000000001',auth.uid(),'CI manager',auth.uid());
 insert into public.quotations(id,organization_id,project_id,repair_case_id,title,tax_mode,workflow_status,quote_number,created_by) values
- ('f2330000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2330000-0000-4000-8000-000000000001','e2330000-0000-4000-8000-000000000001','CI legacy repair quote','zero','editing','CI-LEGACY-PURGE',auth.uid());
+ ('f2330000-0000-4000-8000-000000000001',public.current_user_org_id(),null,'e2330000-0000-4000-8000-000000000001','CI legacy repair quote','zero','accepted','CI-LEGACY-PURGE',auth.uid()),
+ ('f2330000-0000-4000-8000-000000000002',public.current_user_org_id(),null,'e2330000-0000-4000-8000-000000000002','CI other repair quote','zero','editing','CI-LEGACY-KEEP',auth.uid());
+insert into public.quotation_versions(id,organization_id,quotation_id,version_no,quote_number,snapshot,exported_by) values
+ ('f2340000-0000-4000-8000-000000000001',public.current_user_org_id(),'f2330000-0000-4000-8000-000000000001',1,'CI-LEGACY-PURGE','{"original":100}'::jsonb,auth.uid());
+insert into public.warranties(id,organization_id,title,site_id,repair_case_id,created_by) values
+ ('d2340000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI warranty','c2330000-0000-4000-8000-000000000001','e2330000-0000-4000-8000-000000000001',auth.uid()),
+ ('d2340000-0000-4000-8000-000000000002',public.current_user_org_id(),'CI other warranty','c2330000-0000-4000-8000-000000000002','e2330000-0000-4000-8000-000000000002',auth.uid());
+insert into public.warranty_assessments(id,organization_id,repair_case_id,warranty_id,classification,rationale,assessed_by,assessed_by_name) values
+ ('e2340000-0000-4000-8000-000000000001',public.current_user_org_id(),'e2330000-0000-4000-8000-000000000001','d2340000-0000-4000-8000-000000000001','covered','CI assessment',auth.uid(),'CI manager');
+insert into public.complaints(id,organization_id,subject,status,site_id,repair_case_id,created_by) values
+ ('d2350000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI complaint','closed','c2330000-0000-4000-8000-000000000001','e2330000-0000-4000-8000-000000000001',auth.uid());
+insert into public.related_repair_cases(id,organization_id,from_repair_case_id,to_repair_case_id,created_by) values
+ ('e2350000-0000-4000-8000-000000000001',public.current_user_org_id(),'e2330000-0000-4000-8000-000000000001','e2330000-0000-4000-8000-000000000002',auth.uid());
 insert into public.purchases(id,organization_id,user_id,site_id,title,business_date) values
  ('a2340000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'c2330000-0000-4000-8000-000000000001','CI legacy purchase','2026-12-01'),
  ('a2340000-0000-4000-8000-000000000002',public.current_user_org_id(),auth.uid(),'c2330000-0000-4000-8000-000000000002','CI other purchase','2026-12-01');
@@ -589,6 +601,7 @@ do $legacy_purge$
 declare sid uuid:='c2330000-0000-4000-8000-000000000001'; p jsonb;
 begin
  p:=public.get_site_purge_inventory(sid);
+ if not exists(select 1 from jsonb_array_elements(p->'fk_paths') x where x->>'path'='repair_cases.site_id -> quotations.repair_case_id -> quotation_versions.quotation_id' and x->>'count'='1') then raise exception 'indirect quote version not inventoried'; end if;
  update public.purchases set title='CI changed purchase' where id='a2340000-0000-4000-8000-000000000001';
  begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'stale legacy preview accepted';
  exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
@@ -606,6 +619,13 @@ begin
  or exists(select 1 from public.repair_assignments where repair_case_id='e2330000-0000-4000-8000-000000000001')
  or exists(select 1 from public.repair_visits where repair_case_id='e2330000-0000-4000-8000-000000000001')
  or exists(select 1 from public.quotations where id='f2330000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.quotation_versions where id='f2340000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.warranties where id='d2340000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.warranty_assessments where id='e2340000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.complaints where id='d2350000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.related_repair_cases where id='e2350000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.quotations where id='f2330000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.warranties where id='d2340000-0000-4000-8000-000000000002')
  or exists(select 1 from public.temporary_locations where id='c2340000-0000-4000-8000-000000000001')
  or exists(select 1 from public.customer_site_links where site_id=sid)
  or not exists(select 1 from public.customer_site_links where site_id='c2330000-0000-4000-8000-000000000002')

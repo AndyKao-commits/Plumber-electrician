@@ -1,6 +1,13 @@
 -- Salary snapshots altered by an authorized site purge must be visibly distinguished.
 alter table public.salary_statements add column if not exists site_purged_at timestamptz;
 
+-- Resolve the existing project XOR repair association without modifying it.
+create function private.site_purge_quote_site(p_project_id uuid,p_repair_id uuid)
+returns uuid language sql stable set search_path=pg_catalog,public,pg_temp as $quote_site$
+ select coalesce(p_project_id,(select r.site_id from public.repair_cases r where r.id=p_repair_id))
+$quote_site$;
+revoke all on function private.site_purge_quote_site(uuid,uuid) from public,anon,authenticated,service_role;
+
 -- One canonical exact attachment plan for both inventory and the future
 -- explicitly confirmed Storage operation. Never expose object paths through
 -- the public count RPC; this private helper grants no delete permission.
@@ -17,7 +24,7 @@ begin
  with
  site_expenses as (select id,receipt_photo_path from public.expense_reports where organization_id=v_org and site_id=p_site_id),
  site_receipts as (select r.id,r.proof_photo_path from public.cash_receipt_reports r
-   where r.organization_id=v_org and (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.organization_id=v_org and q.project_id=p_site_id))),
+   where r.organization_id=v_org and (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.organization_id=v_org and private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id))),
  site_advances as (select a.id,a.receipt_photo_path from public.employee_advances a where a.organization_id=v_org
    and (a.site_id=p_site_id or exists(select 1 from site_expenses e where e.id=a.expense_report_id))),
  site_submissions as (select d.id,d.profile_id,d.cash_submission_batch_id as batch_id,d.cash_submission_result,d.updated_at from public.line_flow_drafts d
@@ -127,7 +134,7 @@ begin
  if not found then raise exception '找不到工地或無權查閱' using errcode='42501'; end if;
 
  -- Enumerate actual single-column FK paths, not user-supplied SQL. Only public
- -- relations, up to three hops, with cycle prevention. Counts are per path:
+ -- relations, up to four hops, with cycle prevention. Counts are per path:
  -- the same row may appear through multiple paths and must NOT be summed.
  for v_edge in
  with recursive edges as (
@@ -157,7 +164,7 @@ begin
    p.cross_check||case when e.has_org then format(' or r%s.organization_id is distinct from $2',p.depth+1) else '' end,
    e.action
   from paths p join edges e on e.parent=p.last_rel
-  where p.depth<3 and not e.child=any(p.visited)
+  where p.depth<4 and not e.child=any(p.visited)
  )
  select * from paths order by depth,path
  loop
@@ -194,49 +201,49 @@ begin
    join public.quotations q1 on q1.id=p.quotation_id
    join public.billing_documents b on b.id=a.billing_document_id
    join public.quotations q2 on q2.id=b.quotation_id
-   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
-     and (q1.project_id=p_site_id or q2.project_id=p_site_id)
+   where coalesce(private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id,false) is distinct from coalesce(private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id,false)
+     and (private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id or private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id)
   union all
   select a.id from public.advance_applications a
    join public.customer_advances p on p.id=a.advance_id
    join public.quotations q1 on q1.id=p.quotation_id
    join public.billing_documents b on b.id=a.billing_document_id
    join public.quotations q2 on q2.id=b.quotation_id
-   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
-     and (q1.project_id=p_site_id or q2.project_id=p_site_id)
+   where coalesce(private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id,false) is distinct from coalesce(private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id,false)
+     and (private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id or private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id)
   union all
   select r.id from public.customer_refunds r join public.customer_payments p on p.id=r.payment_id
    join public.quotations q1 on q1.id=p.quotation_id join public.quotations q2 on q2.id=r.quotation_id
-   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
-     and (q1.project_id=p_site_id or q2.project_id=p_site_id)
+   where coalesce(private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id,false) is distinct from coalesce(private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id,false)
+     and (private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id or private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id)
   union all
   select l.receipt_id from public.receipt_payment_links l
    join public.cash_receipt_reports r on r.id=l.receipt_id
    left join public.quotations qr on qr.id=r.quotation_id
    join public.customer_payments p on p.id=l.payment_id
    join public.quotations qp on qp.id=p.quotation_id
-   where coalesce(r.site_id=p_site_id or qr.project_id=p_site_id,false) is distinct from coalesce(qp.project_id=p_site_id,false)
-     and (r.site_id=p_site_id or qr.project_id=p_site_id or qp.project_id=p_site_id)
+   where coalesce(r.site_id=p_site_id or private.site_purge_quote_site(qr.project_id,qr.repair_case_id)=p_site_id,false) is distinct from coalesce(private.site_purge_quote_site(qp.project_id,qp.repair_case_id)=p_site_id,false)
+     and (r.site_id=p_site_id or private.site_purge_quote_site(qr.project_id,qr.repair_case_id)=p_site_id or private.site_purge_quote_site(qp.project_id,qp.repair_case_id)=p_site_id)
   union all
   select c.id from public.customer_credit_notes c
    join public.billing_documents b on b.id=c.billing_document_id
    join public.quotations q1 on q1.id=c.quotation_id
    join public.quotations q2 on q2.id=b.quotation_id
-   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
+   where coalesce(private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id,false) is distinct from coalesce(private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id,false)
   union all
   select b.id from public.billing_documents b
    join public.billing_milestones s on s.id=b.milestone_id
    join public.quotations q1 on q1.id=b.quotation_id
    join public.quotations q2 on q2.id=s.quotation_id
-   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
+   where coalesce(private.site_purge_quote_site(q1.project_id,q1.repair_case_id)=p_site_id,false) is distinct from coalesce(private.site_purge_quote_site(q2.project_id,q2.repair_case_id)=p_site_id,false)
   union all
   select a.id from public.employee_advances a
    join public.expense_reports e on e.id=a.expense_report_id
    where coalesce(a.site_id=p_site_id,false) is distinct from coalesce(e.site_id=p_site_id,false)
   union all
   select r.id from public.cash_receipt_reports r join public.quotations q on q.id=r.quotation_id
-   where (r.site_id=p_site_id or q.project_id=p_site_id)
-   and r.site_id is not null and r.site_id is distinct from q.project_id
+   where (r.site_id=p_site_id or private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id)
+   and r.site_id is not null and r.site_id is distinct from private.site_purge_quote_site(q.project_id,q.repair_case_id)
  ) cross_links;
  select count(*) into v_drafts from public.line_flow_drafts d
  where d.organization_id=v_org and d.draft_payload->>'siteId'=p_site_id::text;
@@ -280,12 +287,17 @@ begin
  with p as (select * from public.purchases where site_id=p_site_id),
  r as (select * from public.repair_cases where site_id=p_site_id),
  z as (select * from public.temporary_locations where merged_into_site_id=p_site_id),
+ w as (select * from public.warranties where site_id=p_site_id or repair_case_id in (select id from r)),
  rows as (
   select 'purchase' as kind,id,to_jsonb(p) as payload from p
   union all select 'purchase_limit',e.id,to_jsonb(e) from public.emergency_limit_events e join p on p.id=e.purchase_id
   union all select 'repair',id,to_jsonb(r) from r
   union all select 'repair_assignment',a.id,to_jsonb(a) from public.repair_assignments a join r on r.id=a.repair_case_id
   union all select 'repair_visit',v.id,to_jsonb(v) from public.repair_visits v join r on r.id=v.repair_case_id
+  union all select 'warranty',id,to_jsonb(w) from w
+  union all select 'warranty_assessment',a.id,to_jsonb(a) from public.warranty_assessments a where a.repair_case_id in(select id from r) or a.warranty_id in(select id from w)
+  union all select 'complaint',c.id,to_jsonb(c) from public.complaints c where c.site_id=p_site_id or c.repair_case_id in(select id from r)
+  union all select 'related_repair',c.id,to_jsonb(c) from public.related_repair_cases c where c.from_repair_case_id in(select id from r) or c.to_repair_case_id in(select id from r)
   union all select 'customer_site_link',id,to_jsonb(c) from public.customer_site_links c where site_id=p_site_id
   union all select 'merged_location',id,to_jsonb(z) from z
   union all select 'location_expense',e.id,to_jsonb(e) from public.expense_reports e join z on z.id=e.temporary_location_id
@@ -296,7 +308,7 @@ begin
  into v_legacy_fingerprint from rows;
  -- Finance scope fingerprint covers formal records as well as drafts. It
  -- detects stale review content but grants no clearance to delete history.
- with q as (select * from public.quotations where organization_id=v_org and project_id=p_site_id),
+ with q as (select * from public.quotations where organization_id=v_org and private.site_purge_quote_site(project_id,repair_case_id)=p_site_id),
  d as (select b.* from public.billing_documents b join q on q.id=b.quotation_id),
  co as (select c.* from public.change_orders c join q on q.id=c.quotation_id),
  rows as (
@@ -335,20 +347,20 @@ begin
  -- Formal transactions require a separate retention decision. Count them
  -- instead of treating issued/void/accepted status as blanket legal proof.
  select jsonb_build_object(
-  'formal_quotes',(select count(*) from public.quotations q where q.project_id=p_site_id and
+  'formal_quotes',(select count(*) from public.quotations q where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id and
     (q.status::text<>'draft' or q.workflow_status is distinct from 'editing' or q.frozen or q.current_version<>0 or q.last_exported_at is not null or q.published_at is not null)),
-  'quote_versions',(select count(*) from public.quotation_versions v join public.quotations q on q.id=v.quotation_id where q.project_id=p_site_id),
-  'issued_or_void_billing',(select count(*) from public.billing_documents b join public.quotations q on q.id=b.quotation_id where q.project_id=p_site_id and b.status in ('issued','void')),
-  'payments',(select count(*) from public.customer_payments p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
-  'customer_advances',(select count(*) from public.customer_advances p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
-  'refunds',(select count(*) from public.customer_refunds p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
-  'credit_notes',(select count(*) from public.customer_credit_notes p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
-  'operating_costs',(select count(*) from public.case_operating_costs p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
-  'payment_allocations',(select count(*) from public.payment_allocations a join public.customer_payments p on p.id=a.payment_id join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
-  'advance_applications',(select count(*) from public.advance_applications a join public.customer_advances p on p.id=a.advance_id join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
-  'receipt_payment_links',(select count(*) from public.receipt_payment_links l join public.customer_payments p on p.id=l.payment_id join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
+  'quote_versions',(select count(*) from public.quotation_versions v join public.quotations q on q.id=v.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'issued_or_void_billing',(select count(*) from public.billing_documents b join public.quotations q on q.id=b.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id and b.status in ('issued','void')),
+  'payments',(select count(*) from public.customer_payments p join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'customer_advances',(select count(*) from public.customer_advances p join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'refunds',(select count(*) from public.customer_refunds p join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'credit_notes',(select count(*) from public.customer_credit_notes p join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'operating_costs',(select count(*) from public.case_operating_costs p join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'payment_allocations',(select count(*) from public.payment_allocations a join public.customer_payments p on p.id=a.payment_id join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'advance_applications',(select count(*) from public.advance_applications a join public.customer_advances p on p.id=a.advance_id join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
+  'receipt_payment_links',(select count(*) from public.receipt_payment_links l join public.customer_payments p on p.id=l.payment_id join public.quotations q on q.id=p.quotation_id where private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id),
   'reviewed_expenses',(select count(*) from public.expense_reports where site_id=p_site_id and (status<>'pending_review' or reviewed_at is not null or reviewed_by is not null)),
-  'reviewed_receipts',(select count(*) from public.cash_receipt_reports r where (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.project_id=p_site_id)) and (r.status<>'pending_confirm' or r.site_sequence_no is not null or r.confirmed_at is not null or r.confirmed_by is not null)),
+  'reviewed_receipts',(select count(*) from public.cash_receipt_reports r where (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and private.site_purge_quote_site(q.project_id,q.repair_case_id)=p_site_id)) and (r.status<>'pending_confirm' or r.site_sequence_no is not null or r.confirmed_at is not null or r.confirmed_by is not null)),
   'settlement_advances',(select count(*) from public.employee_advances where site_id=p_site_id and (status<>'open' or expense_report_id is not null or settled_at is not null or settled_by is not null))
  ) into v_finance_review;
  -- Attendance assignments are mutable; linked location and correction
@@ -749,6 +761,8 @@ declare
  v_statement_ids uuid[];
  v_purchase_ids uuid[];
  v_repair_ids uuid[];
+ v_warranty_ids uuid[];
+ v_complaint_ids uuid[];
  v_temp_ids uuid[];
  v_deleted_temp_ids uuid[];
  v_preserved_temp_ids uuid[];
@@ -787,12 +801,15 @@ begin
  lock table public.attendance,public.attendance_corrections,public.location_checkins,
   public.salary_entries,public.salary_entry_corrections,public.salary_statements,public.salary_payments in share row exclusive mode nowait;
  lock table public.purchases,public.emergency_limit_events,public.repair_cases,
-  public.repair_assignments,public.repair_visits,public.customer_site_links,public.temporary_locations
+  public.repair_assignments,public.repair_visits,public.customer_site_links,public.temporary_locations,
+  public.warranties,public.warranty_assessments,public.complaints,public.related_repair_cases
   in share row exclusive mode nowait;
  select coalesce(array_agg(id),array[]::uuid[]) into v_purchase_ids from public.purchases where site_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_repair_ids from public.repair_cases where site_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_warranty_ids from public.warranties where site_id=p_site_id or repair_case_id=any(v_repair_ids);
+ select coalesce(array_agg(id),array[]::uuid[]) into v_complaint_ids from public.complaints where site_id=p_site_id or repair_case_id=any(v_repair_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_temp_ids from public.temporary_locations where merged_into_site_id=p_site_id;
- select coalesce(array_agg(id),array[]::uuid[]) into v_quote_ids from public.quotations where project_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_quote_ids from public.quotations where private.site_purge_quote_site(project_id,repair_case_id)=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_bill_ids from public.billing_documents where quotation_id=any(v_quote_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_change_ids from public.change_orders where quotation_id=any(v_quote_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_expense_ids from public.expense_reports where site_id=p_site_id;
@@ -866,7 +883,7 @@ begin
   join pg_attribute ca on ca.attrelid=c.conrelid and ca.attnum=c.conkey[1]
   join pg_attribute pa on pa.attrelid=c.confrelid and pa.attnum=c.confkey[1]
   where c.contype='f' and pn.nspname='public'
-  and p.relname in ('purchases','emergency_limit_events','repair_cases','repair_assignments','repair_visits','customer_site_links','temporary_locations')
+  and p.relname in ('purchases','emergency_limit_events','repair_cases','repair_assignments','repair_visits','customer_site_links','temporary_locations','warranties','warranty_assessments','complaints','related_repair_cases')
   and (cn.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1 or pa.attname<>'id'
    or (p.relname||':'||ch.relname||'.'||ca.attname) not in (
     'purchases:emergency_limit_events.purchase_id','repair_cases:quotations.repair_case_id',
@@ -875,7 +892,7 @@ begin
     'repair_cases:complaints.repair_case_id','repair_cases:related_repair_cases.from_repair_case_id',
     'repair_cases:related_repair_cases.to_repair_case_id','repair_cases:material_usages.repair_case_id',
     'temporary_locations:expense_reports.temporary_location_id','temporary_locations:cash_receipt_reports.temporary_location_id',
-    'temporary_locations:employee_advances.temporary_location_id')))
+    'temporary_locations:employee_advances.temporary_location_id','warranties:warranty_assessments.warranty_id')))
  then raise exception '存在尚未支援的歷史資料關聯，請人工核對'; end if;
  v_current:=public.get_site_purge_inventory(p_site_id);
  if p_expected_inventory is null or p_expected_inventory is distinct from v_current then raise exception '案件關聯已變更，請重新預覽'; end if;
@@ -962,6 +979,18 @@ begin
  or exists(select 1 from public.repair_assignments a where a.repair_case_id=any(v_repair_ids) and a.organization_id is distinct from v_org)
  or exists(select 1 from public.repair_visits a where a.repair_case_id=any(v_repair_ids) and a.organization_id is distinct from v_org)
  or exists(select 1 from public.quotations q where q.repair_case_id=any(v_repair_ids) and not q.id=any(v_quote_ids))
+ or exists(select 1 from public.warranties w where w.id=any(v_warranty_ids) and
+  (w.organization_id is distinct from v_org or (w.site_id is not null and w.site_id<>p_site_id)
+   or (w.repair_case_id is not null and not w.repair_case_id=any(v_repair_ids))))
+ or exists(select 1 from public.complaints c where c.id=any(v_complaint_ids) and
+  (c.organization_id is distinct from v_org or (c.site_id is not null and c.site_id<>p_site_id)
+   or (c.repair_case_id is not null and not c.repair_case_id=any(v_repair_ids))))
+ or exists(select 1 from public.warranty_assessments a where
+  (a.repair_case_id=any(v_repair_ids) or a.warranty_id=any(v_warranty_ids))
+  and (a.organization_id is distinct from v_org or not a.repair_case_id=any(v_repair_ids)))
+ or exists(select 1 from public.related_repair_cases a join public.repair_cases r1 on r1.id=a.from_repair_case_id join public.repair_cases r2 on r2.id=a.to_repair_case_id
+  where (a.from_repair_case_id=any(v_repair_ids) or a.to_repair_case_id=any(v_repair_ids))
+  and (a.organization_id is distinct from v_org or r1.organization_id is distinct from v_org or r2.organization_id is distinct from v_org))
  or exists(select 1 from public.customer_site_links c where c.site_id=p_site_id and c.organization_id is distinct from v_org)
  or exists(select 1 from public.temporary_locations z where z.id=any(v_temp_ids) and z.organization_id is distinct from v_org)
  then raise exception '案件含共用或異常歷史關聯，請人工核對'; end if;
@@ -1037,6 +1066,15 @@ begin
     'repair_cases.site_id',
     'repair_cases.site_id -> repair_assignments.repair_case_id',
     'repair_cases.site_id -> repair_visits.repair_case_id',
+    'warranties.site_id',
+    'warranties.site_id -> warranty_assessments.warranty_id',
+    'complaints.site_id',
+    'repair_cases.site_id -> warranties.repair_case_id',
+    'repair_cases.site_id -> warranties.repair_case_id -> warranty_assessments.warranty_id',
+    'repair_cases.site_id -> warranty_assessments.repair_case_id',
+    'repair_cases.site_id -> complaints.repair_case_id',
+    'repair_cases.site_id -> related_repair_cases.from_repair_case_id',
+    'repair_cases.site_id -> related_repair_cases.to_repair_case_id',
     'customer_site_links.site_id',
     'temporary_locations.merged_into_site_id',
     'repair_cases.site_id -> quotations.repair_case_id',
@@ -1051,6 +1089,17 @@ begin
     'repair_cases.site_id -> quotations.repair_case_id -> customer_refunds.quotation_id',
     'repair_cases.site_id -> quotations.repair_case_id -> case_operating_costs.quotation_id',
     'repair_cases.site_id -> quotations.repair_case_id -> cash_receipt_reports.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> billing_milestones.quotation_id -> billing_documents.milestone_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> billing_documents.quotation_id -> billing_document_items.billing_document_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> billing_documents.quotation_id -> payment_allocations.billing_document_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> billing_documents.quotation_id -> advance_applications.billing_document_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> billing_documents.quotation_id -> customer_credit_notes.billing_document_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> change_orders.quotation_id -> change_order_items.change_order_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_payments.quotation_id -> payment_allocations.payment_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_payments.quotation_id -> customer_refunds.payment_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_payments.quotation_id -> receipt_payment_links.payment_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_advances.quotation_id -> advance_applications.advance_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> cash_receipt_reports.quotation_id -> receipt_payment_links.receipt_id',
     'temporary_locations.merged_into_site_id -> expense_reports.temporary_location_id',
     'temporary_locations.merged_into_site_id -> cash_receipt_reports.temporary_location_id',
     'temporary_locations.merged_into_site_id -> employee_advances.temporary_location_id',
@@ -1099,6 +1148,10 @@ begin
  delete from public.purchases where organization_id=v_org and id=any(v_purchase_ids);
  delete from public.repair_assignments where organization_id=v_org and repair_case_id=any(v_repair_ids);
  delete from public.repair_visits where organization_id=v_org and repair_case_id=any(v_repair_ids);
+ delete from public.warranty_assessments where organization_id=v_org and repair_case_id=any(v_repair_ids);
+ delete from public.warranties where organization_id=v_org and id=any(v_warranty_ids);
+ delete from public.complaints where organization_id=v_org and id=any(v_complaint_ids);
+ delete from public.related_repair_cases where organization_id=v_org and (from_repair_case_id=any(v_repair_ids) or to_repair_case_id=any(v_repair_ids));
  delete from public.repair_cases where organization_id=v_org and id=any(v_repair_ids);
  delete from public.customer_site_links where organization_id=v_org and site_id=p_site_id;
  -- Merged temporary locations are inactive aliases. Delete unreferenced
@@ -1165,7 +1218,7 @@ begin
  if not found then raise exception '案件未確認刪除'; end if;
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
- (v_current||jsonb_build_object('deleted_purchase_ids',v_purchase_ids,'deleted_repair_ids',v_repair_ids,'deleted_merged_location_ids',v_deleted_temp_ids,'preserved_merged_location_ids',v_preserved_temp_ids,'deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
+ (v_current||jsonb_build_object('deleted_purchase_ids',v_purchase_ids,'deleted_repair_ids',v_repair_ids,'deleted_warranty_ids',v_warranty_ids,'deleted_complaint_ids',v_complaint_ids,'deleted_merged_location_ids',v_deleted_temp_ids,'preserved_merged_location_ids',v_preserved_temp_ids,'deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
  'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'preserved_shared_photo_ids',v_shared_photo_ids,'deleted_submitted_line_draft_ids',v_submitted_draft_ids,'deleted_active_line_draft_ids',v_active_draft_ids,'storage_cleanup_pending',v_cleanup_count))::text,'ok');
  return p_site_id;
 end $purge$;
