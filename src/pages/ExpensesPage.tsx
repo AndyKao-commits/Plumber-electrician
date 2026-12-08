@@ -255,7 +255,7 @@ export function ExpensesPage() {
     setFilterStatus(filter.status)
     setFilterSiteId(filter.siteId)
     setDetailsOpen(true)
-    window.setTimeout(() => document.getElementById('finance-details')?.scrollIntoView({ block: 'start' }), 60)
+    window.setTimeout(() => document.getElementById('ledger-detail')?.scrollIntoView({ block: 'start' }), 60)
   }
 
   const categorySummary = useMemo(() => {
@@ -1035,7 +1035,7 @@ export function ExpensesPage() {
         </div>
       </section>
 
-      <section className="panel stack">
+      <section id="ledger-detail" className="panel stack">
         <strong>明細</strong>
         {confirmReceiptError ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>
