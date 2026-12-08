@@ -24,6 +24,13 @@
 - 原有首頁快捷：`/expenses?focus=expense`、`/expenses?focus=receipt`、`/photos`、`/reports`；收支待處理入口 `/expenses?view=pending`。出勤及工地仍由首頁進入。這些路徑不得因配色或導航調整而失效。
 - 薪資單只有已發放快照能供員工下載及預覽；員工薪資不因 UI 重構而對其他角色公開。
 
+## 封閉式帳號註冊政策（Owner 2026-12-08 確認）
+
+- 唯一正常開通流程：已登入且啟用的管理員或具同等管理權限者，於網站後台「帳號與管理 → 開通新帳號」建立；後端 `admin-create-member` 再核對登入身分與角色，使用 service role Admin API 建立 Auth 使用者及同組織 profile，首次登入要求改密碼。
+- 師傅、主管、訪客、停用者、只獲 account 功能授權者不得開通。登入頁沒有自助註冊，`supabaseRepos.signUp` 直接拒絕；候選 `complete_signup` 封鎖 migration 尚未在正式庫套用。
+- Owner 提供的 Supabase「User Signups」截圖顯示「Allow new users to sign up」及「Allow anonymous sign-ins」開關均為關閉外觀；截圖仍有「Save changes」按鈕，無法據此確認已儲存或重新載入後仍關閉。管理員 Admin API 建立帳號與公開 signup 是兩條不同路徑，正式開通仍須實測。
+- 正式驗收：重新載入 Dashboard 確認兩個開關保持關閉；隔離環境證明公開 signup／匿名登入／舊 RPC 均拒絕，管理員可開通、非管理員拒絕，並驗證首次登入改密碼；正式 schema 與部署門檻成立前，不以截圖當作已完成後端封鎖。
+
 ## 正式 schema 候選順序（未套用）
 
 1. `20261207022000_v11_manager_authority.sql`
