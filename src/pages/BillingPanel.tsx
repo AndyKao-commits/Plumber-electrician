@@ -75,17 +75,32 @@ export function BillingPanel({
   const [confirmation, setConfirmation] = useState<{ input: BillingAction; message: string } | null>(null)
   const [processing, setProcessing] = useState(false)
   const actionLock = useRef(false)
-  async function applyAction(input: BillingAction) {
+  async function submitOnce(action: () => Promise<void>) {
     if (actionLock.current || saving) return
     actionLock.current = true
     setProcessing(true)
-    try {
-      await manageBillingRecord(input)
-      setConfirmation(null)
-      setEditing(null)
-      onSuccess('請款紀錄已更新')
-    } catch (err) { onError(err instanceof Error ? err.message : '請款操作失敗') }
+    try { await action() }
     finally { actionLock.current = false; setProcessing(false) }
+  }
+  async function applyAction(input: BillingAction) {
+    await submitOnce(async () => {
+      try {
+        await manageBillingRecord(input)
+        setConfirmation(null)
+        setEditing(null)
+        onSuccess('請款紀錄已更新')
+      } catch (err) { onError(err instanceof Error ? err.message : '請款操作失敗') }
+    })
+  }
+  async function onIssueDocument(id: string) {
+    await submitOnce(async () => {
+      try {
+        await issueBillingDocument(id)
+        onSuccess('已開立正式請款單（內容已凍結）')
+      } catch (err) {
+        onError(err instanceof Error ? err.message : '開立失敗')
+      }
+    })
   }
   const selectableMilestones = milestones.filter(
     (m) =>
@@ -99,17 +114,19 @@ export function BillingPanel({
 
   async function onCreateMilestone(e: FormEvent) {
     e.preventDefault()
-    try {
-      await createBillingMilestone({
-        code,
-        title,
-        plannedAmount: Number(planned) || 0,
-      })
-      setPlanned('')
-      onSuccess('已建立請款節點（尚未開立正式請款單）')
-    } catch (err) {
-      onError(err instanceof Error ? err.message : '建立節點失敗')
-    }
+    await submitOnce(async () => {
+      try {
+        await createBillingMilestone({
+          code,
+          title,
+          plannedAmount: Number(planned) || 0,
+        })
+        setPlanned('')
+        onSuccess('已建立請款節點（尚未開立正式請款單）')
+      } catch (err) {
+        onError(err instanceof Error ? err.message : '建立節點失敗')
+      }
+    })
   }
 
   async function onCreateDoc() {
@@ -117,12 +134,14 @@ export function BillingPanel({
       onError('請先建立請款節點')
       return
     }
-    try {
-      await createBillingDocument({ milestoneId: selectedMilestoneId })
-      onSuccess('已建立請款單草稿')
-    } catch (err) {
-      onError(err instanceof Error ? err.message : '建立請款單失敗')
-    }
+    await submitOnce(async () => {
+      try {
+        await createBillingDocument({ milestoneId: selectedMilestoneId })
+        onSuccess('已建立請款單草稿')
+      } catch (err) {
+        onError(err instanceof Error ? err.message : '建立請款單失敗')
+      }
+    })
   }
 
   return (
@@ -275,17 +294,7 @@ export function BillingPanel({
                       type="button"
                       className="btn btn-steel"
                       disabled={saving || processing}
-                      onClick={() =>
-                        void issueBillingDocument(d.id)
-                          .then(() =>
-                            onSuccess('已開立正式請款單（內容已凍結）'),
-                          )
-                          .catch((err: unknown) =>
-                            onError(
-                              err instanceof Error ? err.message : '開立失敗',
-                            ),
-                          )
-                      }
+                      onClick={() => void onIssueDocument(d.id)}
                     >
                       開立正式請款
                     </button>
