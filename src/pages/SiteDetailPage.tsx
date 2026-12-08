@@ -60,6 +60,7 @@ export function SiteDetailPage() {
   } = useTemporaryLocations(user)
   const { expenses, receipts } = useFieldFinance(user?.id)
   const canDeleteSite = hasFeature(user, 'site_delete')
+  const canViewQuotes = hasFeature(user, 'quotes')
   const queryClient = useQueryClient()
   const { openShift, assignSite, isAssigningSite } = useAttendance(user?.id)
   const formal = isFormalMode()
@@ -105,7 +106,7 @@ export function SiteDetailPage() {
 
   const quotesQuery = useQuery({
     queryKey: ['quotes', 'site', siteId],
-    enabled: Boolean(siteId),
+    enabled: Boolean(siteId) && canViewQuotes,
     queryFn: async () => {
       const all = formal
         ? await supabaseRepos.listQuotations()
@@ -496,6 +497,11 @@ export function SiteDetailPage() {
           <Link className="btn btn-ghost" to={`/expenses`}>
             支出／收款
           </Link>
+          {canViewQuotes ? (
+            <Link className="btn btn-ghost" to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>
+              報價
+            </Link>
+          ) : null}
           <button
             type="button"
             className="btn btn-primary"
@@ -1007,11 +1013,11 @@ export function SiteDetailPage() {
         </div>
       ) : null}
 
-      {(quotesQuery.data ?? []).length > 0 ? (
+      {canViewQuotes && (quotesQuery.data ?? []).length > 0 ? (
         <section className="panel stack">
           <div className="row between">
             <strong>相關報價</strong>
-            <Link to="/quotes">全部</Link>
+            <Link to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>本案全部</Link>
           </div>
           {(quotesQuery.data ?? []).slice(0, 3).map((q) => (
             <Link key={q.id} className="site-link" to={`/quotes/${q.id}`}>

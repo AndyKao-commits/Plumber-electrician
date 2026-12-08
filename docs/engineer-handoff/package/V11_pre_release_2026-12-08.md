@@ -1,0 +1,70 @@
+# 工程管家 V1.1｜發布前整合查核（2026-12-08）
+
+本清單串接 [Draft PR #123](https://github.com/AndyKao-commits/Plumber-electrician/pull/123)、[PR #120](https://github.com/AndyKao-commits/Plumber-electrician/pull/120)、[正式網站](https://plumber-electrician-seven.vercel.app/) 與本專案的 [發布驗收總表](./V11_release_gate.md)。依據「工程管家 介面調整：生產報告與實作規格.docx」、「工程管家 介面調整示意.pdf」及 2026-12-08 使用者確認的淺色配色規則。兩份舊規格提到的離線草稿／自動同步已由現行 **Online-only** 決議取代，禁止離線業務操作、離線補送及重試；LINE 傳圖流程維持現狀。
+
+## 已查核的版本與環境
+
+| 項目 | 唯讀查核結果 | 發布前動作 |
+|---|---|---|
+| PR #123 | `feat/v1-1-simplification` 保持 Draft；配色基準 `a237cd6b6b0651e9925d300d2801a32f1c26d1d4`；Build #311、Database #221、LINE #151 成功 | 每次新提交重新查三套 CI，不合併 main |
+| PR #120 | head `5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb`，仍 open；14 個 migration 版本全部已列正式 ledger | 不重播這 14 個版本；逐檔核對功能而非覆寫 V1.1 |
+| 雙 PR 共用檔 | 57 個：13 個內容相同、6 個 V1.1 已移除的舊離線檔、38 個內容不同 | 已發現工地 → 本案報價深連結遺漏，本筆修復；其餘差異須完成語意核對 |
+| 正式 Vercel | `plumber-electrician-seven.vercel.app` 指向 `main` `2dfcfb4fd41a5c80a5eb12cbc91f5721f072d6e1`；Production 環境變數名稱存在 | 不把 Preview 直接升正式；需 Production 環境重新建置與實際登入驗收 |
+| 正式 Supabase | `rhpzvqvkmllbdtkpouwn`，PostgreSQL 17.11，22 筆 migration，最新 `20261207015600` | CI 隔離 PG15 通過不等於正式 PG17 相容；核對 catalog、資料相依、權限及還原點 |
+| 候選 V1.1 migration | 下列 31 個版本均未列正式 ledger；`receipt_payment_links`、`salary_statements` 尚不存在 | 只依序套用確認缺少且已審核的版本；禁止 reset、push 全歷史或刪除既有資料 |
+| 註冊與歷史清除 RPC | 正式 `complete_signup(text,text,text)` 為 SECURITY DEFINER，匿名及登入角色有 EXECUTE；三支舊工地清除 RPC 仍允許登入角色執行 | 候選 migration 封閉註冊與撤銷舊清除 RPC；還須核對 hosted Auth 關閉公開與匿名註冊 |
+| 備份／回復 | 現有連接工具不能讀取正式備份、保留期或還原點；未取得可回復證據 | 不新增備份系統；重大 schema 變更前，核對既有可用還原點與回復方式 |
+| 實際驗收 | R01–R16 的真實角色、手機、桌面、LINE、Storage／Auth 尚未完成 | 以既有授權帳號逐項記錄版本、裝置、角色、結果；不得用 CI 冒稱實機成功 |
+
+## 本筆連結整合
+
+- 工地頁的「報價」直接連到 `/quotes?siteId=<案件 ID>`；僅有報價權限者看到入口。相關報價的「本案全部」也帶同一 ID。
+- 報價頁帶案件 ID 時只列本案報價及其合約／請款統計，新增表單只選該工地；已結案工地保留歷史瀏覽，禁止新建。使用「查看全部報價」回到全公司列表。
+- 原有首頁快捷：`/expenses?focus=expense`、`/expenses?focus=receipt`、`/photos`、`/reports`；收支待處理入口 `/expenses?view=pending`。出勤及工地仍由首頁進入。這些路徑不得因配色或導航調整而失效。
+- 薪資單只有已發放快照能供員工下載及預覽；員工薪資不因 UI 重構而對其他角色公開。
+
+## 正式 schema 候選順序（未套用）
+
+1. `20261207022000_v11_manager_authority.sql`
+2. `20261207035700_v11_receipt_authority.sql`
+3. `20261207041400_v11_receipt_atomic.sql`
+4. `20261207103500_v11_receipt_history_links.sql`
+5. `20261207104400_v11_salary_statements.sql`
+6. `20261207104600_v11_salary_release_guard.sql`
+7. `20261207132000_v11_salary_period_lock.sql`
+8. `20261207132800_v11_receipt_payment_identity.sql`
+9. `20261207135000_v11_receipt_payment_void.sql`
+10. `20261207144000_v11_billing_history_dependencies.sql`
+11. `20261207145000_v11_advance_expense_security.sql`
+12. `20261207145500_v11_attendance_correction_security.sql`
+13. `20261207151000_v11_location_checkin_guard.sql`
+14. `20261207151800_v11_photo_storage_guards.sql`
+15. `20261207153000_v11_site_delete_atomic.sql`
+16. `20261207154500_v11_site_members_and_assignment_atomic.sql`
+17. `20261207155000_v11_photo_delete_confirmation.sql`
+18. `20261207160000_v11_line_draft_media_guard.sql`
+19. `20261207161000_v11_line_cash_atomic.sql`
+20. `20261207162000_v11_field_finance_transaction_audit.sql`
+21. `20261207163000_v11_salary_correction_atomic.sql`
+22. `20261207164500_v11_expense_category_swap_atomic.sql`
+23. `20261207165000_v11_access_todo_expiry_guards.sql`
+24. `20261207170000_v11_notice_spend_audit.sql`
+25. `20261207171000_v11_disabled_account_guard.sql`
+26. `20261207172000_v11_signup_tenant_isolation.sql`
+27. `20261207173000_v11_closed_account_provisioning.sql`
+28. `20261207174000_v11_legacy_erp_read_only.sql`
+29. `20261208080000_v11_remaining_erp_read_only.sql`
+30. `20261208092900_v11_billing_lifecycle.sql`
+31. `20261208095300_v11_legacy_purge_rpc_compatibility.sql`
+
+這是**候選順序**，不是可直接在正式庫執行的腳本。PR #120 的 14 個已列 ledger 版本不得重播；先逐項檢查正式物件、既有資料的唯一性與 FK、政策覆寫、RPC 依賴、Auth/Storage。候選函式包含帳號刪除、收款作廢、工地清除等業務操作；套用函式定義與實際呼叫必須分開審核，不執行歷史資料清除。
+
+## 發布前執行順序與停止條件
+
+1. **程式整合**：完成其餘 38 個差異檔的功能語意核對，保留 V1.1 的 Online-only、封閉帳號、收款關聯、薪資快照及 PR #120 必要的報價／請款／LINE 行為。每次提交讀回變更檔案並查三套 CI。
+2. **正式唯讀預檢**：確認正式 schema 與候選 SQL 前置條件、22 筆 ledger 的版本和物件內容，檢查既有資料是否違反新增唯一鍵／FK。確認 hosted Auth 禁止公開 signup、匿名登入，並核對既有備份／還原點、Storage 物件回復範圍。任一項無法證明即停止 schema 發布。
+3. **授權角色驗收**：管理員、主管、師傅、停用帳號、跨組織、未登入；工地 → 報價、收支待處理、薪資發放、照片與 LINE。於手機及桌面核對淺色對比、強光、PWA 更新和斷線後不續送。不得在正式庫製造陌生測試帳號或破壞業務資料。
+4. **資料庫發布**：門檻成立後，按上述 31 筆版本逐一套用**仍未套用**且已確認相容的 migration；每筆檢查 schema/權限/資料完整性，失敗即停止。禁止重播 PR #120 或 77 筆歷史 migration、reset 正式庫、刪除歷史資料。
+5. **應用發布**：先驗證並部署必要 Edge Function（含 `line-webhook` 與管理員開通帳號功能；不重部署 `line-push`），再以 Production 環境建置 V1.1 網站，核對正式別名、版本 SHA、登入／業務讀寫及回退路徑。Vercel 回退無法撤銷 DB migration；資料庫須預先準備前向修復或既有還原方式。
+
+目前決策：**尚未達正式發布門檻**。本查核不變更正式資料、Auth 設定、LINE 或 Vercel 正式別名。
