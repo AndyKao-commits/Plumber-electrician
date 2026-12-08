@@ -5,7 +5,7 @@ export type SpecRole = 'owner' | 'admin' | 'member'
 
 /**
  * Permission dictionary — ops vs sensitive finance are separate.
- * Admin may approve purchases and export/mark-accept quotes without finance.*.
+ * Admin may export/mark-accept quotes without finance.*.
  * Member may view/edit drafts; must not export formal versions or mark accept.
  */
 export const PERMISSIONS = {
@@ -16,9 +16,6 @@ export const PERMISSIONS = {
   ATTENDANCE_TEAM_SUMMARY: 'attendance.team_summary',
   ATTENDANCE_OTHERS_DETAIL: 'attendance.others_detail',
   ATTENDANCE_CORRECT_APPROVE: 'attendance.correct_approve',
-  PURCHASE_CREATE: 'purchase.create',
-  PURCHASE_APPROVE: 'purchase.approve',
-  PURCHASE_SELF_APPROVE: 'purchase.self_approve',
   QUOTE_CREATE: 'quote.create',
   /** @deprecated Prefer QUOTE_EXPORT — kept for older checks. */
   QUOTE_PUBLISH: 'quote.publish',
@@ -40,7 +37,7 @@ export const PERMISSIONS = {
   PAYMENT_MANAGE: 'payment.manage',
   NOTICE_OWN: 'notice.own',
   TEAM_SUMMARY: 'team.summary',
-  /** Sensitive finance family — NOT implied by Admin purchase/quote ops. */
+  /** Sensitive finance family — NOT implied by Admin quote ops. */
   FINANCE_READ: 'finance.read',
   FINANCE_COST_READ: 'finance.cost.read',
   FINANCE_WRITE: 'finance.write',
@@ -64,9 +61,6 @@ const ROLE_PERMISSIONS: Record<SpecRole, readonly PermissionCode[]> = {
     PERMISSIONS.ATTENDANCE_TEAM_SUMMARY,
     PERMISSIONS.ATTENDANCE_OTHERS_DETAIL,
     PERMISSIONS.ATTENDANCE_CORRECT_APPROVE,
-    PERMISSIONS.PURCHASE_CREATE,
-    PERMISSIONS.PURCHASE_APPROVE,
-    PERMISSIONS.PURCHASE_SELF_APPROVE,
     PERMISSIONS.QUOTE_CREATE,
     PERMISSIONS.QUOTE_PUBLISH,
     PERMISSIONS.QUOTE_EXPORT,
@@ -93,8 +87,6 @@ const ROLE_PERMISSIONS: Record<SpecRole, readonly PermissionCode[]> = {
     PERMISSIONS.ATTENDANCE_OWN,
     PERMISSIONS.ATTENDANCE_TEAM_SUMMARY,
     PERMISSIONS.ATTENDANCE_CORRECT_APPROVE,
-    PERMISSIONS.PURCHASE_CREATE,
-    PERMISSIONS.PURCHASE_APPROVE,
     PERMISSIONS.QUOTE_CREATE,
     PERMISSIONS.QUOTE_PUBLISH,
     PERMISSIONS.QUOTE_EXPORT,
@@ -113,7 +105,6 @@ const ROLE_PERMISSIONS: Record<SpecRole, readonly PermissionCode[]> = {
     PERMISSIONS.SITE_WRITE,
     PERMISSIONS.ATTENDANCE_OWN,
     PERMISSIONS.ATTENDANCE_TEAM_SUMMARY,
-    PERMISSIONS.PURCHASE_CREATE,
     PERMISSIONS.QUOTE_CREATE,
     // NO QUOTE_EXPORT / QUOTE_MARK_ACCEPT / QUOTE_DELETE / BILLING / PAYMENT
     PERMISSIONS.NOTICE_OWN,
@@ -221,32 +212,7 @@ export function canViewOthersPayroll(
 export function canSelfApprove(
   role: UserRole | SpecRole | string,
 ): boolean {
-  return hasPermission(role, PERMISSIONS.PURCHASE_SELF_APPROVE)
-}
-
-export function canApprovePurchase(input: {
-  actorRole: UserRole | SpecRole | string
-  actorId: string
-  requesterId: string
-}): boolean {
-  if (!hasPermission(input.actorRole, PERMISSIONS.PURCHASE_APPROVE)) return false
-  if (input.actorId === input.requesterId) {
-    return canSelfApprove(input.actorRole)
-  }
-  return true
-}
-
-export function assertCanApprovePurchase(input: {
-  actorRole: UserRole | SpecRole | string
-  actorId: string
-  requesterId: string
-}): void {
-  if (!hasPermission(input.actorRole, PERMISSIONS.PURCHASE_APPROVE)) {
-    throw new Error('無權核准此採購')
-  }
-  if (input.actorId === input.requesterId && !canSelfApprove(input.actorRole)) {
-    throw new Error('只有管理員可以自行核准自己的採購')
-  }
+  return mapLegacyRoleToSpec(role) === 'owner'
 }
 
 export function canApproveAttendanceCorrection(input: {
@@ -285,11 +251,3 @@ export function assertSameOrganization(
   }
 }
 
-/** Admin ops vs finance separation helpers for UI/API checks. */
-export function adminCanApproveWithoutFinance(role: UserRole | SpecRole | string): boolean {
-  return (
-    hasPermission(role, PERMISSIONS.PURCHASE_APPROVE) &&
-    !hasPermission(role, PERMISSIONS.FINANCE_READ) &&
-    mapLegacyRoleToSpec(role) === 'admin'
-  )
-}

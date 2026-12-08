@@ -4,6 +4,7 @@ import {
   assertCanExportQuote,
   assertCanMarkQuoteAccept,
   assertPermission,
+  canSelfApprove,
   assertSameOrganization,
   hasPermission,
   PERMISSIONS,
@@ -220,7 +221,6 @@ function mapQuotationRow(row: Record<string, unknown>): Quotation {
     id: String(row.id),
     organizationId: String(row.organization_id),
     projectId: (row.project_id as string | null) ?? null,
-    repairCaseId: null,
     title: String(row.title),
     status,
     workflowStatus,
@@ -2140,10 +2140,7 @@ export const supabaseRepos = {
       .filter(
         (c) =>
           c.userId !== actor.id ||
-          hasPermission(
-            permissionRoleOf(actor),
-            PERMISSIONS.PURCHASE_SELF_APPROVE,
-          ),
+          canSelfApprove(permissionRoleOf(actor)),
       )
   },
 
@@ -2374,7 +2371,6 @@ export const supabaseRepos = {
     input: {
       title: string
       projectId?: string | null
-      repairCaseId?: string | null
       taxMode: TaxMode
       customerName?: string
       siteAddress?: string
@@ -2388,8 +2384,7 @@ export const supabaseRepos = {
       financeAuthorized: actor.financeAuthorized,
     })
     const projectId = optionalUuid(input.projectId, '工程')
-    if (input.repairCaseId) throw new AppError('維修管理已移除，請由工程案件建立報價')
-    assertQuoteAssociation({ projectId, repairCaseId: null })
+    assertQuoteAssociation({ projectId })
     if (!input.taxMode) throw new AppError('建立報價必須選擇稅務模式（REV-03）')
     const taxRate = input.taxMode === 'zero' ? 0 : 0.05
     const quoteNumber = `Q-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`

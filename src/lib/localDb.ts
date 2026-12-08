@@ -1260,7 +1260,6 @@ export const localDb = {
     createdBy: string
     title: string
     projectId?: string | null
-    repairCaseId?: string | null
     taxMode: TaxMode
     customerName?: string
     siteAddress?: string

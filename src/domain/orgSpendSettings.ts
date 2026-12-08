@@ -4,11 +4,7 @@
  * - reportReviewThreshold = 零用金／現場支出超過此金額需老闆查核
  */
 import { roundMoney } from './money'
-import {
-  EMERGENCY_PURCHASE_DAILY_LIMIT_NTD,
-  EMERGENCY_PURCHASE_SINGLE_LIMIT_NTD,
-  PURCHASE_PREAPPROVAL_THRESHOLD_NTD,
-} from './rules'
+const DEFAULT_EXPENSE_REVIEW_THRESHOLD_NTD = 3000
 
 export type OrgSpendSettings = {
   organizationId: string
@@ -29,9 +25,9 @@ export function defaultOrgSpendSettings(
 ): OrgSpendSettings {
   return {
     organizationId,
-    reportReviewThresholdNtd: PURCHASE_PREAPPROVAL_THRESHOLD_NTD,
-    emergencySingleLimitNtd: EMERGENCY_PURCHASE_SINGLE_LIMIT_NTD,
-    emergencyDailyLimitNtd: EMERGENCY_PURCHASE_DAILY_LIMIT_NTD,
+    reportReviewThresholdNtd: DEFAULT_EXPENSE_REVIEW_THRESHOLD_NTD,
+    emergencySingleLimitNtd: 5000,
+    emergencyDailyLimitNtd: 10000,
     /** 0＝不限制，老闆可在額度設定開啟每日上限 */
     dailyPurchaseLimitNtd: 0,
     updatedAt: new Date().toISOString(),

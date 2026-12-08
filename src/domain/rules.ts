@@ -123,9 +123,8 @@ export function calcQuoteTax(input: {
 
 export function assertQuoteAssociation(input: {
   projectId?: string | null
-  repairCaseId?: string | null
 }): void {
-  if (!input.projectId || input.repairCaseId) {
+  if (!input.projectId) {
     throw new Error('報價必須關聯工程案件')
   }
 }

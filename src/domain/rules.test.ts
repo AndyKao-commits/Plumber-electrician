@@ -20,9 +20,6 @@ describe('REV-03 / REV-01 quotes', () => {
 
   it('requires a project association', () => {
     expect(() => assertQuoteAssociation({})).toThrow(/工程案件/)
-    expect(() =>
-      assertQuoteAssociation({ projectId: 'a', repairCaseId: 'b' }),
-    ).toThrow(/工程案件/)
     expect(() => assertQuoteAssociation({ projectId: 'a' })).not.toThrow()
   })
 })

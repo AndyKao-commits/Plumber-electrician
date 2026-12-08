@@ -254,3 +254,6 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 
 ## 第 137 筆：直接移除舊安裝入口
 Owner 指示：怕舊版被重裝就移除舊安裝功能，不再增加防護。從現行 tree 刪除 supabase/apply.sql、schema.sql、seed.sql，以及已無適用對象的兩份 ERP 唯讀測試。撤回第 136 筆尚未部署的 ERP marker 表及其測試，不增加 schema 標記。保留既有 CI 的隔離升級驗證：replay-isolated.sh 在 GitHub Actions localhost 限制內從固定 Git commit 0a4bb2267c48339e1182a2e0e579d29a1da1daf4 讀出歷史 schema/apply 到暫存目錄，測試後移除，無現行安裝入口；Build Check 及 replay 皆確認舊檔不存在。既有歷史 migration 及 Git 紀錄不改寫，正式部署只按 ledger 使用未套用候選。README/接線/部署說明更新。第 136 筆 Build #341、LINE #181 通過，DB #251 查核時執行中；第 137 筆待 CI。未修改 LINE、正式環境或合併 main。
+
+## 第 138–139 筆：清除 ERP Domain、維修示範及權限
+第 137 筆 Build #342、DB #252、LINE #182 全通過。第 138 筆直接移除 12 個 ERP 專屬檔案，財務測試改由工程案件建立報價；Build #343 失敗 3/246，根因現行 orgSpendSettings 仍引用已移除採購常數，令小額支出門檻 undefined。第 139 筆將現行支出審核預設 3000 直接留在現行設定，沒有復原採購規則；其餘舊額度欄位仍需與現行 RPC/設定頁共同清除（本輪不變更 LINE）。移除採購權限字典、專屬核准 helper、approvals 模組，現行出勤自核以既有 Owner 角色判斷，維持主管不得自核、師傅不得審核。移除 ERP 專屬資料型別及報價 repairCaseId 參數，保留現行工程/出勤分類和報價材料細項、財務權限。待 CI 及殘留引用檢查。不新增 ERP 保護，不部署、不合併 main。
