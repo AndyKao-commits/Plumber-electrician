@@ -92,3 +92,39 @@ grant execute on function public.get_construction_report_delete_preview(uuid),pu
 drop policy if exists v11_report_no_direct_delete on public.construction_reports;
 create policy v11_report_no_direct_delete on public.construction_reports as restrictive for delete to authenticated using(false);
 notify pgrst,'reload schema';
+
+-- Optional explicitly confirmed report + photo operation. The report and the
+-- existing photo deletion intent commit together; Storage is still a separate API.
+-- Only unbatched app construction photos with exact same-site ownership qualify.
+create or replace function public.delete_construction_report_with_photo_confirmed(p_report_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $both$
+declare v_preview jsonb; v_report public.construction_reports%rowtype; v_photo public.photo_uploads%rowtype;
+begin
+ if auth.uid() is null or public.current_user_org_id() is null
+    or not coalesce(public.current_user_is_boss_like(),false) then
+  raise exception '無權刪除施工回報' using errcode='42501';
+ end if;
+ select * into v_report from public.construction_reports where id=p_report_id
+  and organization_id=public.current_user_org_id() for update;
+ if not found or v_report.photo_upload_id is null then
+  raise exception '找不到可清除的回報照片' using errcode='42501';
+ end if;
+ select * into v_photo from public.photo_uploads where id=v_report.photo_upload_id
+  and organization_id=v_report.organization_id and site_id=v_report.site_id for update;
+ if not found or v_photo.source is distinct from 'app' or v_photo.batch_id is not null
+  or v_photo.deletion_requested_at is not null or v_photo.status is distinct from 'linked'
+  or split_part(v_photo.storage_path,'/',1) is distinct from v_report.organization_id::text
+  or split_part(v_photo.storage_path,'/',2) is distinct from v_photo.uploaded_by::text
+  or split_part(v_photo.storage_path,'/',3)='' or v_photo.storage_path ~ '(^|/)(\.{1,2})(/|$)'
+  or position(chr(92) in v_photo.storage_path)>0
+  or exists(select 1 from public.construction_reports r where r.photo_upload_id=v_photo.id and r.id<>v_report.id)
+  then raise exception '照片為共用、來源不明或非一般施工照片，請改為僅刪除回報'; end if;
+ v_preview:=public.delete_construction_report_confirmed(p_report_id,p_preview);
+ -- Reuses existing authorization, finance-path and duplicate-path checks.
+ -- Any refusal rolls back the report delete and its audit event as well.
+ perform public.prepare_construction_photo_delete(array[v_photo.id]);
+ return v_preview;
+end $both$;
+revoke all on function public.delete_construction_report_with_photo_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.delete_construction_report_with_photo_confirmed(uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
