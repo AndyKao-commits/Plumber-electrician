@@ -1,7 +1,24 @@
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { LocationDeleteButton } from '@/components/LocationDeleteButton'
+import { locationPlaceLabel } from '@/domain/attendanceTimeline'
+import { isBossLike } from '@/domain/roleGroups'
+import { useUser } from '@/hooks/useUser'
+import { supabaseRepos } from '@/lib/supabaseRepos'
+import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { useTeam } from '@/hooks/useTeam'
 
 export function TeamPage() {
   const { members, isLoading, error } = useTeam()
+  const { user, isFormalMode } = useUser()
+  const canManageLocations = isFormalMode && isBossLike(user)
+  const [selectedUserId, setSelectedUserId] = useState('')
+  const day = taipeiDateString()
+  const locationQuery = useQuery({
+    queryKey: ['attendance-timeline', selectedUserId, day, 'team'],
+    enabled: canManageLocations && Boolean(selectedUserId),
+    queryFn: () => supabaseRepos.listLocationCheckins({ userId: selectedUserId, day }),
+  })
 
   return (
     <div className="stack fade-up">
@@ -68,6 +85,26 @@ export function TeamPage() {
                 </p>
               </>
             )}
+            {canManageLocations ? (
+              <>
+                <button type="button" className="btn btn-ghost" onClick={() => setSelectedUserId(selectedUserId === member.userId ? '' : member.userId)}>
+                  {selectedUserId === member.userId ? '收起地點紀錄' : '管理今日地點紀錄'}
+                </button>
+                {selectedUserId === member.userId ? (
+                  <div className="stack">
+                    {locationQuery.isLoading ? <p className="muted">載入中…</p> : null}
+                    {locationQuery.error ? <p role="alert" className="error">無法載入地點紀錄，請重新整理。</p> : null}
+                    {!locationQuery.isLoading && !locationQuery.error && !locationQuery.data?.length ? <p className="muted">尚無地點紀錄</p> : null}
+                    {locationQuery.data?.map(location => (
+                      <div key={location.id} className="stack">
+                        <span>{formatTaipei(location.recordedAt, 'HH:mm')}　{locationPlaceLabel(location)}</span>
+                        <LocationDeleteButton locationId={location.id} />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
           </div>
         ))}
       </section>
