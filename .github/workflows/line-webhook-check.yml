@@ -24,7 +24,7 @@ jobs:
         run: deno cache --no-check supabase/functions/line-webhook/index.ts supabase/functions/admin-create-member/index.ts supabase/functions/line-push/index.ts
       - name: Production webhook HTTP smoke test
         run: |
-          deno run --no-check --allow-env --allow-net=127.0.0.1:8000 supabase/functions/line-webhook/index.ts > /tmp/line-webhook-smoke.log 2>&1 &
+          deno run --no-check --allow-env --allow-net=0.0.0.0:8000 supabase/functions/line-webhook/index.ts > /tmp/line-webhook-smoke.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat /tmp/line-webhook-smoke.log' EXIT
           for i in $(seq 1 50); do
