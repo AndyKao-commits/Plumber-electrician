@@ -4648,6 +4648,39 @@ export const supabaseRepos = {
     })
   },
 
+  async getConstructionReportDeletePreview(reportId: string, assertConnected: () => void) {
+    const id = requireUuid(reportId, '施工回報')
+    assertConnected()
+    const { data, error } = await sb().rpc('get_construction_report_delete_preview', { p_report_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法確認施工回報刪除範圍'))
+    const preview = data as { id: string; siteId: string; photoUploadId: string | null; photoPreserved: boolean; revision: string } | null
+    if (!preview || preview.id !== id || !isUuid(preview.siteId)
+      || (preview.photoUploadId !== null && !isUuid(preview.photoUploadId))
+      || preview.photoPreserved !== (preview.photoUploadId !== null)
+      || typeof preview.revision !== 'string' || !/^[0-9a-f]{32}$/.test(preview.revision)) {
+      throw new AppError('施工回報刪除範圍未確認，請重新整理')
+    }
+    return preview
+  },
+
+  async deleteConstructionReportConfirmed(
+    reportId: string,
+    preview: Awaited<ReturnType<typeof supabaseRepos.getConstructionReportDeletePreview>>,
+    assertConnected: () => void,
+  ): Promise<void> {
+    const id = requireUuid(reportId, '施工回報')
+    if (preview.id !== id) throw new AppError('施工回報與確認資料不符')
+    assertConnected()
+    const { data, error } = await sb().rpc('delete_construction_report_confirmed', {
+      p_report_id: id,
+      p_preview: preview,
+    })
+    if (error) throw new AppError(toUserMessage(error, '無法刪除施工回報'))
+    if (!data || data.id !== id || data.revision !== preview.revision) {
+      throw new AppError('施工回報刪除結果未確認，請重新整理後人工核對')
+    }
+  },
+
   async createConstructionReport(input: {
     siteId: string
     body?: string
