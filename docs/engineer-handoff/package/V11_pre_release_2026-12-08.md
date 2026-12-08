@@ -132,3 +132,9 @@
 - 共用班次保留原上下班時間及其他工地地點，不猜測重新分配；僅清除被刪工地 ID 與其地點，專屬班次才整筆刪除。已處理的共用更正保留其他關聯並移除本案 ID；待核准的共用更正若仍提議本案，或日薪涉及不明確的出勤分配，暫拒交易避免默默變更核准/薪資。
 - 共用薪資單只移除本案明細 ID，其餘快照內容、順序及原付款保持不變；空且無付款的專屬快照刪除。保留原確認/發放資訊，新增 site_purged_at 標記於管理員/師傅薪資單與匯出。實際員工月份付款不自行分攤、不退款、不刪除。稽核區分刪除與保留/調整 ID。
 - 擴充合成測試：原專屬出勤/薪資清除、跨工地班次保留、其他地點保留、只移除本案薪資明細、其他明細與實際付款不變。尚未取得最新 CI，正式財務擴充測試也須待通過；共用更正、日薪、並行、Storage 與完整 UI 尚待驗證。無新增 Migration 版本、無正式寫入、無 main 合併。
+
+## 第 123 筆：私有附件精確計畫與新版交易並行測試
+第 122 筆 Build #327、DB #237、LINE #167 全數通過。沿用尚未發布的第 33 筆候選 migration，不新增版本。
+- 將既有附件清查 CTE 抽為單一來源 private.site_purge_media_plan(uuid)，僅管理員組織範圍內的內部 helper，anon/authenticated/service_role 無 EXECUTE。精確路徑、照片 metadata ID、Storage catalog row、刪除意圖及引用狀態；分為 eligible、preserve_shared、manual_review、catalog_missing。額外檢查路徑組織/上傳者前綴、缺 metadata、其他未完成 LINE 批次與既有刪除意圖。公開 inventory 只提供數量與指紋，不提供路徑。指紋涵蓋附件身份/意圖，避免同筆數的過期預覽。
+- 保留現有 Storage / 財務附件 RLS 與 photo guards，尚未授權整案 Storage remove，也未放寬內部交易對附件的拒絕；不能將 eligible 視為實際刪除授權。Supabase Storage API 才能刪除物件，SQL catalog 僅唯讀確認。後續必須實作跨請求刪除意圖、引用鎖定、精確授權、API remove、部分失敗人工核對、完成確認；版本化 bucket/實體檔案尚需核對。不新增離線或背景佇列。
+- 擴充合成回歸：共用檔案保留、專屬檔案分類、同筆數意圖變更使舊預覽失效、禁止私有路徑直接呼叫。新增現有 Database CI 中新版 purge 與財務 writer 的雙連線 NOWAIT 衝突及使用者重新預覽後明確提交測試（非自動重試）。第 123 筆 CI 待驗。其餘待核銷/收款連結、共用日薪與更正、Storage 實際清除、UI、實機尚未完成；未改正式環境。

@@ -1,6 +1,74 @@
 -- Salary snapshots altered by an authorized site purge must be visibly distinguished.
 alter table public.salary_statements add column if not exists site_purged_at timestamptz;
 
+-- One canonical exact attachment plan for both inventory and the future
+-- explicitly confirmed Storage operation. Never expose object paths through
+-- the public count RPC; this private helper grants no delete permission.
+create or replace function private.site_purge_media_plan(p_site_id uuid)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog,public,pg_temp as $media$
+declare
+ v_org uuid:=public.current_user_org_id();
+ v_result jsonb;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
+ or not exists(select 1 from public.sites where id=p_site_id and organization_id=v_org) then
+  raise exception '無權查閱案件附件' using errcode='42501';
+ end if;
+ with
+ site_expenses as (select id,receipt_photo_path from public.expense_reports where organization_id=v_org and site_id=p_site_id),
+ site_receipts as (select r.id,r.proof_photo_path from public.cash_receipt_reports r
+   where r.organization_id=v_org and (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.organization_id=v_org and q.project_id=p_site_id))),
+ site_advances as (select a.id,a.receipt_photo_path from public.employee_advances a where a.organization_id=v_org
+   and (a.site_id=p_site_id or exists(select 1 from site_expenses e where e.id=a.expense_report_id))),
+ site_batches as (select d.cash_submission_batch_id as batch_id,d.profile_id from public.line_flow_drafts d
+   where d.organization_id=v_org and d.cash_submission_batch_id is not null
+   and (exists(select 1 from site_expenses e where e.id::text=d.cash_submission_result->>'id')
+     or exists(select 1 from site_receipts r where r.id::text=d.cash_submission_result->>'id'))),
+ raw_paths as (
+   select storage_path as path from public.photo_uploads where organization_id=v_org and site_id=p_site_id
+   union all select p.storage_path from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where r.organization_id=v_org and r.site_id=p_site_id
+   union all select receipt_photo_path from site_expenses
+   union all select proof_photo_path from site_receipts
+   union all select receipt_photo_path from site_advances
+   union all select p.storage_path from public.photo_uploads p join site_batches b on b.batch_id=p.batch_id and b.profile_id=p.uploaded_by where p.organization_id=v_org
+ ),
+ paths as (select distinct path from raw_paths where nullif(btrim(path),'') is not null),
+ classified as (
+   select x.path,
+    exists(select 1 from storage.objects o where o.bucket_id='site-photos' and o.name=x.path) as catalog_present,
+    coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'site_id',p.site_id,'uploaded_by',p.uploaded_by,'source',p.source,'batch_id',p.batch_id,'deletion_requested_at',p.deletion_requested_at,'deletion_requested_by',p.deletion_requested_by) order by p.id) from public.photo_uploads p where p.storage_path=x.path),'[]'::jsonb) as photo_refs,
+    coalesce((select jsonb_agg(to_jsonb(o) order by o.id) from storage.objects o where o.bucket_id='site-photos' and o.name=x.path),'[]'::jsonb) as catalog_rows,
+    not exists(select 1 from public.photo_uploads p where p.storage_path=x.path and p.organization_id=v_org) as missing_registration,
+    exists(select 1 from public.photo_uploads p where p.storage_path=x.path and p.deletion_requested_at is not null) as deletion_in_progress,
+    (split_part(x.path,'/',1) is distinct from v_org::text or split_part(x.path,'/',2)='' or split_part(x.path,'/',3)='' or x.path ~ '(^|/)(\.{1,2})(/|$)' or position(chr(92) in x.path)>0
+     or exists(select 1 from public.photo_uploads p where p.storage_path=x.path and split_part(x.path,'/',2) is distinct from p.uploaded_by::text)) as invalid_org_prefix,
+    (exists(select 1 from public.photo_uploads p where p.storage_path=x.path and (p.organization_id is distinct from v_org or (p.site_id is not null and p.site_id<>p_site_id)))
+     or (select count(*) from public.photo_uploads p where p.storage_path=x.path)>1
+     or exists(select 1 from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where p.storage_path=x.path and (r.organization_id is distinct from v_org or r.site_id is distinct from p_site_id))
+     or exists(select 1 from public.expense_reports e where e.receipt_photo_path=x.path and not exists(select 1 from site_expenses s where s.id=e.id))
+     or exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=x.path and not exists(select 1 from site_receipts s where s.id=r.id))
+     or exists(select 1 from public.employee_advances a where a.receipt_photo_path=x.path and not exists(select 1 from site_advances s where s.id=a.id))
+     or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.cash_submission_batch_id=p.batch_id and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id
+       where p.storage_path=x.path and d.cash_submission_result is not null
+       and not exists(select 1 from site_batches b where b.batch_id=p.batch_id and b.profile_id=p.uploaded_by and p.organization_id=v_org))
+     or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.organization_id=p.organization_id and d.profile_id=p.uploaded_by and d.cash_submission_batch_id=p.batch_id
+       where p.storage_path=x.path and p.batch_id is not null and d.cash_submission_result is null)
+    ) as shared_or_conflicting
+   from paths x
+ )
+ select jsonb_build_object('submitted_line_batches',(select count(distinct batch_id) from site_batches),
+  'paths',coalesce(jsonb_agg(jsonb_build_object('path',path,'catalog_present',catalog_present,
+   'photo_refs',photo_refs,'catalog_rows',catalog_rows,'missing_registration',missing_registration,
+   'deletion_in_progress',deletion_in_progress,'invalid_org_prefix',invalid_org_prefix,
+   'shared_or_conflicting',shared_or_conflicting,
+   'disposition',case when shared_or_conflicting then 'preserve_shared'
+     when invalid_org_prefix or missing_registration or deletion_in_progress then 'manual_review'
+     when not catalog_present then 'catalog_missing' else 'eligible' end) order by path),'[]'::jsonb))
+ into v_result from classified;
+ return v_result;
+end $media$;
+revoke all on function private.site_purge_media_plan(uuid) from public,anon,authenticated,service_role;
+
 -- Read-only dependency inventory. Not a delete plan or permission to purge.
 -- Keep the legacy destructive RPCs revoked and existing deletion behavior intact.
 create or replace function public.get_site_purge_inventory(p_site_id uuid)
@@ -18,6 +86,7 @@ declare
  v_statements bigint;
  v_shared_statements bigint;
  v_media jsonb;
+ v_media_plan jsonb;
  v_cross_finance bigint;
  v_drafts bigint;
  v_other_href bigint;
@@ -156,48 +225,19 @@ begin
  -- Enumerate known attachment references, not just the gallery's site_id.
  -- Include every submitted LINE batch photo matched to an actual business ID.
  -- Distinct paths are counted once. No path is exposed to the caller.
- with
- site_expenses as (select id,receipt_photo_path from public.expense_reports where organization_id=v_org and site_id=p_site_id),
- site_receipts as (select r.id,r.proof_photo_path from public.cash_receipt_reports r
-   where r.organization_id=v_org and (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.organization_id=v_org and q.project_id=p_site_id))),
- site_advances as (select a.id,a.receipt_photo_path from public.employee_advances a where a.organization_id=v_org
-   and (a.site_id=p_site_id or exists(select 1 from site_expenses e where e.id=a.expense_report_id))),
- site_batches as (select d.cash_submission_batch_id as batch_id,d.profile_id from public.line_flow_drafts d
-   where d.organization_id=v_org and d.cash_submission_batch_id is not null
-   and (exists(select 1 from site_expenses e where e.id::text=d.cash_submission_result->>'id')
-     or exists(select 1 from site_receipts r where r.id::text=d.cash_submission_result->>'id'))),
- raw_paths as (
-   select storage_path as path from public.photo_uploads where organization_id=v_org and site_id=p_site_id
-   union all select p.storage_path from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where r.organization_id=v_org and r.site_id=p_site_id
-   union all select receipt_photo_path from site_expenses
-   union all select proof_photo_path from site_receipts
-   union all select receipt_photo_path from site_advances
-   union all select p.storage_path from public.photo_uploads p join site_batches b on b.batch_id=p.batch_id and b.profile_id=p.uploaded_by where p.organization_id=v_org
- ),
- paths as (select distinct path from raw_paths where nullif(btrim(path),'') is not null),
- classified as (
-   select x.path,
-    exists(select 1 from storage.objects o where o.bucket_id='site-photos' and o.name=x.path) as catalog_present,
-    split_part(x.path,'/',1) is distinct from v_org::text as invalid_org_prefix,
-    (exists(select 1 from public.photo_uploads p where p.storage_path=x.path and (p.organization_id is distinct from v_org or (p.site_id is not null and p.site_id<>p_site_id)))
-     or (select count(*) from public.photo_uploads p where p.storage_path=x.path)>1
-     or exists(select 1 from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where p.storage_path=x.path and (r.organization_id is distinct from v_org or r.site_id is distinct from p_site_id))
-     or exists(select 1 from public.expense_reports e where e.receipt_photo_path=x.path and not exists(select 1 from site_expenses s where s.id=e.id))
-     or exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=x.path and not exists(select 1 from site_receipts s where s.id=r.id))
-     or exists(select 1 from public.employee_advances a where a.receipt_photo_path=x.path and not exists(select 1 from site_advances s where s.id=a.id))
-     or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.cash_submission_batch_id=p.batch_id and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id
-       where p.storage_path=x.path and d.cash_submission_result is not null
-       and not exists(select 1 from site_batches b where b.batch_id=p.batch_id and b.profile_id=p.uploaded_by and p.organization_id=v_org))
-    ) as shared_or_conflicting
-   from paths x
- )
+ v_media_plan:=private.site_purge_media_plan(p_site_id);
  select jsonb_build_object('known_distinct_paths',count(*),
-   'catalog_present',count(*) filter(where catalog_present),
-   'catalog_missing',count(*) filter(where not catalog_present),
-   'invalid_org_prefix',count(*) filter(where invalid_org_prefix),
-   'shared_or_conflicting',count(*) filter(where shared_or_conflicting),
-   'submitted_line_batches',(select count(distinct batch_id) from site_batches))
- into v_media from classified;
+  'catalog_present',count(*) filter(where (x->>'catalog_present')::boolean),
+  'catalog_missing',count(*) filter(where not (x->>'catalog_present')::boolean),
+  'invalid_org_prefix',count(*) filter(where (x->>'invalid_org_prefix')::boolean),
+  'shared_or_conflicting',count(*) filter(where (x->>'shared_or_conflicting')::boolean),
+  'eligible_paths',count(*) filter(where x->>'disposition'='eligible'),
+  'manual_review_paths',count(*) filter(where x->>'disposition'='manual_review'),
+  'missing_registration',count(*) filter(where (x->>'missing_registration')::boolean),
+  'deletion_in_progress',count(*) filter(where (x->>'deletion_in_progress')::boolean),
+  'submitted_line_batches',(v_media_plan->>'submitted_line_batches')::bigint,
+  'scope_fingerprint',md5(v_media_plan::text))
+ into v_media from jsonb_array_elements(v_media_plan->'paths') x;
 
  -- Fingerprint only the supported field-row identities; it is a stale-plan
  -- detector, not an authorization credential or full deletion plan.

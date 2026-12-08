@@ -49,6 +49,32 @@ do $$ begin
  begin perform public.get_site_purge_inventory('c2190000-0000-4000-8000-000000000001'); raise exception 'worker saw sensitive inventory'; exception when insufficient_privilege then null; end;
 end $$;
 reset role;
+select set_config('request.jwt.claim.sub','b2190000-0000-4000-8000-000000000001',true);
+do $media_test$
+declare p jsonb; v jsonb; v2 jsonb; sid uuid:='c2190000-0000-4000-8000-000000000001';
+begin
+ if has_function_privilege('authenticated','private.site_purge_media_plan(uuid)','execute')
+ or has_function_privilege('anon','private.site_purge_media_plan(uuid)','execute')
+ or has_function_privilege('service_role','private.site_purge_media_plan(uuid)','execute') then raise exception 'private media paths exposed'; end if;
+ p:=private.site_purge_media_plan(sid);
+ if p->'paths'->0->>'disposition' is distinct from 'preserve_shared' then raise exception 'shared media not preserved'; end if;
+ v:=public.get_site_purge_inventory(sid);
+ if v::text like '%/photo.jpg%' then raise exception 'public inventory exposed a storage path'; end if;
+ -- Remove the cross-site reference in this rolled-back fixture only.
+ update public.expense_reports set receipt_photo_path=null where id='d2190000-0000-4000-8000-000000000002';
+ p:=private.site_purge_media_plan(sid);
+ if p->'paths'->0->>'disposition' is distinct from 'eligible' then raise exception 'exclusive registered media not eligible'; end if;
+ v:=public.get_site_purge_inventory(sid);
+ -- A changed deletion intent must invalidate a same-count preview.
+ update public.photo_uploads set deletion_requested_at=now(),deletion_requested_by=auth.uid() where id='e2190000-0000-4000-8000-000000000001';
+ v2:=public.get_site_purge_inventory(sid);
+ if v2->'known_attachment_inventory'->>'known_distinct_paths' is distinct from v->'known_attachment_inventory'->>'known_distinct_paths'
+ or v2->'known_attachment_inventory'->>'scope_fingerprint' is not distinct from v->'known_attachment_inventory'->>'scope_fingerprint'
+ or v2->'known_attachment_inventory'->>'manual_review_paths' is distinct from '1' then raise exception 'same-count media identity change missed'; end if;
+ begin perform private.purge_site_field_only_atomic(sid,'CI site A',v); raise exception 'stale media plan accepted';
+ exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
+ if not exists(select 1 from storage.objects where bucket_id='site-photos' and name='a2190000-0000-4000-8000-000000000001/b2190000-0000-4000-8000-000000000003/photo.jpg') then raise exception 'inventory touched storage'; end if;
+end $media_test$;
 do $$ begin
  if (select count(*) from public.sites where organization_id='a2190000-0000-4000-8000-000000000001')<>2 or (select count(*) from public.expense_reports where organization_id='a2190000-0000-4000-8000-000000000001')<>2 then raise exception 'inventory mutated data'; end if;
 end $$;
