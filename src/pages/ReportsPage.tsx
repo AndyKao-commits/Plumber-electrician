@@ -26,10 +26,10 @@ export function ReportsPage() {
 
   const deleting = useRef(false)
   const [deleteError, setDeleteError] = useState('')
-  const [deleted, setDeleted] = useState<{ siteId: string; photoPreserved: boolean } | null>(null)
+  const [deleted, setDeleted] = useState<{ siteId: string; photoPreserved: boolean; photoCleanupPending: boolean } | null>(null)
   const submitting = useRef(false)
 
-  async function onDelete(reportId: string, siteName?: string | null) {
+  async function onDelete(reportId: string, siteName?: string | null, withPhoto = false) {
     if (!isBossLike(user) || deleting.current || submitting.current) return
     deleting.current = true
     setDeleteError('')
@@ -37,13 +37,14 @@ export function ReportsPage() {
     try {
       const result = await deleteReport({
         reportId,
+        withPhoto,
         confirm: hasPhoto => window.confirm(
           `確定永久刪除「${siteName || '工地'}」的這筆施工回報？` +
-          (hasPhoto ? '\n附加照片會保留在工地照片，需另外確認刪除。' : '') +
+          (withPhoto ? '\n同時永久刪除這筆回報的專屬施工照片；共用或不符合條件的照片會拒絕整筆操作。' : hasPhoto ? '\n附加照片會保留在工地照片。' : '') +
           '\n此操作無法復原。',
         ),
       })
-      if (result) setDeleted({ siteId: result.siteId, photoPreserved: result.photoPreserved })
+      if (result) setDeleted({ siteId: result.siteId, photoPreserved: result.photoPreserved, photoCleanupPending: result.photoCleanupPending })
     } catch (e) {
       setDeleteError(toUserMessage(e, '施工回報刪除未確認，請重新整理後核對'))
     } finally {
@@ -157,6 +158,7 @@ export function ReportsPage() {
         {deleted ? (
           <div role="status" className="panel stack">
             <strong>施工回報已刪除</strong>
+            {deleted.photoCleanupPending ? <p role="alert">回報已刪除，照片清除尚未確認；請至工地照片人工核對，不會自動補送。</p> : null}
             {deleted.photoPreserved ? (
               <Link to={`/photos?siteId=${encodeURIComponent(deleted.siteId)}`}>查看工地照片並確認是否需要清除</Link>
             ) : null}
@@ -187,10 +189,18 @@ export function ReportsPage() {
             </p>
             {report.body ? <p style={{ margin: 0 }}>{report.body}</p> : null}
             {isBossLike(user) ? (
-              <button type="button" className="btn btn-danger" disabled={isDeleting || isCreating}
-                onClick={() => void onDelete(report.id, report.siteName)}>
-                {isDeleting ? '處理中…' : '刪除回報'}
-              </button>
+              <div className="stack">
+                <button type="button" className="btn btn-danger" disabled={isDeleting || isCreating}
+                  onClick={() => void onDelete(report.id, report.siteName)}>
+                  {isDeleting ? '處理中…' : '刪除回報'}
+                </button>
+                {report.photoUploadId ? (
+                  <button type="button" className="btn btn-danger" disabled={isDeleting || isCreating}
+                    onClick={() => void onDelete(report.id, report.siteName, true)}>
+                    刪除回報及專屬照片
+                  </button>
+                ) : null}
+              </div>
             ) : null}
             {report.photoPreviewUrl ? (
               <img
