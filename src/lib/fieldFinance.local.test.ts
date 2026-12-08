@@ -127,6 +127,9 @@ describe('V1.0 field finance local', () => {
     const settled = localDb.batchSettleEmployeeAdvances(b, {
       advanceIds: [adv.id],
     })
+    expect(settled.expense.siteId).toBe(site.id)
+    expect(settled.expense.amount).toBe(300)
+    expect(settled.expense.status).toBe('confirmed')
     localDb.cancelEmployeeAdvance(b, { id: adv.id })
     expect(
       localDb.listEmployeeAdvances().find((a) => a.id === adv.id)?.status,

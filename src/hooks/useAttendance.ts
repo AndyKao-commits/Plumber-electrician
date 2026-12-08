@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { hasPermission, PERMISSIONS } from '@/domain/permissions'
+import { canSelfApprove, hasPermission, PERMISSIONS } from '@/domain/permissions'
 import { permissionRoleOf } from '@/domain/roleGroups'
 import type { AttendanceCorrection, AttendanceRecord, JobType } from '@/domain/types'
 import { isFormalMode } from '@/lib/dataMode'
@@ -126,10 +126,7 @@ export function useAttendance(userId: string | undefined) {
             (c) =>
               c.status === 'pending' &&
               (c.userId !== user.id ||
-                hasPermission(
-                  permissionRoleOf(user),
-                  PERMISSIONS.PURCHASE_SELF_APPROVE,
-                )),
+                canSelfApprove(permissionRoleOf(user))),
           )
           .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       } catch (e) {

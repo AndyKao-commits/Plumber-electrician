@@ -2596,15 +2596,14 @@ export const localDb = {
       (a) => input.advanceIds.includes(a.id) && a.status === 'open',
     )
     if (selected.length === 0) throw new Error('沒有可核銷的代墊')
-    const total = selected.reduce((s, a) => s + a.amount, 0)
-    const names = [...new Set(selected.map((a) => a.employeeName))].join('、')
+    const advance = selected[0]
     const expense = this.createExpenseReport(actor, {
-      misc: true,
-      item: buildSettleExpenseItem(selected.length),
-      amount: total,
-      note:
-        input.note?.trim() ||
-        `核銷 ${selected.length} 筆代墊（${names}）`,
+      siteId: advance.siteId,
+      misc: !advance.siteId,
+      locationText: advance.locationText,
+      item: buildSettleExpenseItem(1),
+      amount: advance.amount,
+      note: input.note?.trim() || `核銷代墊（${advance.employeeName}）`,
     })
     // Force confirmed for settle even if threshold would leave pending
     const expenses = read(KEYS.expenseReports, emptyExpenseReports)
@@ -2615,8 +2614,7 @@ export const localDb = {
         status: 'confirmed',
         reviewedBy: actor.id,
         reviewedAt: new Date().toISOString(),
-        reviewNote: '代墊批量核銷',
-        siteName: '代墊核銷',
+        reviewNote: '代墊核銷',
       }
       write(KEYS.expenseReports, expenses)
     }
