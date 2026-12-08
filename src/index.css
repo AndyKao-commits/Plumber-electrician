@@ -250,7 +250,7 @@ button {
 }
 
 .btn-primary,
-.btn-steel {
+.btn-steel[type='submit'] {
   background: var(--color-primary);
   color: var(--color-primary-ink);
   border-color: var(--color-primary);
@@ -258,8 +258,19 @@ button {
 }
 
 .btn-primary:hover,
-.btn-steel:hover {
+.btn-steel[type='submit']:hover {
   background: color-mix(in srgb, black 10%, var(--color-primary));
+}
+
+.btn-steel {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  box-shadow: none;
+}
+
+.btn-steel:hover {
+  background: color-mix(in srgb, black 10%, var(--color-surface));
 }
 
 .btn-ghost {
