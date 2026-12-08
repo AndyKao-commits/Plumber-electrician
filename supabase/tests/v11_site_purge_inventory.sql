@@ -121,6 +121,7 @@ insert into public.attendance_corrections(id,organization_id,user_id,attendance_
  ('b2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','a2250000-0000-4000-8000-000000000001','2026-12-01 08:00+08','2026-12-01 17:00+08','c2200000-0000-4000-8000-000000000001','CI correction');
 insert into public.salary_entries(id,organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,site_id,created_by) values
  ('c2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI worker',2026,12,'2026-12-01','case_bonus',100,'CI site salary','confirmed','c2200000-0000-4000-8000-000000000001',auth.uid());
+update public.salary_entries set source='attendance_daily',attendance_date='2026-12-01',day_fraction=1 where id='c2250000-0000-4000-8000-000000000001';
 select public.confirm_salary_statement('b2200000-0000-4000-8000-000000000002',2026,12);
 
 -- Force a late site-delete failure after all children were deleted, then
@@ -183,18 +184,20 @@ begin
  or exists(select 1 from public.cash_receipt_reports where id='e2220000-0000-4000-8000-000000000001')
  or exists(select 1 from public.employee_advances where id='f2220000-0000-4000-8000-000000000001')
  then raise exception 'draft finance rows survived'; end if;
- if exists(select 1 from public.attendance where id='a2250000-0000-4000-8000-000000000001')
- or exists(select 1 from public.attendance_corrections where id='b2250000-0000-4000-8000-000000000001')
- or exists(select 1 from public.salary_entries where id='c2250000-0000-4000-8000-000000000001')
- or exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002' and version=1) then raise exception 'exclusive attendance or salary survived'; end if;
+ if not exists(select 1 from public.attendance where id='a2250000-0000-4000-8000-000000000001' and site_id is null and clock_in_at='2026-12-01 08:00+08' and clock_out_at='2026-12-01 17:00+08' and status='clocked_out')
+ or not exists(select 1 from public.attendance_corrections where id='b2250000-0000-4000-8000-000000000001' and attendance_id='a2250000-0000-4000-8000-000000000001' and proposed_site_id is null and status='pending' and proposed_clock_in_at='2026-12-01 08:00+08' and proposed_clock_out_at='2026-12-01 17:00+08')
+ or not exists(select 1 from public.salary_entries where id='c2250000-0000-4000-8000-000000000001' and site_id is null and amount=100 and status='confirmed' and source='attendance_daily' and day_fraction=1)
+ or not exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002' and version=1 and jsonb_array_length(entries)=1 and (entries->0->>'amount')::numeric=100) then raise exception 'person-level attendance or salary lost'; end if;
  if not exists(select 1 from public.attendance where id='a2250000-0000-4000-8000-000000000002' and site_id is null and clock_out_at=clock_in_at and status='clocked_out')
  or not exists(select 1 from public.location_checkins where id='d2250000-0000-4000-8000-000000000001' and attendance_id='a2250000-0000-4000-8000-000000000002')
- or exists(select 1 from public.location_checkins where id='d2250000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.location_checkins where id='d2250000-0000-4000-8000-000000000002' and site_id is null and attendance_id='a2250000-0000-4000-8000-000000000002' and label='CI target')
  or not exists(select 1 from public.salary_entries where id='c2250000-0000-4000-8000-000000000002' and amount=300)
  or not exists(select 1 from public.salary_payments where id='e2250000-0000-4000-8000-000000000001' and amount=250)
- or not exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002' and version=2 and site_purged_at is not null
-  and jsonb_array_length(entries)=1 and entries->0->>'id'='c2250000-0000-4000-8000-000000000002'
-  and (entries->0->>'amount')::numeric=300 and jsonb_array_length(payments)=1 and (payments->0->>'amount')::numeric=250)
+ or not exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002' and version=2
+  and jsonb_array_length(entries)=2
+  and exists(select 1 from jsonb_array_elements(entries) x where x->>'id'='c2250000-0000-4000-8000-000000000001' and (x->>'amount')::numeric=100)
+  and exists(select 1 from jsonb_array_elements(entries) x where x->>'id'='c2250000-0000-4000-8000-000000000002' and (x->>'amount')::numeric=300)
+  and jsonb_array_length(payments)=1 and (payments->0->>'amount')::numeric=250)
  then raise exception 'shared attendance or salary changed incorrectly'; end if;
  if not exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.quotations where id='d2210000-0000-4000-8000-000000000002') then raise exception 'unrelated finance lost'; end if;
@@ -632,11 +635,9 @@ begin
  -- Complete the isolated synthetic inbound tuple. Purge may remove the
  -- business record but must not reverse the existing inventory.
  update public.purchases set inbound_at=now() where id='a2340000-0000-4000-8000-000000000001';
+ -- Legacy ERP stock no longer blocks the site purge; do not alter
+ -- its actual balance or ledger. Keep the original location detached.
  update public.stock_balances set qty=1 where id='c2360000-0000-4000-8000-000000000001';
- p:=public.get_site_purge_inventory(sid);
- begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'nonempty stock location deleted';
- exception when raise_exception then if sqlerrm not like '%庫位%' then raise; end if; end;
- update public.stock_balances set qty=0 where id='c2360000-0000-4000-8000-000000000001';
  update public.material_usages set site_id='c2330000-0000-4000-8000-000000000002' where id='a2360000-0000-4000-8000-000000000001';
  p:=public.get_site_purge_inventory(sid);
  begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'shared material usage deleted';
@@ -668,8 +669,8 @@ begin
  or not exists(select 1 from public.temporary_locations where id='c2340000-0000-4000-8000-000000000002')
  or exists(select 1 from public.material_usages where id='a2360000-0000-4000-8000-000000000001')
  or not exists(select 1 from public.material_usages where id='a2360000-0000-4000-8000-000000000002' and total_cost=5)
- or exists(select 1 from public.stock_locations where id='b2360000-0000-4000-8000-000000000001')
- or exists(select 1 from public.stock_balances where id='c2360000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.stock_locations where id='b2360000-0000-4000-8000-000000000001' and site_id is null)
+ or not exists(select 1 from public.stock_balances where id='c2360000-0000-4000-8000-000000000001' and qty=1)
  or not exists(select 1 from public.stock_balances where id='c2360000-0000-4000-8000-000000000002' and qty=10)
  or not exists(select 1 from public.stock_movements where id='d2360000-0000-4000-8000-000000000001' and qty=2)
  or not exists(select 1 from public.materials where id='b2340000-0000-4000-8000-000000000001' and qty=10)

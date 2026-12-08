@@ -72,7 +72,8 @@ export function SitePurgePanel({ actor, siteId, onDeleted }: {
           <span>{row.label}</span><strong>{row.count} 筆</strong>
         </div>)}
         <p>附件 {preview.known_attachment_inventory.known_distinct_paths} 個，其中候選清除 {preview.known_attachment_inventory.eligible_paths} 個、共用或衝突 {preview.known_attachment_inventory.shared_or_conflicting} 個、待核對 {preview.known_attachment_inventory.manual_review_paths} 個、目錄缺失 {preview.known_attachment_inventory.catalog_missing} 個。</p>
-        <p>共用出勤 {preview.attendance_salary_inventory.shared_attendance} 筆、共用或未解析薪資單 {preview.shared_or_unresolved_salary_statements} 份、關聯薪資單 {preview.salary_statements_referencing_site_entries} 份、跨工地帳務關聯 {preview.cross_site_finance_links} 筆、工地通知／待辦 {preview.exact_site_href_notices} 筆、LINE 草稿 {preview.known_site_line_drafts} 筆。</p>
+        <p>出勤、出勤更正及薪資資料完整保留，僅解除工地關聯；關聯薪資單 {preview.salary_statements_referencing_site_entries} 份保留原內容。已停用 ERP 庫位僅解除工地關聯，不需要庫存處理。</p>
+        <p>跨工地帳務關聯 {preview.cross_site_finance_links} 筆、工地通知／待辦 {preview.exact_site_href_notices} 筆、LINE 草稿 {preview.known_site_line_drafts} 筆。</p>
         <p>預覽不是成功保證；資料或權限變更、無法確認的共用關聯及附件異常均可能阻止刪除。實體附件在資料庫提交後確認清除。</p>
         <div className="field">
           <label htmlFor="purge-site-name">再次輸入完整工地名稱以確認</label>

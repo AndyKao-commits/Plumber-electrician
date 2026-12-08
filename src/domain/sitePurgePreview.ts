@@ -54,8 +54,8 @@ export function parseSitePurgePreview(value: unknown, id: string): SitePurgePrev
 }
 
 const labels: Record<string, string> = {
-  attendance:'出勤', attendance_corrections:'出勤更正', salary_entries:'薪資明細',
-  salary_entry_corrections:'薪資更正', location_checkins:'施工地點', site_members:'人員指派',
+  attendance:'出勤（保留）', attendance_corrections:'出勤更正（保留）', salary_entries:'薪資明細（保留）',
+  salary_entry_corrections:'薪資更正（保留）', location_checkins:'施工地點', site_members:'人員指派',
   daily_logs:'施工日誌', daily_log_versions:'日誌版本', construction_reports:'施工回報',
   site_defects:'施工缺失', photo_uploads:'照片紀錄', quotations:'報價', quotation_items:'報價細項',
   quotation_versions:'報價版本', billing_milestones:'請款節點', billing_documents:'請款單',
@@ -67,7 +67,7 @@ const labels: Record<string, string> = {
   repair_cases:'維修案件', repair_assignments:'維修指派', repair_visits:'維修到訪',
   customer_site_links:'客戶工地關聯', emergency_limit_events:'採購額度紀錄', temporary_locations:'暫存地點',
   warranties:'保固', warranty_assessments:'保固評估', complaints:'客訴', related_repair_cases:'相關維修案件',
-  material_usages:'材料使用', stock_locations:'庫存地點', stock_balances:'庫存餘量',
+  material_usages:'材料使用', stock_locations:'歷史 ERP 庫位（解除關聯）', stock_balances:'歷史庫存餘量（保留）',
   stock_reservations:'庫存預留', stock_movements:'庫存流水', material_serials:'材料序號',
 }
 export function sitePurgeImpactLines(preview: SitePurgePreview) {
