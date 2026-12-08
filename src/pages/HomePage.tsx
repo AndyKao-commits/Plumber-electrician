@@ -202,7 +202,7 @@ export function HomePage() {
         </section>
       )}
 
-      <section className="panel stack">
+      {isBoss ? <section className="panel stack">
         <div className="row between">
           <strong>今日待辦</strong>
           <Link to="/todos">全部</Link>
@@ -221,7 +221,7 @@ export function HomePage() {
             </Link>
           ))
         )}
-      </section>
+      </section> : null}
     </div>
   )
 }
