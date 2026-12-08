@@ -427,7 +427,7 @@ export function SiteDetailPage() {
             </div>
           </div>
         ) : null}
-        {canDeleteSite && formal && isBoss && user ? (
+        {canDeleteSite && formal && user ? (
           <SitePurgePanel key={site.id} actor={user} siteId={site.id} onDeleted={message => {
             void queryClient.invalidateQueries()
             navigate('/sites', { replace: true, state: { purgeMessage: message } })

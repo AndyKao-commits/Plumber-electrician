@@ -43,34 +43,34 @@ select set_config('request.jwt.claim.sub','b1500000-0000-4000-8000-000000000002'
 $second
 commit;
 SQL
- local b=$! blocked=false
- for i in $(seq 1 80); do
-  if [[ $(psql -X -Atc "select count(*) from pg_stat_activity where application_name='site_race_b' and wait_event_type='Lock'") == 1 ]]; then blocked=true; break; fi
-  sleep .05
- done
+ local b=$!
  wait "$a" || { cat "$tmp/a"; return 1; }
- if [[ "$expected" == success ]]; then
-  wait "$b" || { cat "$tmp/b"; return 1; }
- else
-  if wait "$b"; then echo 'conflicting deletion succeeded'; return 1; fi
-  grep -Fq "$expected" "$tmp/b" || { cat "$tmp/b"; return 1; }
- fi
- [[ "$blocked" == true ]] || { cat "$tmp/a" "$tmp/b"; echo 'second connection did not wait'; return 1; }
+ if wait "$b"; then echo 'conflicting operation unexpectedly succeeded'; return 1; fi
+ grep -Fq "$expected" "$tmp/b" || { cat "$tmp/b"; return 1; }
 }
 race "select public.review_cash_receipt_atomic('d1500000-0000-4000-8000-000000000001','confirm');" \
- "select public.delete_site_atomic('c1500000-0000-4000-8000-000000000001');" '案件已有已確認或歷史帳務'
-race "select public.delete_site_atomic('c1500000-0000-4000-8000-000000000002');" \
- "select public.review_cash_receipt_atomic('d1500000-0000-4000-8000-000000000002','confirm');" success
+ "select public.delete_site_permanently('c1500000-0000-4000-8000-000000000001','CI receipt-first',public.get_site_purge_inventory('c1500000-0000-4000-8000-000000000001'));" 'could not obtain lock'
+race "select public.delete_site_permanently('c1500000-0000-4000-8000-000000000002','CI delete-first',public.get_site_purge_inventory('c1500000-0000-4000-8000-000000000002'));" \
+ "select public.review_cash_receipt_atomic('d1500000-0000-4000-8000-000000000002','confirm');" '找不到收款'
 race "update public.expense_reports set status='confirmed',reviewed_by=auth.uid(),reviewed_at=now() where id='e1500000-0000-4000-8000-000000000001';" \
- "select public.delete_site_atomic('c1500000-0000-4000-8000-000000000003');" '案件已有已確認或歷史帳務'
+ "select public.delete_site_permanently('c1500000-0000-4000-8000-000000000003','CI expense-first',public.get_site_purge_inventory('c1500000-0000-4000-8000-000000000003'));" 'could not obtain lock'
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
 do $$ begin
  if not exists(select 1 from public.cash_receipt_reports where id='d1500000-0000-4000-8000-000000000001' and status='confirmed' and site_id='c1500000-0000-4000-8000-000000000001' and site_sequence_no=1) then raise exception 'receipt-first state corrupted'; end if;
- if not exists(select 1 from public.sites where id='c1500000-0000-4000-8000-000000000001') then raise exception 'confirmed receipt site deleted'; end if;
- if exists(select 1 from public.sites where id='c1500000-0000-4000-8000-000000000002') then raise exception 'delete-first site survived'; end if;
- if not exists(select 1 from public.cash_receipt_reports where id='d1500000-0000-4000-8000-000000000002' and status='confirmed' and site_id is null and site_sequence_no is null and site_name='CI delete-first（原案件已刪除）' and amount=200) then raise exception 'delete-first receipt snapshot corrupted'; end if;
+ if not exists(select 1 from public.sites where id='c1500000-0000-4000-8000-000000000001') then raise exception 'confirmed receipt site deleted during race'; end if;
+ if exists(select 1 from public.sites where id='c1500000-0000-4000-8000-000000000002') or exists(select 1 from public.cash_receipt_reports where id='d1500000-0000-4000-8000-000000000002') then raise exception 'delete-first data survived'; end if;
  if not exists(select 1 from public.expense_reports where id='e1500000-0000-4000-8000-000000000001' and status='confirmed' and site_id='c1500000-0000-4000-8000-000000000003' and amount=300) then raise exception 'expense-first state corrupted'; end if;
- if not exists(select 1 from public.sites where id='c1500000-0000-4000-8000-000000000003') then raise exception 'confirmed expense site deleted'; end if;
+ if not exists(select 1 from public.sites where id='c1500000-0000-4000-8000-000000000003') then raise exception 'confirmed expense site deleted during race'; end if;
  if (select count(*) from public.audit_logs where organization_id='a1500000-0000-4000-8000-000000000001' and action='site.delete')<>1 then raise exception 'incorrect site delete audit'; end if;
+end $$;
+set role authenticated;
+select set_config('request.jwt.claim.sub','b1500000-0000-4000-8000-000000000001',false);
+select public.delete_site_permanently('c1500000-0000-4000-8000-000000000001','CI receipt-first',public.get_site_purge_inventory('c1500000-0000-4000-8000-000000000001'));
+select public.delete_site_permanently('c1500000-0000-4000-8000-000000000003','CI expense-first',public.get_site_purge_inventory('c1500000-0000-4000-8000-000000000003'));
+reset role;
+do $$ begin
+ if exists(select 1 from public.sites where id in ('c1500000-0000-4000-8000-000000000001','c1500000-0000-4000-8000-000000000003'))
+ or exists(select 1 from public.cash_receipt_reports where id='d1500000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.expense_reports where id='e1500000-0000-4000-8000-000000000001') then raise exception 'fresh confirmed purge failed'; end if;
 end $$;
 SQL

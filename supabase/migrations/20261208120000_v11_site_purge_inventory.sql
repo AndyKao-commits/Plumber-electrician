@@ -118,7 +118,8 @@ declare
 begin
  -- Counts may include sensitive finance and salary information. An individual
  -- site_delete grant alone does not authorize disclosure of those counts.
- if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
+ or not coalesce(public.current_user_feature_enabled('site_delete'),false) then
   raise exception '僅管理員可查閱完整案件關聯' using errcode='42501';
  end if;
  select name into v_name from public.sites where id=p_site_id and organization_id=v_org;
@@ -1088,4 +1089,74 @@ begin
 end $full_purge$;
 revoke all on function public.delete_site_permanently(uuid,text,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.delete_site_permanently(uuid,text,jsonb) to authenticated;
+notify pgrst,'reload schema';
+
+-- Retire the old unlink/soft-delete API. Individual feature grants retain
+-- a confirmed empty-site operation, never the manager's sensitive inventory.
+revoke all on function public.delete_site_atomic(uuid) from public,anon,authenticated,service_role;
+
+create function public.get_empty_site_delete_preview(p_site_id uuid)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog,public,pg_temp as $empty_preview$
+declare v_org uuid:=public.current_user_org_id(); v_site public.sites%rowtype; v_edge record; v_exists boolean;
+begin
+ if auth.uid() is null or v_org is null or coalesce(public.current_user_is_boss_like(),false)
+ or not coalesce(public.current_user_feature_enabled('site_delete'),false)
+ or not exists(select 1 from public.profiles p where p.id=auth.uid() and p.organization_id=v_org and coalesce(p.account_status,'active')='active')
+ then raise exception '無權執行個別工地刪除' using errcode='42501'; end if;
+ select * into v_site from public.sites where id=p_site_id and organization_id=v_org;
+ if not found then raise exception '找不到工地或無權刪除' using errcode='42501'; end if;
+ -- An empty site must not have ANY inbound FK reference, even if an
+ -- installed legacy FK would silently unlink/cascade it. Return no counts.
+ for v_edge in
+  select n.nspname as schema_name,c.relname as table_name,ca.attname as child_col,pa.attname as parent_col,
+    cardinality(k.conkey) as child_keys,cardinality(k.confkey) as parent_keys
+  from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_namespace n on n.oid=c.relnamespace
+  join pg_attribute ca on ca.attrelid=k.conrelid and ca.attnum=k.conkey[1]
+  join pg_attribute pa on pa.attrelid=k.confrelid and pa.attnum=k.confkey[1]
+  where k.contype='f' and k.confrelid='public.sites'::regclass
+ loop
+  if v_edge.schema_name<>'public' or v_edge.child_keys<>1 or v_edge.parent_keys<>1 or v_edge.parent_col<>'id' then
+   raise exception '案件需由管理員確認關聯後刪除' using errcode='42501'; end if;
+  execute format('select exists(select 1 from %I.%I where %I=$1)',v_edge.schema_name,v_edge.table_name,v_edge.child_col) into v_exists using p_site_id;
+  if v_exists then raise exception '案件需由管理員確認關聯後刪除' using errcode='42501'; end if;
+ end loop;
+ if exists(select 1 from public.notices n where n.href='/sites/'||p_site_id::text or n.href like '/sites/'||p_site_id::text||'/%' or n.href like '/sites/'||p_site_id::text||'?%' or n.href like '/sites/'||p_site_id::text||'#%')
+ or exists(select 1 from public.line_flow_drafts d where d.draft_payload->>'siteId'=p_site_id::text)
+ or exists(select 1 from public.attendance_corrections c where c.original_site_id=p_site_id or c.effective_site_id=p_site_id)
+ then raise exception '案件需由管理員確認關聯後刪除' using errcode='42501'; end if;
+ return jsonb_build_object('site_id',p_site_id,'site_name',v_site.name,'limited_scope',true,
+  'site_fingerprint',md5(to_jsonb(v_site)::text),'fk_paths','[]'::jsonb,
+  'known_attachment_inventory',jsonb_build_object('known_distinct_paths',0,'eligible_paths',0,'shared_or_conflicting',0,'manual_review_paths',0,'catalog_missing',0),
+  'attendance_salary_inventory',jsonb_build_object('shared_attendance',0),
+  'shared_or_unresolved_salary_statements',0,'cross_site_finance_links',0,'exact_site_href_notices',0,
+  'known_site_line_drafts',0,'salary_statements_referencing_site_entries',0,'inventory_only',true,'storage_verified',false);
+end $empty_preview$;
+revoke all on function public.get_empty_site_delete_preview(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.get_empty_site_delete_preview(uuid) to authenticated;
+
+create function public.delete_empty_site_confirmed(p_site_id uuid,p_confirm_name text,p_expected_inventory jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $empty_delete$
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); v_name text; v_current jsonb;
+begin
+ if v_actor is null or v_org is null or coalesce(public.current_user_is_boss_like(),false)
+ or not coalesce(public.current_user_feature_enabled('site_delete'),false)
+ then raise exception '無權執行個別工地刪除' using errcode='42501'; end if;
+ select name into v_name from public.profiles where id=v_actor and organization_id=v_org and coalesce(account_status,'active')='active';
+ if not found then raise exception '無權執行個別工地刪除' using errcode='42501'; end if;
+ perform 1 from public.sites where id=p_site_id and organization_id=v_org for update nowait;
+ if not found then raise exception '找不到工地或無權刪除' using errcode='42501'; end if;
+ lock table public.line_event_leases,public.notices,public.line_flow_drafts,public.attendance_corrections in share row exclusive mode nowait;
+ if exists(select 1 from public.line_event_leases l join public.profiles p on p.line_user_id=l.line_user_id where p.organization_id=v_org and l.expires_at>clock_timestamp())
+ then raise exception '團隊 LINE 操作處理中，請完成後重新預覽' using errcode='55P03'; end if;
+ v_current:=public.get_empty_site_delete_preview(p_site_id);
+ if p_confirm_name is distinct from v_current->>'site_name' then raise exception '案件名稱確認不符'; end if;
+ if p_expected_inventory is distinct from v_current then raise exception '案件關聯已變更，請重新預覽'; end if;
+ delete from public.sites where id=p_site_id and organization_id=v_org;
+ if not found then raise exception '案件未確認刪除'; end if;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ values(v_org,'site.delete',v_actor,v_name,'site',p_site_id::text,v_current::text,'ok');
+ return jsonb_build_object('site_id',p_site_id,'storage_pending',0);
+end $empty_delete$;
+revoke all on function public.delete_empty_site_confirmed(uuid,text,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.delete_empty_site_confirmed(uuid,text,jsonb) to authenticated;
 notify pgrst,'reload schema';

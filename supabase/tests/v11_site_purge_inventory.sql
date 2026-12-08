@@ -244,6 +244,14 @@ insert into public.customer_refunds(id,organization_id,quotation_id,payment_id,r
  ('e2240000-0000-4000-8000-000000000003',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','b2240000-0000-4000-8000-000000000001','CI-PURGE-REFUND',10,'cash','CI refund',auth.uid());
 insert into public.customer_credit_notes(id,organization_id,quotation_id,billing_document_id,credit_number,amount,reason,created_by) values
  ('e2240000-0000-4000-8000-000000000004',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','a2240000-0000-4000-8000-000000000001','CI-PURGE-CREDIT',5,'CI credit',auth.uid());
+-- Exercise actual settlement and receipt linkage, not fabricated states.
+insert into public.employee_advances(id,organization_id,employee_id,employee_name,site_id,item,amount,status) values
+ ('f2290000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'CI manager','c2230000-0000-4000-8000-000000000001','CI settled advance',75,'open');
+select public.settle_employee_advances_atomic(array['f2290000-0000-4000-8000-000000000001'::uuid],null);
+insert into public.cash_receipt_reports(id,organization_id,site_id,site_name,amount,status,reported_by,reported_by_name,quotation_id) values
+ ('f2290000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2230000-0000-4000-8000-000000000001','CI formal',100,'pending_confirm',auth.uid(),'CI manager','d2230000-0000-4000-8000-000000000001');
+select public.review_cash_receipt_atomic('f2290000-0000-4000-8000-000000000002','confirm');
+select public.link_receipt_payment('f2290000-0000-4000-8000-000000000002','b2240000-0000-4000-8000-000000000001','cash');
 -- A legacy cross-site credit may exist because its two FKs are independent.
 insert into public.customer_credit_notes(id,organization_id,quotation_id,billing_document_id,credit_number,amount,reason,created_by) values
  ('d2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000002','a2240000-0000-4000-8000-000000000001','CI-CROSS-CREDIT',10,'CI legacy reference',auth.uid());
@@ -293,6 +301,10 @@ begin
  or exists(select 1 from public.billing_documents where id='a2240000-0000-4000-8000-000000000001')
  or exists(select 1 from public.customer_payments where id='b2240000-0000-4000-8000-000000000001')
  or exists(select 1 from public.payment_allocations where id='c2240000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.employee_advances where id='f2290000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.expense_reports where site_id=sid)
+ or exists(select 1 from public.cash_receipt_reports where id='f2290000-0000-4000-8000-000000000002')
+ or exists(select 1 from public.receipt_payment_links where receipt_id='f2290000-0000-4000-8000-000000000002')
  or exists(select 1 from public.customer_advances where id='e2240000-0000-4000-8000-000000000001')
  or exists(select 1 from public.advance_applications where id='e2240000-0000-4000-8000-000000000002')
  or exists(select 1 from public.customer_refunds where id='e2240000-0000-4000-8000-000000000003')

@@ -66,7 +66,7 @@ export function SitePurgePanel({ actor, siteId, onDeleted }: {
         {loading ? '取得預覽中…' : '永久刪除整個案件'}
       </button> : <>
         <strong>永久刪除「{preview.site_name}」</strong>
-        <p>專屬資料永久清除，共用資料保留。此操作無法復原。</p>
+        <p>{preview.limited_scope ? '此授權只允許刪除沒有任何關聯資料的工地。' : '專屬資料永久清除，共用資料保留。'}此操作無法復原。</p>
         <p>以下為各關聯路徑的筆數，可能重複計入，不可加總。</p>
         {sitePurgeImpactLines(preview).map(row => <div className="row between" key={row.key}>
           <span>{row.label}</span><strong>{row.count} 筆</strong>

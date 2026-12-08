@@ -1,6 +1,7 @@
 export type SitePurgePreview = {
   site_id: string
   site_name: string
+  limited_scope?: true
   fk_paths: Array<{ path: string; depth: number; count: number }>
   known_attachment_inventory: {
     known_distinct_paths: number

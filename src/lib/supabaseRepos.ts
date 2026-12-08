@@ -1318,23 +1318,26 @@ export const supabaseRepos = {
 
   async getSitePurgePreview(actor: AppUser, siteId: string, assertConnected: () => void) {
     assertFeature(actor, 'site_delete')
-    if (!isBossLike(actor)) throw new AppError('僅管理員可查閱完整案件刪除預覽')
     const id = requireUuid(siteId, '工地')
     assertConnected()
-    const { data, error } = await sb().rpc('get_site_purge_inventory', { p_site_id: id })
+    const manager = isBossLike(actor)
+    const { data, error } = await sb().rpc(manager ? 'get_site_purge_inventory' : 'get_empty_site_delete_preview', { p_site_id: id })
     if (error) throw new AppError(toUserMessage(error, '無法取得刪除預覽'))
     assertConnected()
-    return parseSitePurgePreview(data, id)
+    const preview = parseSitePurgePreview(data, id)
+    if (Boolean(preview.limited_scope) === manager) throw new AppError('案件刪除預覽權限不一致，請重新整理')
+    return preview
   },
 
   async deleteSitePermanently(actor: AppUser, siteId: string, name: string, preview: SitePurgePreview, assertConnected: () => void) {
     assertFeature(actor, 'site_delete')
-    if (!isBossLike(actor)) throw new AppError('僅管理員可永久刪除整個案件')
     const id = requireUuid(siteId, '工地')
     parseSitePurgePreview(preview, id)
+    const manager = isBossLike(actor)
+    if (Boolean(preview.limited_scope) === manager) throw new AppError('案件刪除預覽權限不一致，請重新整理')
     if (name !== preview.site_name) throw new AppError('工地名稱確認不符')
     assertConnected()
-    const { data, error } = await sb().rpc('delete_site_permanently', {
+    const { data, error } = await sb().rpc(manager ? 'delete_site_permanently' : 'delete_empty_site_confirmed', {
       p_site_id: id, p_confirm_name: name, p_expected_inventory: preview,
     })
     if (error) throw new AppError(toUserMessage(error, '案件刪除未確認，請重新整理並人工核對'))
@@ -1358,10 +1361,8 @@ export const supabaseRepos = {
 
   async deleteSite(actor: AppUser, siteId: string): Promise<void> {
     assertFeature(actor, 'site_delete')
-    const sid = requireUuid(siteId, '工地')
-    const { data, error } = await sb().rpc('delete_site_atomic', { p_site_id: sid })
-    if (error) throw new AppError(toUserMessage(error, '無法刪除案件'))
-    if (data !== sid) throw new AppError('案件未確認刪除，請重新整理確認資料狀態')
+    requireUuid(siteId, '工地')
+    throw new AppError('請先取得新版案件刪除預覽並確認名稱')
   },
 
   async listRoleGroups(actor: AppUser) {

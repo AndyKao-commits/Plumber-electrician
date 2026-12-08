@@ -550,7 +550,7 @@ do $$ begin
  if found then raise exception 'supervisor deleted another uploader photo'; end if;
 end $$;
 
--- Site deletion: only the guarded RPC may delete, and historical rows survive.
+-- Site deletion: confirmed full purge and limited empty-site routes only.
 reset role;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
 insert into public.sites(id,organization_id,name) values
@@ -571,13 +571,13 @@ do $$ begin
  if not exists(select 1 from public.cash_receipt_reports where id='f1100000-0000-4000-8000-000000000012' and site_name='CI receipt snapshot') then raise exception 'rename changed receipt history'; end if;
  if not exists(select 1 from public.quotations where id='d1100000-0000-4000-8000-000000000011' and customer_name='CI old customer' and site_address='CI old address') then raise exception 'rename changed quote snapshot'; end if;
 end $$;
--- Force a late FK failure after the RPC has unlinked finance and soft-deleted quotes.
+-- Unknown FK must reject full purge without touching business data.
 -- The disposable table exists only within this test transaction.
 create table public.ci_site_delete_restrict(site_id uuid references public.sites(id) on delete restrict);
 insert into public.ci_site_delete_restrict values('c1100000-0000-4000-8000-000000000011');
 -- No unauthenticated access or direct table deletion.
 do $$ begin
- if has_function_privilege('anon','public.delete_site_atomic(uuid)','execute') then raise exception 'anonymous delete RPC exposed'; end if;
+ if has_function_privilege('anon','public.delete_site_atomic(uuid)','execute') or has_function_privilege('authenticated','public.delete_site_atomic(uuid)','execute') or has_function_privilege('service_role','public.delete_site_atomic(uuid)','execute') then raise exception 'retired delete RPC exposed'; end if;
  if has_table_privilege('authenticated','public.sites','delete') then raise exception 'direct site delete still granted'; end if;
 end $$;
 set local role authenticated;
@@ -592,31 +592,28 @@ do $$ begin
  exception when insufficient_privilege then null; end;
 end $$;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
-do $$ begin
- begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000013'); raise exception 'cross org deleted';
- exception when raise_exception then if sqlerrm not like '%找不到工地%' then raise; end if; end;
- begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000001'); raise exception 'history deleted';
- exception when raise_exception then if sqlerrm not like '%結案封存%' then raise; end if; end;
- begin
-  perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000011');
-  raise exception 'late FK failure unexpectedly committed';
- exception when foreign_key_violation then null; end;
- if not exists(select 1 from public.sites where id='c1100000-0000-4000-8000-000000000011') then raise exception 'rollback lost site'; end if;
- if not exists(select 1 from public.expense_reports where id='f1100000-0000-4000-8000-000000000011' and site_id='c1100000-0000-4000-8000-000000000011' and site_name='CI original snapshot') then raise exception 'rollback lost expense'; end if;
- if not exists(select 1 from public.cash_receipt_reports where id='f1100000-0000-4000-8000-000000000012' and site_id='c1100000-0000-4000-8000-000000000011' and site_name='CI receipt snapshot') then raise exception 'rollback lost receipt'; end if;
- if not exists(select 1 from public.quotations where id='d1100000-0000-4000-8000-000000000011' and project_id='c1100000-0000-4000-8000-000000000011' and deleted_at is null) then raise exception 'rollback lost quote'; end if;
- if exists(select 1 from public.audit_logs where target_id='c1100000-0000-4000-8000-000000000011' and action='site.delete') then raise exception 'failed deletion audit falsely recorded'; end if;
+do $$ declare sid uuid:='c1100000-0000-4000-8000-000000000011'; p jsonb; begin
+ begin perform public.get_site_purge_inventory('c1100000-0000-4000-8000-000000000013'); raise exception 'cross org preview allowed'; exception when insufficient_privilege then null; end;
+ begin perform public.delete_site_atomic(sid); raise exception 'retired RPC allowed'; exception when insufficient_privilege then null; end;
+ p:=public.get_site_purge_inventory(sid);
+ begin perform public.delete_site_permanently(sid,'CI renamed site',p); raise exception 'unknown FK unexpectedly accepted';
+ exception when raise_exception then if sqlerrm not like '%尚未%' then raise; end if; end;
+ if not exists(select 1 from public.sites where id=sid) then raise exception 'rollback lost site'; end if;
+ if not exists(select 1 from public.expense_reports where id='f1100000-0000-4000-8000-000000000011' and site_id=sid and site_name='CI original snapshot') then raise exception 'rollback lost expense'; end if;
+ if not exists(select 1 from public.cash_receipt_reports where id='f1100000-0000-4000-8000-000000000012' and site_id=sid and site_name='CI receipt snapshot') then raise exception 'rollback lost receipt'; end if;
+ if not exists(select 1 from public.quotations where id='d1100000-0000-4000-8000-000000000011' and project_id=sid and deleted_at is null) then raise exception 'rollback lost quote'; end if;
+ if exists(select 1 from public.audit_logs where target_id=sid::text and action='site.delete') then raise exception 'failed deletion audit falsely recorded'; end if;
 end $$;
 reset role;
 drop table public.ci_site_delete_restrict;
 set local role authenticated;
-do $$ begin
- if public.delete_site_atomic('c1100000-0000-4000-8000-000000000011') is distinct from 'c1100000-0000-4000-8000-000000000011'::uuid then raise exception 'atomic delete failed'; end if;
- if exists(select 1 from public.sites where id='c1100000-0000-4000-8000-000000000011') then raise exception 'site still present'; end if;
- if not exists(select 1 from public.expense_reports where id='f1100000-0000-4000-8000-000000000011' and site_id is null and site_name='CI original snapshot（原案件已刪除）' and amount=50 and status='pending_review') then raise exception 'expense snapshot lost'; end if;
- if not exists(select 1 from public.quotations where id='d1100000-0000-4000-8000-000000000011' and project_id is null and deleted_at is not null and customer_name='CI old customer' and site_address='CI old address') then raise exception 'draft quote lost'; end if;
- if not exists(select 1 from public.cash_receipt_reports where id='f1100000-0000-4000-8000-000000000012' and site_id is null and site_name='CI receipt snapshot（原案件已刪除）' and amount=60 and status='pending_confirm') then raise exception 'receipt snapshot lost'; end if;
- if not exists(select 1 from public.audit_logs where target_id='c1100000-0000-4000-8000-000000000011' and action='site.delete') then raise exception 'delete audit missing'; end if;
+do $$ declare sid uuid:='c1100000-0000-4000-8000-000000000011'; begin
+ if public.delete_site_permanently(sid,'CI renamed site',public.get_site_purge_inventory(sid))->>'site_id' is distinct from sid::text then raise exception 'full delete failed'; end if;
+ if exists(select 1 from public.sites where id=sid)
+ or exists(select 1 from public.expense_reports where id='f1100000-0000-4000-8000-000000000011')
+ or exists(select 1 from public.quotations where id='d1100000-0000-4000-8000-000000000011')
+ or exists(select 1 from public.cash_receipt_reports where id='f1100000-0000-4000-8000-000000000012') then raise exception 'exclusive rows survived'; end if;
+ if not exists(select 1 from public.audit_logs where target_id=sid::text and action='site.delete') then raise exception 'delete audit missing'; end if;
 end $$;
 -- Per-user feature overrides permit empty-site deletion, not finance authority.
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000001',true);
@@ -624,9 +621,11 @@ select public.boss_set_member_access('b1100000-0000-4000-8000-000000000004','師
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000004',true);
 do $$ begin
  if public.current_user_is_boss_like() or not public.current_user_feature_enabled('site_delete') then raise exception 'individual delete authorization mismatch'; end if;
- if public.delete_site_atomic('c1100000-0000-4000-8000-000000000012') is distinct from 'c1100000-0000-4000-8000-000000000012'::uuid then raise exception 'individual delete grant failed'; end if;
- begin perform public.delete_site_atomic('c1100000-0000-4000-8000-000000000013'); raise exception 'individual cross org deletion';
- exception when raise_exception then if sqlerrm not like '%找不到工地%' then raise; end if; end;
+ begin perform public.get_site_purge_inventory('c1100000-0000-4000-8000-000000000012'); raise exception 'individual grant exposed finance'; exception when insufficient_privilege then null; end;
+ begin perform public.get_empty_site_delete_preview('c1100000-0000-4000-8000-000000000001'); raise exception 'individual grant allowed nonempty site'; exception when insufficient_privilege then null; end;
+ begin perform public.get_empty_site_delete_preview('c1100000-0000-4000-8000-000000000013'); raise exception 'individual cross org preview'; exception when insufficient_privilege then null; end;
+ begin perform public.delete_empty_site_confirmed('c1100000-0000-4000-8000-000000000012','wrong',public.get_empty_site_delete_preview('c1100000-0000-4000-8000-000000000012')); raise exception 'wrong name accepted'; exception when raise_exception then if sqlerrm not like '%名稱確認不符%' then raise; end if; end;
+ if public.delete_empty_site_confirmed('c1100000-0000-4000-8000-000000000012','CI empty site',public.get_empty_site_delete_preview('c1100000-0000-4000-8000-000000000012'))->>'site_id' is distinct from 'c1100000-0000-4000-8000-000000000012' then raise exception 'individual delete grant failed'; end if;
 end $$;
 
 -- Photo deletion intent: synthetic catalog rows only; no real Storage API in CI.

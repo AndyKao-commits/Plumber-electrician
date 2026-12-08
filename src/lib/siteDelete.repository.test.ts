@@ -40,27 +40,9 @@ describe('site deletion repository fail-closed checks', () => {
     expect(supabaseRepos.listPhotoUploads).not.toHaveBeenCalled()
   })
 
-  it('uses exactly one atomic RPC and no separate Storage or table writes', async () => {
-    db.rpc.mockResolvedValue({ data: sid, error: null })
-    const remove = vi.spyOn(supabaseRepos, 'deletePhotoUploads')
-    await expect(supabaseRepos.deleteSite(actor, sid)).resolves.toBeUndefined()
-    expect(db.rpc).toHaveBeenCalledTimes(1)
-    expect(db.rpc).toHaveBeenCalledWith('delete_site_atomic', { p_site_id: sid })
-    expect(db.from).not.toHaveBeenCalled()
-    expect(remove).not.toHaveBeenCalled()
-    expect(supabaseRepos.appendAuditLog).not.toHaveBeenCalled()
-  })
-
-  it.each(['案件已有歷史資料，請結案封存', 'column missing in schema cache', 'permission denied'])('does not fall back on RPC failure: %s', async (message) => {
-    db.rpc.mockResolvedValue({ data: null, error: { message } })
-    await expect(supabaseRepos.deleteSite(actor, sid)).rejects.toThrow()
-    expect(db.rpc).toHaveBeenCalledTimes(1)
-    expect(db.from).not.toHaveBeenCalled()
-  })
-
-  it('does not report success when RPC returns no deleted site ID', async () => {
-    db.rpc.mockResolvedValue({ data: null, error: null })
-    await expect(supabaseRepos.deleteSite(actor, sid)).rejects.toThrow(/未確認刪除/)
+  it('retired unconfirmed deletion never calls a legacy RPC', async () => {
+    await expect(supabaseRepos.deleteSite(actor, sid)).rejects.toThrow(/新版案件刪除預覽/)
+    expect(db.rpc).not.toHaveBeenCalled()
     expect(db.from).not.toHaveBeenCalled()
   })
 })
