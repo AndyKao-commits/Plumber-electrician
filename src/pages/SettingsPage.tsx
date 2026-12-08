@@ -72,9 +72,6 @@ export function SettingsPage() {
     setSaved(false)
     await updateSettings({
       reportReviewThresholdNtd: Number(reportThreshold),
-      emergencySingleLimitNtd: settings.emergencySingleLimitNtd,
-      emergencyDailyLimitNtd: settings.emergencyDailyLimitNtd,
-      dailyPurchaseLimitNtd: settings.dailyPurchaseLimitNtd,
     })
     setSaved(true)
   }
@@ -266,7 +263,7 @@ export function SettingsPage() {
             required
           />
           <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            未達門檻自動確認；達門檻以上進待審核。
+            一般非代墊支出未達門檻自動確認；達門檻以上進待審核。所有師傅代墊均須由管理員手動核銷。
           </p>
         </div>
         <button className="btn btn-steel" type="submit" disabled={isUpdating}>

@@ -4790,7 +4790,7 @@ export const supabaseRepos = {
     const { data, error } = await sb()
       .from('org_spend_settings')
       .select(
-        'organization_id, report_review_threshold_ntd, emergency_single_limit_ntd, emergency_daily_limit_ntd, daily_purchase_limit_ntd, updated_at, updated_by',
+        'organization_id, report_review_threshold_ntd, updated_at, updated_by',
       )
       .eq('organization_id', actor.organizationId)
       .maybeSingle()
@@ -4803,9 +4803,6 @@ export const supabaseRepos = {
     return {
       organizationId: String(data.organization_id),
       reportReviewThresholdNtd: Number(data.report_review_threshold_ntd),
-      emergencySingleLimitNtd: Number(data.emergency_single_limit_ntd),
-      emergencyDailyLimitNtd: Number(data.emergency_daily_limit_ntd),
-      dailyPurchaseLimitNtd: Number(data.daily_purchase_limit_ntd),
       updatedAt: String(data.updated_at),
       updatedBy: (data.updated_by as string | null) ?? null,
     }
@@ -4815,9 +4812,6 @@ export const supabaseRepos = {
     actor: AppUser,
     input: {
       reportReviewThresholdNtd: number
-      emergencySingleLimitNtd: number
-      emergencyDailyLimitNtd: number
-      dailyPurchaseLimitNtd: number
     },
   ): Promise<OrgSpendSettings> {
     if (!isBossLike(actor)) {
@@ -4827,9 +4821,6 @@ export const supabaseRepos = {
     const payload = {
       organization_id: actor.organizationId,
       report_review_threshold_ntd: next.reportReviewThresholdNtd,
-      emergency_single_limit_ntd: next.emergencySingleLimitNtd,
-      emergency_daily_limit_ntd: next.emergencyDailyLimitNtd,
-      daily_purchase_limit_ntd: next.dailyPurchaseLimitNtd,
       updated_at: new Date().toISOString(),
       updated_by: actor.id,
     }
@@ -4837,16 +4828,13 @@ export const supabaseRepos = {
       .from('org_spend_settings')
       .upsert(payload, { onConflict: 'organization_id' })
       .select(
-        'organization_id, report_review_threshold_ntd, emergency_single_limit_ntd, emergency_daily_limit_ntd, daily_purchase_limit_ntd, updated_at, updated_by',
+        'organization_id, report_review_threshold_ntd, updated_at, updated_by',
       )
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法儲存額度設定'))
     const row: OrgSpendSettings = {
       organizationId: String(data.organization_id),
       reportReviewThresholdNtd: Number(data.report_review_threshold_ntd),
-      emergencySingleLimitNtd: Number(data.emergency_single_limit_ntd),
-      emergencyDailyLimitNtd: Number(data.emergency_daily_limit_ntd),
-      dailyPurchaseLimitNtd: Number(data.daily_purchase_limit_ntd),
       updatedAt: String(data.updated_at),
       updatedBy: (data.updated_by as string | null) ?? null,
     }

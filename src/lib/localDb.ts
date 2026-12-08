@@ -3142,9 +3142,6 @@ getOrgSpendSettings(): OrgSpendSettings {
     actor: { id: string; role: AppUser['role'] },
     input: {
       reportReviewThresholdNtd: number
-      emergencySingleLimitNtd: number
-      emergencyDailyLimitNtd: number
-      dailyPurchaseLimitNtd: number
     },
   ): OrgSpendSettings {
     if (!isBossLike(actor)) throw new Error('僅老闆可設定額度')

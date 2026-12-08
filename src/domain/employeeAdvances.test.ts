@@ -19,7 +19,10 @@ describe('employeeAdvances', () => {
     ).toThrow(/老闆/)
     expect(() =>
       assertCanSettleAdvances({ actorRole: 'boss', selectedIds: [] }),
-    ).toThrow(/至少選/)
+    ).toThrow(/逐筆/)
+    expect(() =>
+      assertCanSettleAdvances({ actorRole: 'boss', selectedIds: ['a', 'b'] }),
+    ).toThrow(/逐筆/)
     expect(() =>
       assertCanSettleAdvances({ actorRole: 'boss', selectedIds: ['a'] }),
     ).not.toThrow()

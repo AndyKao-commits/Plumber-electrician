@@ -138,30 +138,20 @@ describe('V1.0 field finance local', () => {
     ).toBe('cancelled')
   })
 
-  it('boss can set daily purchase and emergency limits', () => {
+  it('boss can set ordinary expense review threshold', () => {
     const b = boss()
     const before = localDb.getOrgSpendSettings()
     const next = localDb.updateOrgSpendSettings(b, {
       reportReviewThresholdNtd: 2500,
-      emergencySingleLimitNtd: 4000,
-      emergencyDailyLimitNtd: 8000,
-      dailyPurchaseLimitNtd: 15000,
     })
     expect(next.reportReviewThresholdNtd).toBe(2500)
-    expect(next.dailyPurchaseLimitNtd).toBe(15000)
     expect(() =>
       localDb.updateOrgSpendSettings(worker(), {
         reportReviewThresholdNtd: 1000,
-        emergencySingleLimitNtd: 4000,
-        emergencyDailyLimitNtd: 8000,
-        dailyPurchaseLimitNtd: 0,
       }),
     ).toThrow(/僅老闆/)
     localDb.updateOrgSpendSettings(b, {
       reportReviewThresholdNtd: before.reportReviewThresholdNtd,
-      emergencySingleLimitNtd: before.emergencySingleLimitNtd,
-      emergencyDailyLimitNtd: before.emergencyDailyLimitNtd,
-      dailyPurchaseLimitNtd: before.dailyPurchaseLimitNtd,
     })
   })
 })

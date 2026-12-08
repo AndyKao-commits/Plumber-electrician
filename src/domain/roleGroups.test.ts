@@ -32,12 +32,12 @@ describe('roleGroups', () => {
     expect(permissionRoleOf(delegate)).toBe('boss')
   })
 
-  it('admin template can approve purchases without finance.read', () => {
+  it('admin template can publish quotes without finance.read', () => {
     const role = permissionRoleOf({
       role: 'employee',
       accessTemplate: 'admin',
     })
-    expect(hasPermission(role, PERMISSIONS.PURCHASE_APPROVE)).toBe(true)
+    expect(hasPermission(role, PERMISSIONS.QUOTE_PUBLISH)).toBe(true)
     expect(hasPermission(role, PERMISSIONS.FINANCE_READ)).toBe(false)
   })
 })

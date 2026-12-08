@@ -328,8 +328,16 @@ do $$ begin
 end $$;
 select set_config('request.jwt.claim.sub','b1100000-0000-4000-8000-000000000002',true);
 do $$ declare ids uuid[]; e1 uuid; e2 uuid; begin
- ids:=public.settle_employee_advances_atomic(array['f1200000-0000-4000-8000-000000000001'::uuid,'f1200000-0000-4000-8000-000000000002'::uuid]);
- if cardinality(ids)<>2 then raise exception 'two settlement expenses required'; end if;
+ begin
+  perform public.settle_employee_advances_atomic(array['f1200000-0000-4000-8000-000000000001'::uuid,'f1200000-0000-4000-8000-000000000002'::uuid]);
+  raise exception 'multi settlement allowed';
+ exception when raise_exception then if sqlerrm not like '%請逐筆核銷代墊%' then raise; end if; end;
+ if (select count(*) from public.employee_advances where id in ('f1200000-0000-4000-8000-000000000001','f1200000-0000-4000-8000-000000000002') and status='open')<>2 then raise exception 'multi request changed advances'; end if;
+ ids:=public.settle_employee_advances_atomic(array['f1200000-0000-4000-8000-000000000001'::uuid]);
+ if cardinality(ids)<>1 then raise exception 'single settlement expense required'; end if;
+ if (select status from public.employee_advances where id='f1200000-0000-4000-8000-000000000002')<>'open' then raise exception 'unselected advance was settled'; end if;
+ ids:=public.settle_employee_advances_atomic(array['f1200000-0000-4000-8000-000000000002'::uuid]);
+ if cardinality(ids)<>1 then raise exception 'second settlement expense required'; end if;
  select expense_report_id into e1 from public.employee_advances where id='f1200000-0000-4000-8000-000000000001';
  select expense_report_id into e2 from public.employee_advances where id='f1200000-0000-4000-8000-000000000002';
  if e1 is null or e2 is null or e1=e2 then raise exception 'independent links missing'; end if;

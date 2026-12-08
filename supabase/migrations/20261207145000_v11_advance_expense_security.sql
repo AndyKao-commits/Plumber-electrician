@@ -13,7 +13,7 @@ begin
   if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then
     raise exception '僅管理員可核銷代墊';
   end if;
-  if coalesce(cardinality(p_ids),0)=0 or array_position(p_ids,null) is not null then raise exception '請至少選一筆有效代墊'; end if;
+  if coalesce(cardinality(p_ids),0)<>1 or array_position(p_ids,null) is not null then raise exception '請逐筆核銷代墊'; end if;
   select name into v_name from public.profiles where id=v_actor and organization_id=v_org;
   if v_name is null then raise exception '找不到管理員資料'; end if;
   -- Lock in deterministic order, validate the entire requested set before inserting.
@@ -142,10 +142,7 @@ returns trigger language plpgsql set search_path=public,pg_temp as $$
 begin
  if auth.uid() is not null and not coalesce(public.current_user_is_boss_like(),false) then
    if new.organization_id is distinct from public.current_user_org_id()
-      or new.report_review_threshold_ntd is distinct from 3000::numeric
-      or new.emergency_single_limit_ntd is distinct from 5000::numeric
-      or new.emergency_daily_limit_ntd is distinct from 10000::numeric
-      or new.daily_purchase_limit_ntd is distinct from 0::numeric then
+      or new.report_review_threshold_ntd is distinct from 3000::numeric then
      raise exception '無權設定組織審核門檻';
    end if;
  end if;
@@ -155,4 +152,13 @@ revoke all on function public.guard_org_spend_settings_insert() from public,anon
 drop trigger if exists trg_guard_org_spend_settings_insert on public.org_spend_settings;
 create trigger trg_guard_org_spend_settings_insert before insert on public.org_spend_settings
 for each row execute function public.guard_org_spend_settings_insert();
+notify pgrst,'reload schema';
+
+-- Retire purchase-limit columns; ordinary expense review remains independent.
+alter table public.org_spend_settings
+ drop column if exists emergency_single_limit_ntd,
+ drop column if exists emergency_daily_limit_ntd,
+ drop column if exists daily_purchase_limit_ntd;
+comment on table public.org_spend_settings is 'Field expense review settings; employee advances are manually settled.';
+comment on column public.org_spend_settings.report_review_threshold_ntd is 'Ordinary expense review threshold; not an advance settlement rule.';
 notify pgrst,'reload schema';

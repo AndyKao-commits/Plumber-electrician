@@ -339,9 +339,7 @@ export function ExpensesPage() {
   }
 
   function toggleAdvance(id: string) {
-    setSelectedAdvanceIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    )
+    setSelectedAdvanceIds((prev) => prev.includes(id) ? [] : [id])
   }
 
   async function openReceiptSignature(receipt: typeof receipts[number]) {
@@ -766,7 +764,7 @@ export function ExpensesPage() {
             {isBoss && openAdvances.length > 0 ? (
               <div className="stack" style={{ gap: 8 }}>
                 <p style={{ margin: 0 }}>
-                  已選 {selectedAdvanceIds.length} 筆 · 合計 NT$
+                  本次核銷 {selectedAdvanceIds.length} 筆 · NT$
                   {selectedTotal.toLocaleString()}
                 </p>
                 <div className="field">
@@ -786,21 +784,24 @@ export function ExpensesPage() {
                   type="button"
                   className="btn btn-steel"
                   disabled={
-                    isSettlingAdvances || selectedAdvanceIds.length === 0
+                    isSettlingAdvances || selectedAdvanceIds.length !== 1
                   }
-                  onClick={() =>
+                  onClick={() => {
+                    const advance = openAdvances.find(a => a.id === selectedAdvanceIds[0])
+                    if (!advance || selectedAdvanceIds.length !== 1) return
+                    if (!window.confirm(`確認已歸還 ${advance.employeeName} NT$${advance.amount.toLocaleString()}，並核銷「${advance.item}」？`)) return
                     void settleAdvances({
-                      advanceIds: selectedAdvanceIds,
+                      advanceIds: [advance.id],
                       note: settleNote || null,
                     }).then(() => {
                       setSelectedAdvanceIds([])
                       setSettleNote('')
-                    })
-                  }
+                    }).catch(() => {})
+                  }}
                 >
                   {isSettlingAdvances
                     ? '核銷中…'
-                    : `核銷選取（轉成支出 NT$${selectedTotal.toLocaleString()}）`}
+                    : `確認已還款並核銷 NT$${selectedTotal.toLocaleString()}`}
                 </button>
               </div>
             ) : null}
@@ -814,7 +815,9 @@ export function ExpensesPage() {
                         style={{ gap: 8, alignItems: 'center' }}
                       >
                         <input
-                          type="checkbox"
+                          type="radio"
+                          name="advance-to-settle"
+                          disabled={isSettlingAdvances}
                           checked={selectedAdvanceIds.includes(a.id)}
                           onChange={() => toggleAdvance(a.id)}
                         />

@@ -1,39 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import {
-  assertSpendSettingsInput,
-  assertWithinDailyPurchaseLimit,
-  requiresBossReview,
-} from './orgSpendSettings'
+import { assertSpendSettingsInput, defaultOrgSpendSettings, requiresBossReview } from './orgSpendSettings'
 
-describe('org spend settings', () => {
-  it('validates limits and review threshold', () => {
-    expect(
-      assertSpendSettingsInput({
-        reportReviewThresholdNtd: 3000,
-        emergencySingleLimitNtd: 5000,
-        emergencyDailyLimitNtd: 10000,
-        dailyPurchaseLimitNtd: 0,
-      }).emergencySingleLimitNtd,
-    ).toBe(5000)
-    expect(() =>
-      assertSpendSettingsInput({
-        reportReviewThresholdNtd: 3000,
-        emergencySingleLimitNtd: 8000,
-        emergencyDailyLimitNtd: 5000,
-        dailyPurchaseLimitNtd: 0,
-      }),
-    ).toThrow(/每日上限不可小於單次/)
+describe('field expense review settings', () => {
+  it('retains only the active expense review threshold', () => {
+    expect(defaultOrgSpendSettings().reportReviewThresholdNtd).toBe(3000)
+    expect(assertSpendSettingsInput({reportReviewThresholdNtd:2500})).toEqual({reportReviewThresholdNtd:2500})
+    for (const amount of [-1, NaN, Infinity]) expect(() => assertSpendSettingsInput({reportReviewThresholdNtd:amount})).toThrow()
   })
-
-  it('review threshold and daily purchase cap', () => {
-    expect(requiresBossReview(3000, 3000)).toBe(true)
-    expect(requiresBossReview(2999, 3000)).toBe(false)
-    expect(() =>
-      assertWithinDailyPurchaseLimit({
-        usedTodayNtd: 28000,
-        nextAmount: 3000,
-        dailyPurchaseLimitNtd: 30000,
-      }),
-    ).toThrow(/每日採購上限/)
+  it('uses the existing threshold for ordinary non-advance expenses', () => {
+    expect(requiresBossReview(3000,3000)).toBe(true)
+    expect(requiresBossReview(2999,3000)).toBe(false)
   })
 })
