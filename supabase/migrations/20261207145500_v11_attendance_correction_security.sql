@@ -15,10 +15,12 @@ begin
  return new;
 end $guard$;
 revoke all on function public.guard_attendance_correction_operation() from public,anon,authenticated;
+drop trigger if exists trg_guard_attendance_correction_operation on public.attendance_corrections;
 create trigger trg_guard_attendance_correction_operation before update on public.attendance_corrections
 for each row execute function public.guard_attendance_correction_operation();
 
 -- Enforce own pending submissions even if another permissive policy exists.
+drop policy if exists attendance_corrections_pending_insert_guard on public.attendance_corrections;
 create policy attendance_corrections_pending_insert_guard on public.attendance_corrections
 as restrictive for insert to authenticated with check (
  organization_id=public.current_user_org_id() and user_id=auth.uid() and status='pending'

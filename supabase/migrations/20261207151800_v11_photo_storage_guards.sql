@@ -67,12 +67,16 @@ grant execute on function public.photo_path_allowed(text,boolean) to authenticat
 update public.photo_uploads p set source='app-receipt'
 where p.source is distinct from 'app-receipt' and public.photo_path_is_finance(p.storage_path);
 
+drop policy if exists photo_uploads_read_guard on public.photo_uploads;
 create policy photo_uploads_read_guard on public.photo_uploads as restrictive for select to authenticated
 using (public.photo_path_allowed(storage_path,false));
+drop policy if exists photo_uploads_update_guard on public.photo_uploads;
 create policy photo_uploads_update_guard on public.photo_uploads as restrictive for update to authenticated
 using (public.photo_path_allowed(storage_path,true) and source is distinct from 'app-receipt') with check (public.photo_path_allowed(storage_path,true) and source is distinct from 'app-receipt');
+drop policy if exists photo_uploads_delete_guard on public.photo_uploads;
 create policy photo_uploads_delete_guard on public.photo_uploads as restrictive for delete to authenticated
 using (public.photo_path_allowed(storage_path,true));
+drop policy if exists photo_uploads_insert_guard on public.photo_uploads;
 create policy photo_uploads_insert_guard on public.photo_uploads as restrictive for insert to authenticated
 with check (split_part(storage_path,'/',1)=organization_id::text and split_part(storage_path,'/',2)=auth.uid()::text
  and (site_id is null or public.photo_site_allowed(site_id))
@@ -91,16 +95,20 @@ begin
  return new;
 end; $$;
 revoke all on function public.guard_photo_identity() from public,anon,authenticated;
+drop trigger if exists trg_guard_photo_identity on public.photo_uploads;
 create trigger trg_guard_photo_identity before update on public.photo_uploads for each row execute function public.guard_photo_identity();
 
+drop policy if exists site_photos_read_guard on storage.objects;
 create policy site_photos_read_guard on storage.objects as restrictive for select to authenticated
 using (bucket_id<>'site-photos' or public.photo_path_allowed(name,false));
+drop policy if exists site_photos_delete_guard on storage.objects;
 create policy site_photos_delete_guard on storage.objects as restrictive for delete to authenticated
 using (bucket_id<>'site-photos' or public.photo_path_allowed(name,true));
 notify pgrst,'reload schema';
 
 -- All current upload paths create new UUID objects with upsert:false.
 -- Prevent authenticated clients from overwriting, moving or renaming evidence.
+drop policy if exists site_photos_update_guard on storage.objects;
 create policy site_photos_update_guard on storage.objects as restrictive for update to authenticated
 using (bucket_id <> 'site-photos') with check (bucket_id <> 'site-photos');
 notify pgrst,'reload schema';

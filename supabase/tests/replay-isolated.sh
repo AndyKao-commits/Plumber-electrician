@@ -71,6 +71,10 @@ for name in \
   20261201_line_rich_menu_role_routing; do
   run "supabase/migrations/$name.sql"
 done
+# Simulate known PR120 objects before applying V1.1 candidates.
+run supabase/tests/v11_upgrade_legacy_fixture.sql
 # The deployment candidates must all compile and run in order.
 shopt -s nullglob
 for file in supabase/migrations/20261206*.sql supabase/migrations/20261207*.sql supabase/migrations/20261208*.sql; do run "$file"; done
+
+run supabase/tests/v11_upgrade_legacy_verify.sql
