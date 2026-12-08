@@ -37,10 +37,30 @@ export function useReports(siteId?: string) {
     },
   })
 
+  const deleteMutation = useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async (input: {
+      reportId: string
+      confirm: (hasPhoto: boolean) => boolean
+    }) => runOnlineOperation(async assertConnected => {
+      const preview = await supabaseRepos.getConstructionReportDeletePreview(input.reportId, assertConnected)
+      if (!input.confirm(preview.photoPreserved)) return null
+      await supabaseRepos.deleteConstructionReportConfirmed(input.reportId, preview, assertConnected)
+      return preview
+    }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: reportKeys.all })
+      void queryClient.invalidateQueries({ queryKey: ['photos'] })
+    },
+  })
+
   return {
     reports: listQuery.data ?? [],
     isLoading: listQuery.isLoading,
     error: listQuery.error ? new Error(toUserMessage(listQuery.error)) : null,
+    deleteReport: deleteMutation.mutateAsync,
+    isDeleting: deleteMutation.isPending,
     createReport: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     createError: createMutation.error
