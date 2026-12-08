@@ -10,4 +10,4 @@ describe('主要導覽', () => {
     expect(primaryNavigation({ role: 'employee', accessTemplate: 'member', permissionOverrides: { photos: false } }).map(x => x.path)).toEqual(['/', '/expenses', '/more'])
     expect(primaryNavigation({ role: 'employee', accessTemplate: 'owner' }).length).toBe(5)
   })
-}
+})
