@@ -42,7 +42,7 @@ export function MySalaryPage() {
   const [year, setYear] = useState(now.year)
   const [month, setMonth] = useState(now.month)
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
-  const [view, setView] = useState<'home' | 'month'>('home')
+  const [view, setView] = useState<'home' | 'month'>('month')
 
   const { setting, entries, payments, isLoading } = useSalaryPeriod(
     year,
@@ -225,20 +225,20 @@ export function MySalaryPage() {
         <strong>
           {year} 年 {month} 月
         </strong>
-        <div className="grid-2">
-          <div className="site-link">
+        <div className="salary-summary-grid">
+          <div>
             <p>出工天數</p>
             <h3>{summary.workDays}</h3>
           </div>
-          <div className="site-link">
+          <div>
             <p>應領</p>
             <h3>NT${summary.confirmedTotal.toLocaleString()}</h3>
           </div>
-          <div className="site-link">
+          <div>
             <p>實領</p>
             <h3>NT${summary.paidTotal.toLocaleString()}</h3>
           </div>
-          <div className="site-link">
+          <div>
             <p>尚未收到</p>
             <h3>NT${summary.unpaidTotal.toLocaleString()}</h3>
           </div>
@@ -266,11 +266,11 @@ export function MySalaryPage() {
         {statements.statements.map(s=><div className="site-link stack" key={s.id}>
           <strong>V{s.version} · 已發放</strong>
           <p>發放日期：{s.released_at?.slice(0,10)}</p>
-          <div className="grid-2">
-            <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}>下載 CSV</button>
-            <button type="button" className="btn btn-ghost" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}>下載 PDF</button>
+          <div className="salary-download-grid">
+            <button type="button" className="btn btn-primary" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}>下載 PDF</button>
+            <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}>CSV</button>
           </div>
-          <div className="site-link stack">
+          <div className="salary-slip-lines">
             <strong>薪資單內容</strong>
             {s.entries.filter(e => e.status === 'confirmed' || e.status === 'paid').map(e => (
               <div className="row between" key={e.id}>
