@@ -42,12 +42,22 @@ export function useReports(siteId?: string) {
     retry: false,
     mutationFn: async (input: {
       reportId: string
+      withPhoto?: boolean
       confirm: (hasPhoto: boolean) => boolean
     }) => runOnlineOperation(async assertConnected => {
       const preview = await supabaseRepos.getConstructionReportDeletePreview(input.reportId, assertConnected)
       if (!input.confirm(preview.photoPreserved)) return null
-      await supabaseRepos.deleteConstructionReportConfirmed(input.reportId, preview, assertConnected)
-      return preview
+      await supabaseRepos.deleteConstructionReportConfirmed(input.reportId, preview, assertConnected, input.withPhoto)
+      if (input.withPhoto && preview.photoUploadId) {
+        try {
+          await supabaseRepos.deletePhotoUploads([preview.photoUploadId], assertConnected)
+          return { ...preview, photoPreserved: false, photoCleanupPending: false }
+        } catch {
+          // Report and photo deletion intent already committed; never replay automatically.
+          return { ...preview, photoCleanupPending: true }
+        }
+      }
+      return { ...preview, photoCleanupPending: false }
     }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: reportKeys.all })
