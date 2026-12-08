@@ -39,3 +39,56 @@ drop trigger if exists trg_link_report_photo_atomic on public.construction_repor
 create trigger trg_link_report_photo_atomic before insert on public.construction_reports
 for each row execute function public.link_report_photo_atomic();
 notify pgrst,'reload schema';
+
+-- Independent report deletion, phase 1: delete the report record only.
+-- Preserve all photo metadata and Storage objects for explicit separate cleanup.
+-- Existing site-wide purge and service-role operations remain unchanged.
+create or replace function public.get_construction_report_delete_preview(p_report_id uuid)
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $preview$
+declare v_row public.construction_reports%rowtype;
+begin
+ if auth.uid() is null or public.current_user_org_id() is null
+    or not public.current_user_is_boss_like() then
+  raise exception '無權刪除施工回報' using errcode='42501';
+ end if;
+ select r.* into v_row from public.construction_reports r
+ join public.sites s on s.id=r.site_id and s.organization_id=r.organization_id
+ where r.id=p_report_id and r.organization_id=public.current_user_org_id();
+ if not found then raise exception '回報不存在或無權刪除' using errcode='42501'; end if;
+ return jsonb_build_object('id',v_row.id,'siteId',v_row.site_id,
+  'photoUploadId',v_row.photo_upload_id,'photoPreserved',v_row.photo_upload_id is not null,
+  'revision',md5(to_jsonb(v_row)::text));
+end $preview$;
+
+create or replace function public.delete_construction_report_confirmed(p_report_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $delete$
+declare v_row public.construction_reports%rowtype; v_preview jsonb;
+begin
+ if auth.uid() is null or public.current_user_org_id() is null
+    or not public.current_user_is_boss_like() then
+  raise exception '無權刪除施工回報' using errcode='42501';
+ end if;
+ -- Recheck the exact report under its row lock; never trust supplied IDs or counts.
+ select r.* into v_row from public.construction_reports r
+ join public.sites s on s.id=r.site_id and s.organization_id=r.organization_id
+ where r.id=p_report_id and r.organization_id=public.current_user_org_id() for update of r;
+ if not found then raise exception '回報不存在或無權刪除' using errcode='42501'; end if;
+ v_preview:=public.get_construction_report_delete_preview(p_report_id);
+ if p_preview is distinct from v_preview then
+  raise exception '回報已變更，請重新確認';
+ end if;
+ delete from public.construction_reports where id=v_row.id and organization_id=v_row.organization_id;
+ if not found then raise exception '施工回報刪除未完成'; end if;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_row.organization_id,'construction_report.delete',auth.uid(),a.name,'construction_report',
+  v_row.id::text,jsonb_build_object('siteId',v_row.site_id,'authorId',v_row.author_id,
+    'photoUploadId',v_row.photo_upload_id,'photoPreserved',v_row.photo_upload_id is not null)::text,'ok'
+ from public.profiles a where a.id=auth.uid();
+ if not found then raise exception '施工回報刪除稽核未完成'; end if;
+ return v_preview;
+end $delete$;
+revoke all on function public.get_construction_report_delete_preview(uuid),public.delete_construction_report_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.get_construction_report_delete_preview(uuid),public.delete_construction_report_confirmed(uuid,jsonb) to authenticated;
+drop policy if exists v11_report_no_direct_delete on public.construction_reports;
+create policy v11_report_no_direct_delete on public.construction_reports as restrictive for delete to authenticated using(false);
+notify pgrst,'reload schema';
