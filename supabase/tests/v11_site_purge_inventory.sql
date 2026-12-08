@@ -81,11 +81,6 @@ insert into public.quotations(id,organization_id,project_id,title,tax_mode,workf
  ('d2210000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000001','CI draft','zero','editing','CI-PURGE-DRAFT',auth.uid()),
  ('d2210000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000002','CI other','zero','editing','CI-PURGE-KEEP',auth.uid());
 insert into public.quotation_items(organization_id,quotation_id,line_no,description) values(public.current_user_org_id(),'d2210000-0000-4000-8000-000000000001',1,'CI item');
-insert into public.billing_milestones(id,organization_id,quotation_id,code,title,planned_amount,status,created_by) values
- ('e2210000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2210000-0000-4000-8000-000000000001','CI-DRAFT','CI milestone',100,'planned',auth.uid());
-insert into public.billing_documents(id,organization_id,quotation_id,milestone_id,document_number,title,status,tax_mode,created_by) values
- ('f2210000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2210000-0000-4000-8000-000000000001','e2210000-0000-4000-8000-000000000001','CI-PURGE-DOC','CI draft document','draft','zero',auth.uid());
-insert into public.billing_document_items(organization_id,billing_document_id,line_no,description,amount) values(public.current_user_org_id(),'f2210000-0000-4000-8000-000000000001',1,'CI draft item',100);
 insert into public.expense_reports(id,organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name) values
  ('d2220000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000001','CI target','CI expense',100,'pending_review',auth.uid(),'CI boss'),
  ('d2220000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000002','CI keep','CI expense',200,'pending_review',auth.uid(),'CI boss');
@@ -106,7 +101,7 @@ begin
  begin perform private.purge_site_field_only_atomic('c2200000-0000-4000-8000-000000000001','CI target',p); raise exception 'late failure not raised';
  exception when raise_exception then if sqlerrm<>'CI late site deletion failure' then raise; end if; end;
  if not exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000001')
- or not exists(select 1 from public.billing_documents where id='f2210000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.quotation_items where quotation_id='d2210000-0000-4000-8000-000000000001')
  or not exists(select 1 from public.construction_reports where id='d2200000-0000-4000-8000-000000000001')
  or exists(select 1 from public.audit_logs where action='site.delete' and target_id='c2200000-0000-4000-8000-000000000001')
  then raise exception 'late finance purge rollback failed'; end if;
@@ -133,9 +128,7 @@ begin
  or exists(select 1 from public.notices where href='/sites/'||sid::text) then raise exception 'field rows survived'; end if;
  if exists(select 1 from public.quotations where id='d2210000-0000-4000-8000-000000000001')
  or exists(select 1 from public.quotation_items where quotation_id='d2210000-0000-4000-8000-000000000001')
- or exists(select 1 from public.billing_documents where id='f2210000-0000-4000-8000-000000000001')
- or exists(select 1 from public.billing_document_items where billing_document_id='f2210000-0000-4000-8000-000000000001')
- or exists(select 1 from public.billing_milestones where id='e2210000-0000-4000-8000-000000000001')
+
  or exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000001')
  or exists(select 1 from public.cash_receipt_reports where id='e2220000-0000-4000-8000-000000000001')
  or exists(select 1 from public.employee_advances where id='f2220000-0000-4000-8000-000000000001')
@@ -149,4 +142,71 @@ begin
  or not exists(select 1 from public.profiles where id='b2200000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.audit_logs where action='site.delete' and target_id=sid::text) then raise exception 'shared row or audit lost'; end if;
 end $test$;
+rollback;
+
+-- Valid formal lifecycle: accepted quote -> milestone -> issued document.
+-- Existing guards remain authoritative until a reviewed retention path is ready.
+begin;
+insert into public.organizations(id,name) values
+ ('a2230000-0000-4000-8000-000000000001','CI formal purge'),
+ ('a2230000-0000-4000-8000-000000000002','CI outside');
+insert into public.profiles(id,organization_id,name,role,access_template,account_status) values
+ ('b2230000-0000-4000-8000-000000000001','a2230000-0000-4000-8000-000000000001','CI manager','boss','owner','active'),
+ ('b2230000-0000-4000-8000-000000000002','a2230000-0000-4000-8000-000000000001','CI worker','employee','member','active'),
+ ('b2230000-0000-4000-8000-000000000003','a2230000-0000-4000-8000-000000000002','CI outsider','boss','owner','active');
+select set_config('request.jwt.claim.sub','b2230000-0000-4000-8000-000000000001',true);
+insert into public.sites(id,organization_id,name) values
+ ('c2230000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI formal'),
+ ('c2230000-0000-4000-8000-000000000002',public.current_user_org_id(),'CI other site');
+insert into public.quotations(id,organization_id,project_id,title,tax_mode,workflow_status,quote_number,created_by) values
+ ('d2230000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2230000-0000-4000-8000-000000000001','CI accepted','zero','accepted','CI-FORMAL-PURGE',auth.uid()),
+ ('d2230000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2230000-0000-4000-8000-000000000002','CI other accepted','zero','accepted','CI-FORMAL-OTHER',auth.uid());
+insert into public.quotation_versions(id,organization_id,quotation_id,version_no,quote_number,snapshot,exported_by) values
+ ('e2230000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001',1,'CI-FORMAL-PURGE','{"original":100}'::jsonb,auth.uid());
+insert into public.billing_milestones(id,organization_id,quotation_id,code,title,planned_amount,status,created_by) values
+ ('f2230000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','CI-FORMAL','CI milestone',100,'billed',auth.uid()),
+ ('f2230000-0000-4000-8000-000000000002',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000002','CI-OTHER','CI other milestone',100,'billed',auth.uid());
+insert into public.billing_documents(id,organization_id,quotation_id,milestone_id,document_number,title,status,tax_mode,amount_before_tax,amount_after_tax,snapshot,created_by) values
+ ('a2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','f2230000-0000-4000-8000-000000000001','CI-FORMAL-DOC','CI issued','issued','zero',100,100,'{"original":100}'::jsonb,auth.uid()),
+ ('a2240000-0000-4000-8000-000000000002',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000002','f2230000-0000-4000-8000-000000000002','CI-OTHER-DOC','CI other issued','issued','zero',100,100,'{"original":100}'::jsonb,auth.uid());
+insert into public.customer_payments(id,organization_id,quotation_id,payment_number,amount,method,status,created_by) values
+ ('b2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','CI-FORMAL-PAY',100,'cash','confirmed',auth.uid());
+insert into public.payment_allocations(id,organization_id,payment_id,billing_document_id,amount,created_by) values
+ ('c2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2240000-0000-4000-8000-000000000001','a2240000-0000-4000-8000-000000000001',50,auth.uid());
+-- A legacy cross-site credit may exist because its two FKs are independent.
+insert into public.customer_credit_notes(id,organization_id,quotation_id,billing_document_id,credit_number,amount,reason,created_by) values
+ ('d2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000002','a2240000-0000-4000-8000-000000000001','CI-CROSS-CREDIT',10,'CI legacy reference',auth.uid());
+do $formal$
+declare sid uuid:='c2230000-0000-4000-8000-000000000001'; p jsonb; next_p jsonb;
+begin
+ p:=public.get_site_purge_inventory(sid);
+ if p->'finance_retention_review_counts'->>'formal_quotes' is distinct from '1'
+ or p->'finance_retention_review_counts'->>'quote_versions' is distinct from '1'
+ or p->'finance_retention_review_counts'->>'issued_or_void_billing' is distinct from '1'
+ or p->'finance_retention_review_counts'->>'payment_allocations' is distinct from '1'
+ or p->>'cross_site_finance_links' is distinct from '1'
+ then raise exception 'formal dependency inventory incorrect: %',p; end if;
+ update public.payment_allocations set amount=51 where id='c2240000-0000-4000-8000-000000000001';
+ next_p:=public.get_site_purge_inventory(sid);
+ if p->>'finance_scope_fingerprint' is not distinct from next_p->>'finance_scope_fingerprint' then raise exception 'formal payment change missed'; end if;
+ begin perform private.purge_site_field_only_atomic(sid,'CI formal',p); raise exception 'stale formal scope accepted';
+ exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
+ begin perform private.purge_site_field_only_atomic(sid,'CI formal',next_p); raise exception 'unreviewed formal scope accepted';
+ exception when raise_exception then if sqlerrm not like '%待確認保留或共用帳務%' then raise; end if; end;
+ begin delete from public.quotation_versions where id='e2230000-0000-4000-8000-000000000001'; raise exception 'version guard removed';
+ exception when raise_exception then if sqlerrm not like '%cannot be hard-deleted%' then raise; end if; end;
+ begin delete from public.billing_documents where id='a2240000-0000-4000-8000-000000000001'; raise exception 'issued document guard removed';
+ exception when raise_exception then if sqlerrm not like '%不可刪除%' then raise; end if; end;
+ perform set_config('request.jwt.claim.sub','b2230000-0000-4000-8000-000000000002',true);
+ begin perform private.purge_site_field_only_atomic(sid,'CI formal',next_p); raise exception 'worker purge allowed'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b2230000-0000-4000-8000-000000000003',true);
+ begin perform private.purge_site_field_only_atomic(sid,'CI formal',next_p); raise exception 'cross-org purge allowed'; exception when insufficient_privilege then null; end;
+ if not exists(select 1 from public.sites where id=sid)
+ or not exists(select 1 from public.quotation_versions where id='e2230000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.billing_documents where id='a2240000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.payment_allocations where id='c2240000-0000-4000-8000-000000000001' and amount=51)
+ or not exists(select 1 from public.customer_credit_notes where id='d2240000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.audit_logs where action='site.delete' and target_id=sid::text)
+ then raise exception 'rejected formal purge changed records'; end if;
+end $formal$;
 rollback;

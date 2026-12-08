@@ -98,7 +98,7 @@ begin
    join public.quotations q1 on q1.id=p.quotation_id
    join public.billing_documents b on b.id=a.billing_document_id
    join public.quotations q2 on q2.id=b.quotation_id
-   where (q1.project_id=p_site_id) is distinct from (q2.project_id=p_site_id)
+   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
      and (q1.project_id=p_site_id or q2.project_id=p_site_id)
   union all
   select a.id from public.advance_applications a
@@ -106,12 +106,12 @@ begin
    join public.quotations q1 on q1.id=p.quotation_id
    join public.billing_documents b on b.id=a.billing_document_id
    join public.quotations q2 on q2.id=b.quotation_id
-   where (q1.project_id=p_site_id) is distinct from (q2.project_id=p_site_id)
+   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
      and (q1.project_id=p_site_id or q2.project_id=p_site_id)
   union all
   select r.id from public.customer_refunds r join public.customer_payments p on p.id=r.payment_id
    join public.quotations q1 on q1.id=p.quotation_id join public.quotations q2 on q2.id=r.quotation_id
-   where (q1.project_id=p_site_id) is distinct from (q2.project_id=p_site_id)
+   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
      and (q1.project_id=p_site_id or q2.project_id=p_site_id)
   union all
   select l.receipt_id from public.receipt_payment_links l
@@ -119,8 +119,28 @@ begin
    left join public.quotations qr on qr.id=r.quotation_id
    join public.customer_payments p on p.id=l.payment_id
    join public.quotations qp on qp.id=p.quotation_id
-   where (coalesce(r.site_id,qr.project_id)=p_site_id) is distinct from (qp.project_id=p_site_id)
-     and (coalesce(r.site_id,qr.project_id)=p_site_id or qp.project_id=p_site_id)
+   where coalesce(r.site_id=p_site_id or qr.project_id=p_site_id,false) is distinct from coalesce(qp.project_id=p_site_id,false)
+     and (r.site_id=p_site_id or qr.project_id=p_site_id or qp.project_id=p_site_id)
+  union all
+  select c.id from public.customer_credit_notes c
+   join public.billing_documents b on b.id=c.billing_document_id
+   join public.quotations q1 on q1.id=c.quotation_id
+   join public.quotations q2 on q2.id=b.quotation_id
+   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
+  union all
+  select b.id from public.billing_documents b
+   join public.billing_milestones s on s.id=b.milestone_id
+   join public.quotations q1 on q1.id=b.quotation_id
+   join public.quotations q2 on q2.id=s.quotation_id
+   where coalesce(q1.project_id=p_site_id,false) is distinct from coalesce(q2.project_id=p_site_id,false)
+  union all
+  select a.id from public.employee_advances a
+   join public.expense_reports e on e.id=a.expense_report_id
+   where coalesce(a.site_id=p_site_id,false) is distinct from coalesce(e.site_id=p_site_id,false)
+  union all
+  select r.id from public.cash_receipt_reports r join public.quotations q on q.id=r.quotation_id
+   where (r.site_id=p_site_id or q.project_id=p_site_id)
+   and r.site_id is not null and r.site_id is distinct from q.project_id
  ) cross_links;
  select count(*) into v_drafts from public.line_flow_drafts d
  where d.organization_id=v_org and d.draft_payload->>'siteId'=p_site_id::text;
@@ -187,8 +207,8 @@ begin
   union all select 'notice',id from public.notices where organization_id=v_org and href='/sites/'||p_site_id::text
  ) x;
 
- -- Finance scope fingerprint covers contents as well as identities of the
- -- explicitly supported draft/unreviewed subset. It does not grant clearance.
+ -- Finance scope fingerprint covers formal records as well as drafts. It
+ -- detects stale review content but grants no clearance to delete history.
  with q as (select * from public.quotations where organization_id=v_org and project_id=p_site_id),
  d as (select b.* from public.billing_documents b join q on q.id=b.quotation_id),
  co as (select c.* from public.change_orders c join q on q.id=c.quotation_id),
@@ -203,17 +223,43 @@ begin
   union all select 'expense',e.id,to_jsonb(e) from public.expense_reports e where e.site_id=p_site_id
   union all select 'receipt',r.id,to_jsonb(r) from public.cash_receipt_reports r where r.site_id=p_site_id or exists(select 1 from q where q.id=r.quotation_id)
   union all select 'advance',a.id,to_jsonb(a) from public.employee_advances a where a.site_id=p_site_id
+    or exists(select 1 from public.expense_reports e where e.id=a.expense_report_id and e.site_id=p_site_id)
+  union all select 'quote_version',v.id,to_jsonb(v) from public.quotation_versions v join q on q.id=v.quotation_id
+  union all select 'customer_payment',p.id,to_jsonb(p) from public.customer_payments p join q on q.id=p.quotation_id
+  union all select 'payment_allocation',a.id,to_jsonb(a) from public.payment_allocations a
+    where exists(select 1 from d where d.id=a.billing_document_id)
+    or exists(select 1 from public.customer_payments p join q on q.id=p.quotation_id where p.id=a.payment_id)
+  union all select 'customer_advance',p.id,to_jsonb(p) from public.customer_advances p join q on q.id=p.quotation_id
+  union all select 'advance_application',a.id,to_jsonb(a) from public.advance_applications a
+    where exists(select 1 from d where d.id=a.billing_document_id)
+    or exists(select 1 from public.customer_advances p join q on q.id=p.quotation_id where p.id=a.advance_id)
+  union all select 'customer_refund',p.id,to_jsonb(p) from public.customer_refunds p
+    where exists(select 1 from q where q.id=p.quotation_id)
+    or exists(select 1 from public.customer_payments cp join q on q.id=cp.quotation_id where cp.id=p.payment_id)
+  union all select 'credit_note',p.id,to_jsonb(p) from public.customer_credit_notes p
+    where exists(select 1 from q where q.id=p.quotation_id) or exists(select 1 from d where d.id=p.billing_document_id)
+  union all select 'operating_cost',p.id,to_jsonb(p) from public.case_operating_costs p join q on q.id=p.quotation_id
+  union all select 'receipt_payment_link',l.receipt_id,to_jsonb(l) from public.receipt_payment_links l
+    where exists(select 1 from public.cash_receipt_reports r where r.id=l.receipt_id and
+      (r.site_id=p_site_id or exists(select 1 from q where q.id=r.quotation_id)))
+    or exists(select 1 from public.customer_payments p join q on q.id=p.quotation_id where p.id=l.payment_id)
  )
  select md5(coalesce(jsonb_agg(to_jsonb(rows) order by kind,id),'[]'::jsonb)::text) into v_finance_fingerprint from rows;
  -- Formal transactions require a separate retention decision. Count them
  -- instead of treating issued/void/accepted status as blanket legal proof.
  select jsonb_build_object(
+  'formal_quotes',(select count(*) from public.quotations q where q.project_id=p_site_id and
+    (q.status::text<>'draft' or q.workflow_status is distinct from 'editing' or q.frozen or q.current_version<>0 or q.last_exported_at is not null or q.published_at is not null)),
   'quote_versions',(select count(*) from public.quotation_versions v join public.quotations q on q.id=v.quotation_id where q.project_id=p_site_id),
   'issued_or_void_billing',(select count(*) from public.billing_documents b join public.quotations q on q.id=b.quotation_id where q.project_id=p_site_id and b.status in ('issued','void')),
   'payments',(select count(*) from public.customer_payments p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
   'customer_advances',(select count(*) from public.customer_advances p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
   'refunds',(select count(*) from public.customer_refunds p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
   'credit_notes',(select count(*) from public.customer_credit_notes p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
+  'operating_costs',(select count(*) from public.case_operating_costs p join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
+  'payment_allocations',(select count(*) from public.payment_allocations a join public.customer_payments p on p.id=a.payment_id join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
+  'advance_applications',(select count(*) from public.advance_applications a join public.customer_advances p on p.id=a.advance_id join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
+  'receipt_payment_links',(select count(*) from public.receipt_payment_links l join public.customer_payments p on p.id=l.payment_id join public.quotations q on q.id=p.quotation_id where q.project_id=p_site_id),
   'reviewed_expenses',(select count(*) from public.expense_reports where site_id=p_site_id and (status<>'pending_review' or reviewed_at is not null or reviewed_by is not null)),
   'reviewed_receipts',(select count(*) from public.cash_receipt_reports r where (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.project_id=p_site_id)) and (r.status<>'pending_confirm' or r.site_sequence_no is not null or r.confirmed_at is not null or r.confirmed_by is not null)),
   'settlement_advances',(select count(*) from public.employee_advances where site_id=p_site_id and (status<>'open' or expense_report_id is not null or settled_at is not null or settled_by is not null))
