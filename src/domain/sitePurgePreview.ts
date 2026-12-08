@@ -64,7 +64,10 @@ const labels: Record<string, string> = {
   advance_applications:'預收抵充', customer_refunds:'退款', customer_credit_notes:'折讓',
   case_operating_costs:'工程成本', expense_reports:'支出', cash_receipt_reports:'收款',
   receipt_payment_links:'收款付款關聯', employee_advances:'代墊', purchases:'採購',
-  repair_cases:'維修案件', temporary_locations:'暫存地點',
+  repair_cases:'維修案件', repair_assignments:'維修指派', repair_visits:'維修到訪',
+  customer_site_links:'客戶工地關聯', emergency_limit_events:'採購額度紀錄', temporary_locations:'暫存地點',
+  warranties:'保固', warranty_assessments:'保固評估', complaints:'客訴', related_repair_cases:'相關維修案件',
+  material_usages:'材料使用', stock_locations:'庫存地點',
 }
 export function sitePurgeImpactLines(preview: SitePurgePreview) {
   const known = preview.fk_paths.filter(row => row.count > 0)

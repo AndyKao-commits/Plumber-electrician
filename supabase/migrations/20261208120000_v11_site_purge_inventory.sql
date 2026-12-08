@@ -111,6 +111,7 @@ declare
  v_drafts bigint;
  v_other_href bigint;
  v_field_fingerprint text;
+ v_legacy_fingerprint text;
  v_finance_fingerprint text;
  v_finance_review jsonb;
  v_attendance_salary jsonb;
@@ -275,6 +276,24 @@ begin
   union all select 'notice',id from public.notices where organization_id=v_org and href='/sites/'||p_site_id::text
  ) x;
 
+ -- Legacy records may exist even though their creation routes are retired.
+ with p as (select * from public.purchases where site_id=p_site_id),
+ r as (select * from public.repair_cases where site_id=p_site_id),
+ z as (select * from public.temporary_locations where merged_into_site_id=p_site_id),
+ rows as (
+  select 'purchase' as kind,id,to_jsonb(p) as payload from p
+  union all select 'purchase_limit',e.id,to_jsonb(e) from public.emergency_limit_events e join p on p.id=e.purchase_id
+  union all select 'repair',id,to_jsonb(r) from r
+  union all select 'repair_assignment',a.id,to_jsonb(a) from public.repair_assignments a join r on r.id=a.repair_case_id
+  union all select 'repair_visit',v.id,to_jsonb(v) from public.repair_visits v join r on r.id=v.repair_case_id
+  union all select 'customer_site_link',id,to_jsonb(c) from public.customer_site_links c where site_id=p_site_id
+  union all select 'merged_location',id,to_jsonb(z) from z
+  union all select 'location_expense',e.id,to_jsonb(e) from public.expense_reports e join z on z.id=e.temporary_location_id
+  union all select 'location_receipt',e.id,to_jsonb(e) from public.cash_receipt_reports e join z on z.id=e.temporary_location_id
+  union all select 'location_advance',e.id,to_jsonb(e) from public.employee_advances e join z on z.id=e.temporary_location_id
+ )
+ select md5(coalesce(jsonb_agg(to_jsonb(rows) order by kind,id),'[]'::jsonb)::text)
+ into v_legacy_fingerprint from rows;
  -- Finance scope fingerprint covers formal records as well as drafts. It
  -- detects stale review content but grants no clearance to delete history.
  with q as (select * from public.quotations where organization_id=v_org and project_id=p_site_id),
@@ -368,7 +387,7 @@ begin
   'known_attachment_inventory',v_media,'cross_site_finance_links',v_cross_finance,
   'shared_or_unresolved_salary_statements',v_shared_statements,
   'known_site_line_drafts',v_drafts,'other_site_href_notices',v_other_href,
-  'field_scope_fingerprint',v_field_fingerprint,
+  'field_scope_fingerprint',v_field_fingerprint,'legacy_scope_fingerprint',v_legacy_fingerprint,
   'fk_paths',v_paths,'exact_site_href_notices',v_notices,
   'salary_statements_referencing_site_entries',v_statements,
   'max_fk_depth',3,'inventory_only',true,'storage_verified',false);
@@ -728,6 +747,11 @@ declare
  v_correction_ids uuid[];
  v_salary_ids uuid[];
  v_statement_ids uuid[];
+ v_purchase_ids uuid[];
+ v_repair_ids uuid[];
+ v_temp_ids uuid[];
+ v_deleted_temp_ids uuid[];
+ v_preserved_temp_ids uuid[];
 begin
  if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
    or not coalesce(public.current_user_feature_enabled('site_delete'),false) then
@@ -762,6 +786,12 @@ begin
   public.receipt_payment_links in share row exclusive mode nowait;
  lock table public.attendance,public.attendance_corrections,public.location_checkins,
   public.salary_entries,public.salary_entry_corrections,public.salary_statements,public.salary_payments in share row exclusive mode nowait;
+ lock table public.purchases,public.emergency_limit_events,public.repair_cases,
+  public.repair_assignments,public.repair_visits,public.customer_site_links,public.temporary_locations
+  in share row exclusive mode nowait;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_purchase_ids from public.purchases where site_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_repair_ids from public.repair_cases where site_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_temp_ids from public.temporary_locations where merged_into_site_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_quote_ids from public.quotations where project_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_bill_ids from public.billing_documents where quotation_id=any(v_quote_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_change_ids from public.change_orders where quotation_id=any(v_quote_ids);
@@ -828,6 +858,25 @@ begin
    and (cn.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1 or pa.attname<>'id'
     or (p.relname||':'||ch.relname||'.'||ca.attname) not in ('attendance:attendance_corrections.attendance_id','attendance:location_checkins.attendance_id','salary_entries:salary_entry_corrections.salary_entry_id')))
  then raise exception '存在尚未支援的出勤薪資關聯，請人工核對'; end if;
+ -- Reject unexpected deeper edges before any legacy cascade. Known but
+ -- unsupported inventory/warranty/complaint links are still blocked below.
+ if exists(select 1 from pg_constraint c
+  join pg_class p on p.oid=c.confrelid join pg_namespace pn on pn.oid=p.relnamespace
+  join pg_class ch on ch.oid=c.conrelid join pg_namespace cn on cn.oid=ch.relnamespace
+  join pg_attribute ca on ca.attrelid=c.conrelid and ca.attnum=c.conkey[1]
+  join pg_attribute pa on pa.attrelid=c.confrelid and pa.attnum=c.confkey[1]
+  where c.contype='f' and pn.nspname='public'
+  and p.relname in ('purchases','emergency_limit_events','repair_cases','repair_assignments','repair_visits','customer_site_links','temporary_locations')
+  and (cn.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1 or pa.attname<>'id'
+   or (p.relname||':'||ch.relname||'.'||ca.attname) not in (
+    'purchases:emergency_limit_events.purchase_id','repair_cases:quotations.repair_case_id',
+    'repair_cases:repair_assignments.repair_case_id','repair_cases:repair_visits.repair_case_id',
+    'repair_cases:warranties.repair_case_id','repair_cases:warranty_assessments.repair_case_id',
+    'repair_cases:complaints.repair_case_id','repair_cases:related_repair_cases.from_repair_case_id',
+    'repair_cases:related_repair_cases.to_repair_case_id','repair_cases:material_usages.repair_case_id',
+    'temporary_locations:expense_reports.temporary_location_id','temporary_locations:cash_receipt_reports.temporary_location_id',
+    'temporary_locations:employee_advances.temporary_location_id')))
+ then raise exception '存在尚未支援的歷史資料關聯，請人工核對'; end if;
  v_current:=public.get_site_purge_inventory(p_site_id);
  if p_expected_inventory is null or p_expected_inventory is distinct from v_current then raise exception '案件關聯已變更，請重新預覽'; end if;
  v_media_plan:=private.site_purge_media_plan(p_site_id);
@@ -903,7 +952,20 @@ begin
  then raise exception '案件附件含尚未支援的關聯，未執行任何刪除'; end if;
  -- Owner policy: no extra statutory-retention workflow in this personal tool.
  -- Status alone is not a deletion veto. Still reject shared/ambiguous links.
- if exists(select 1 from public.quotations q where q.id=any(v_quote_ids) and q.repair_case_id is not null)
+ -- Historical purchases without inventory inbound can be removed along
+ -- with their purchase-specific limit events. Never silently reverse stock.
+ if exists(select 1 from public.purchases p where p.id=any(v_purchase_ids)
+  and (p.organization_id is distinct from v_org or p.inbound_material_id is not null or p.inbound_at is not null or coalesce(p.inbound_qty,0)<>0))
+ or exists(select 1 from public.emergency_limit_events e where e.purchase_id=any(v_purchase_ids) and e.organization_id is distinct from v_org)
+ then raise exception '案件含已入庫採購或異常採購關聯，請先核對庫存'; end if;
+ if exists(select 1 from public.repair_cases r where r.id=any(v_repair_ids) and r.organization_id is distinct from v_org)
+ or exists(select 1 from public.repair_assignments a where a.repair_case_id=any(v_repair_ids) and a.organization_id is distinct from v_org)
+ or exists(select 1 from public.repair_visits a where a.repair_case_id=any(v_repair_ids) and a.organization_id is distinct from v_org)
+ or exists(select 1 from public.quotations q where q.repair_case_id=any(v_repair_ids) and not q.id=any(v_quote_ids))
+ or exists(select 1 from public.customer_site_links c where c.site_id=p_site_id and c.organization_id is distinct from v_org)
+ or exists(select 1 from public.temporary_locations z where z.id=any(v_temp_ids) and z.organization_id is distinct from v_org)
+ then raise exception '案件含共用或異常歷史關聯，請人工核對'; end if;
+ if exists(select 1 from public.quotations q where q.id=any(v_quote_ids) and q.repair_case_id is not null and not q.repair_case_id=any(v_repair_ids))
  or exists(select 1 from public.employee_advances a where
    (a.expense_report_id=any(v_expense_ids) and not a.id=any(v_advance_ids))
    or (a.id=any(v_advance_ids) and a.expense_report_id is not null and not a.expense_report_id=any(v_expense_ids)))
@@ -970,6 +1032,30 @@ begin
     'attendance_corrections.proposed_site_id',
     'salary_entries.site_id',
     'salary_entries.site_id -> salary_entry_corrections.salary_entry_id',
+    'purchases.site_id',
+    'purchases.site_id -> emergency_limit_events.purchase_id',
+    'repair_cases.site_id',
+    'repair_cases.site_id -> repair_assignments.repair_case_id',
+    'repair_cases.site_id -> repair_visits.repair_case_id',
+    'customer_site_links.site_id',
+    'temporary_locations.merged_into_site_id',
+    'repair_cases.site_id -> quotations.repair_case_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> quotation_items.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> quotation_versions.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> billing_milestones.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> billing_documents.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> change_orders.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_payments.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_advances.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_credit_notes.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> customer_refunds.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> case_operating_costs.quotation_id',
+    'repair_cases.site_id -> quotations.repair_case_id -> cash_receipt_reports.quotation_id',
+    'temporary_locations.merged_into_site_id -> expense_reports.temporary_location_id',
+    'temporary_locations.merged_into_site_id -> cash_receipt_reports.temporary_location_id',
+    'temporary_locations.merged_into_site_id -> employee_advances.temporary_location_id',
+    'temporary_locations.merged_into_site_id -> expense_reports.temporary_location_id -> employee_advances.expense_report_id',
+    'temporary_locations.merged_into_site_id -> cash_receipt_reports.temporary_location_id -> receipt_payment_links.receipt_id',
     'photo_uploads.site_id','photo_uploads.site_id -> construction_reports.photo_upload_id'))
   or exists(select 1 from public.line_flow_drafts d where d.organization_id=v_org and d.draft_payload->>'siteId'=p_site_id::text and not d.id=any(v_active_draft_ids))
   or (v_current->>'other_site_href_notices')::bigint>0
@@ -1009,6 +1095,24 @@ begin
  delete from public.employee_advances where organization_id=v_org and id=any(v_advance_ids);
  delete from public.expense_reports where organization_id=v_org and id=any(v_expense_ids);
  delete from public.quotations where organization_id=v_org and id=any(v_quote_ids);
+ delete from public.emergency_limit_events where organization_id=v_org and purchase_id=any(v_purchase_ids);
+ delete from public.purchases where organization_id=v_org and id=any(v_purchase_ids);
+ delete from public.repair_assignments where organization_id=v_org and repair_case_id=any(v_repair_ids);
+ delete from public.repair_visits where organization_id=v_org and repair_case_id=any(v_repair_ids);
+ delete from public.repair_cases where organization_id=v_org and id=any(v_repair_ids);
+ delete from public.customer_site_links where organization_id=v_org and site_id=p_site_id;
+ -- Merged temporary locations are inactive aliases. Delete unreferenced
+ -- aliases; preserve any remaining shared financial references and never
+ -- reactivate the name or silently redirect the surviving records.
+ select coalesce(array_agg(z.id),array[]::uuid[]) into v_deleted_temp_ids
+ from public.temporary_locations z where z.id=any(v_temp_ids) and z.organization_id=v_org
+ and not exists(select 1 from public.expense_reports e where e.temporary_location_id=z.id)
+ and not exists(select 1 from public.cash_receipt_reports e where e.temporary_location_id=z.id)
+ and not exists(select 1 from public.employee_advances e where e.temporary_location_id=z.id);
+ select coalesce(array_agg(id),array[]::uuid[]) into v_preserved_temp_ids from unnest(v_temp_ids) ids(id) where not id=any(v_deleted_temp_ids);
+ delete from public.temporary_locations where organization_id=v_org and id=any(v_deleted_temp_ids);
+ update public.temporary_locations set merged_into_site_id=null,is_active=false,updated_at=now()
+ where organization_id=v_org and id=any(v_preserved_temp_ids);
  delete from private.site_finance_purge_context where transaction_id=txid_current() and actor_id=v_actor and site_id=p_site_id;
  -- Acquire the existing employee-period advisory locks before touching any
  -- salary snapshot or entry. The salary writers use the same lock key.
@@ -1061,7 +1165,7 @@ begin
  if not found then raise exception '案件未確認刪除'; end if;
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
- (v_current||jsonb_build_object('deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
+ (v_current||jsonb_build_object('deleted_purchase_ids',v_purchase_ids,'deleted_repair_ids',v_repair_ids,'deleted_merged_location_ids',v_deleted_temp_ids,'preserved_merged_location_ids',v_preserved_temp_ids,'deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
  'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'preserved_shared_photo_ids',v_shared_photo_ids,'deleted_submitted_line_draft_ids',v_submitted_draft_ids,'deleted_active_line_draft_ids',v_active_draft_ids,'storage_cleanup_pending',v_cleanup_count))::text,'ok');
  return p_site_id;
 end $purge$;

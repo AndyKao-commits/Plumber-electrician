@@ -551,3 +551,69 @@ do $$ begin
  then raise exception 'public endpoint deletion scope wrong'; end if;
 end $$;
 rollback;
+
+-- Retired legacy ERP records: scoped site purge, not reopening their CRUD.
+begin;
+insert into public.organizations(id,name) values('a2330000-0000-4000-8000-000000000001','CI historical purge');
+insert into public.profiles(id,organization_id,name,role,access_template) values
+ ('b2330000-0000-4000-8000-000000000001','a2330000-0000-4000-8000-000000000001','CI manager','boss','owner');
+select set_config('request.jwt.claim.sub','b2330000-0000-4000-8000-000000000001',true);
+insert into public.sites(id,organization_id,name) values
+ ('c2330000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI historical target'),
+ ('c2330000-0000-4000-8000-000000000002',public.current_user_org_id(),'CI historical keep');
+insert into public.customers(id,organization_id,name,created_by) values
+ ('d2330000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI shared customer',auth.uid());
+insert into public.customer_site_links(organization_id,customer_id,site_id) values
+ (public.current_user_org_id(),'d2330000-0000-4000-8000-000000000001','c2330000-0000-4000-8000-000000000001'),
+ (public.current_user_org_id(),'d2330000-0000-4000-8000-000000000001','c2330000-0000-4000-8000-000000000002');
+insert into public.repair_cases(id,organization_id,site_id,title,problem_description,status,customer_id,created_by) values
+ ('e2330000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2330000-0000-4000-8000-000000000001','CI repair','CI repair','closed','d2330000-0000-4000-8000-000000000001',auth.uid()),
+ ('e2330000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2330000-0000-4000-8000-000000000002','CI other repair','CI other repair','closed','d2330000-0000-4000-8000-000000000001',auth.uid());
+insert into public.repair_assignments(organization_id,repair_case_id,assignee_user_id,assignee_name,created_by) values
+ (public.current_user_org_id(),'e2330000-0000-4000-8000-000000000001',auth.uid(),'CI manager',auth.uid());
+insert into public.repair_visits(organization_id,repair_case_id,visitor_user_id,visitor_name,created_by) values
+ (public.current_user_org_id(),'e2330000-0000-4000-8000-000000000001',auth.uid(),'CI manager',auth.uid());
+insert into public.quotations(id,organization_id,project_id,repair_case_id,title,tax_mode,workflow_status,quote_number,created_by) values
+ ('f2330000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2330000-0000-4000-8000-000000000001','e2330000-0000-4000-8000-000000000001','CI legacy repair quote','zero','editing','CI-LEGACY-PURGE',auth.uid());
+insert into public.purchases(id,organization_id,user_id,site_id,title,business_date) values
+ ('a2340000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'c2330000-0000-4000-8000-000000000001','CI legacy purchase','2026-12-01'),
+ ('a2340000-0000-4000-8000-000000000002',public.current_user_org_id(),auth.uid(),'c2330000-0000-4000-8000-000000000002','CI other purchase','2026-12-01');
+insert into public.emergency_limit_events(organization_id,employee_id,business_date,event_type,amount_delta,purchase_id,created_by) values
+ (public.current_user_org_id(),auth.uid(),'2026-12-01','RESERVE',100,'a2340000-0000-4000-8000-000000000001',auth.uid());
+insert into public.materials(id,organization_id,name,unit,qty,unit_cost) values
+ ('b2340000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI material','個',10,5);
+insert into public.temporary_locations(id,organization_id,name,normalized_name,is_active,merged_into_site_id,created_by) values
+ ('c2340000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI merged target','ci merged target',false,'c2330000-0000-4000-8000-000000000001',auth.uid()),
+ ('c2340000-0000-4000-8000-000000000002',public.current_user_org_id(),'CI merged keep','ci merged keep',false,'c2330000-0000-4000-8000-000000000002',auth.uid());
+do $legacy_purge$
+declare sid uuid:='c2330000-0000-4000-8000-000000000001'; p jsonb;
+begin
+ p:=public.get_site_purge_inventory(sid);
+ update public.purchases set title='CI changed purchase' where id='a2340000-0000-4000-8000-000000000001';
+ begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'stale legacy preview accepted';
+ exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
+ update public.purchases set inbound_material_id='b2340000-0000-4000-8000-000000000001',inbound_qty=2,inbound_at=now() where id='a2340000-0000-4000-8000-000000000001';
+ p:=public.get_site_purge_inventory(sid);
+ begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'inbound purchase deleted';
+ exception when raise_exception then if sqlerrm not like '%入庫%' then raise; end if; end;
+ -- Only this isolated synthetic fixture: reset simulated inbound fields.
+ update public.purchases set inbound_material_id=null,inbound_qty=null,inbound_at=null where id='a2340000-0000-4000-8000-000000000001';
+ p:=public.get_site_purge_inventory(sid);
+ if public.delete_site_permanently(sid,'CI historical target',p)->>'site_id' is distinct from sid::text then raise exception 'legacy site purge failed'; end if;
+ if exists(select 1 from public.purchases where id='a2340000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.emergency_limit_events where purchase_id='a2340000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.repair_cases where id='e2330000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.repair_assignments where repair_case_id='e2330000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.repair_visits where repair_case_id='e2330000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.quotations where id='f2330000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.temporary_locations where id='c2340000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.customer_site_links where site_id=sid)
+ or not exists(select 1 from public.customer_site_links where site_id='c2330000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.customers where id='d2330000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.repair_cases where id='e2330000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.purchases where id='a2340000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.temporary_locations where id='c2340000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.materials where id='b2340000-0000-4000-8000-000000000001' and qty=10)
+ then raise exception 'legacy purge scope inconsistent'; end if;
+end $legacy_purge$;
+rollback;
