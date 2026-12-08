@@ -45,3 +45,10 @@ Owner 2026-12-08 確認。第 114 筆基準 1abd89e22508a2aae0f842ed529c1d616118
 第 115 筆 Build #320、Database #230、LINE #160 全數通過。正式 catalog 唯讀確認 16 個直接 FK：attendance、attendance_corrections、cash_receipt_reports、construction_reports、daily_logs、employee_advances、expense_reports、location_checkins、photo_uploads、purchases、quotations、repair_cases、salary_entries、site_defects、site_members、temporary_locations。另確認 quotations 下報價版本、細項、追加減、成本、請款節點/文件、付款/預收及收款；付款分配、預收應用、附件與薪資更正有間接 FK。正式 catalog 與候選 CI schema 不完全相同。
 新增第 33 筆候選 migration `20261208120000_v11_site_purge_inventory.sql`：管理員及同等權限可查唯讀 FK 路徑及各路徑筆數（public 單欄 FK 最多三層，防循環，不可加總）、精確工地 href 待辦/通知及薪資快照內的明細 ID。拒絕跨組織及一般師傅，個別 site_delete 權限不代表敏感資料預覽授權。只回傳數量與路徑，不回傳其他公司資料或 Storage 路徑。新增隔離 SQL 回歸測試，CI 待驗。
 限制：這不是完整刪除計畫；複合 FK、超過三層、其他 schema、非精確 href、已解除工地 ID 的歷史、共用款項/薪資、Storage 實體及法定留存仍待核對。未接入舊刪除 UI，未實作刪除交易或重新開放舊 purge RPC。現有刪除行為尚不符合 Owner 新規則，仍阻擋發布。未修改正式資料或設定。
+
+## 第 117 筆：附件及共用關聯分析、工地現場資料原子刪除內部元件
+第 116 筆 Build #321、DB #231、LINE #161 全通過。正式 ledger 唯讀未見 20261208114500 與 20261208120000；擴充尚未部署的第 33 筆候選，不增加 Migration 版本。
+- get_site_purge_inventory 新增已知附件去重計數：工地照片、回報引用、支出、收款（含報價關聯）、代墊（含支出關聯）、已提交 LINE 收據批次全部照片；標示共用/衝突、路徑組織前綴及 Storage catalog 有無。僅回傳數量，不代表物件內容或所有參照已驗證。
+- 新增跨工地付款分配、預收抵充、退款與收款關聯的計數；薪資單若含非本案或無法識別的明細，標示共用/未解析。新增已知 siteId 草稿、非精確工地 href 與現場資料 ID 指紋。
+- 新增 private.purge_site_field_only_atomic：未授權給前端、anon、authenticated、service_role；不重新開放舊 RPC。只作完整刪除交易的內部元件。管理員驗權、工地名稱與預覽比對、工地/子資料鎖及 notices/line_flow_drafts NOWAIT 寫入屏障；僅對已知現場範圍刪除工地、成員指派、缺失、日誌及版本、無附件回報、施工地點、精確 href 待辦/通知，並保留稽核。存在其他已知非空關聯、附件或未支援 catalog 邊則不執行。此暫時限縮是開發分段，不是新的業務刪除限制；待整合財務、出勤、薪資、Storage 及法定保存判斷後才能接入正式流程。
+- 新增合成 CI 測試：共用附件判斷、未授權公開呼叫、名稱與過期預覽拒絕、現場資料及稽核、其他工地與帳號保留。最新 CI 尚未通過；仍須測晚期回滾、並行、全部資料類型與實機 Storage。未修改正式資料、未合併或部署。
