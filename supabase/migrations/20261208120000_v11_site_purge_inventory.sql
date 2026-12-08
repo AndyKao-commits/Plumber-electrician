@@ -766,6 +766,7 @@ declare
  v_temp_ids uuid[];
  v_deleted_temp_ids uuid[];
  v_preserved_temp_ids uuid[];
+ v_unsupported_paths text;
 begin
  if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
    or not coalesce(public.current_user_feature_enabled('site_delete'),false) then
@@ -1019,13 +1020,17 @@ begin
    on a.organization_id=e.organization_id and a.user_id=e.user_id and (a.clock_in_at at time zone 'Asia/Taipei')::date=e.attendance_date
    where e.source='attendance_daily' and ((a.id=any(v_deleted_attendance_ids) and not e.id=any(v_salary_ids)) or (e.id=any(v_salary_ids) and not a.id=any(v_deleted_attendance_ids))))
  then raise exception '案件含尚待確認的共用出勤或日薪關聯，未執行任何刪除'; end if;
- if exists(select 1 from jsonb_array_elements(v_current->'fk_paths') x
+ select string_agg(x->>'path',', ' order by x->>'path') into v_unsupported_paths from jsonb_array_elements(v_current->'fk_paths') x
    where (x->>'count')::bigint>0 and x->>'path' not in (
     'quotations.project_id',
     'quotations.project_id -> quotation_items.quotation_id',
     'quotations.project_id -> quotation_versions.quotation_id',
     'quotations.project_id -> billing_milestones.quotation_id',
     'quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id',
+    'quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id -> billing_document_items.billing_document_id',
+    'quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id -> payment_allocations.billing_document_id',
+    'quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id -> advance_applications.billing_document_id',
+    'quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id -> customer_credit_notes.billing_document_id',
     'quotations.project_id -> billing_documents.quotation_id',
     'quotations.project_id -> billing_documents.quotation_id -> billing_document_items.billing_document_id',
     'quotations.project_id -> billing_documents.quotation_id -> payment_allocations.billing_document_id',
@@ -1105,10 +1110,11 @@ begin
     'temporary_locations.merged_into_site_id -> employee_advances.temporary_location_id',
     'temporary_locations.merged_into_site_id -> expense_reports.temporary_location_id -> employee_advances.expense_report_id',
     'temporary_locations.merged_into_site_id -> cash_receipt_reports.temporary_location_id -> receipt_payment_links.receipt_id',
-    'photo_uploads.site_id','photo_uploads.site_id -> construction_reports.photo_upload_id'))
+    'photo_uploads.site_id','photo_uploads.site_id -> construction_reports.photo_upload_id');
+ if v_unsupported_paths is not null
   or exists(select 1 from public.line_flow_drafts d where d.organization_id=v_org and d.draft_payload->>'siteId'=p_site_id::text and not d.id=any(v_active_draft_ids))
   or (v_current->>'other_site_href_notices')::bigint>0
- then raise exception '案件含尚未整合的關聯，未執行任何刪除'; end if;
+ then raise exception '案件含尚未整合的關聯，未執行任何刪除' using detail=coalesce(v_unsupported_paths,'LINE 草稿或通知關聯待確認'); end if;
  -- Commit the exact cleanup receipt with the business transaction. No
  -- Storage API is called inside SQL and no file is removed before commit.
  insert into private.site_purge_media_cleanup(site_id,site_name,organization_id,actor_id,storage_path,object_id,object_version)

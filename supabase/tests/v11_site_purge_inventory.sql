@@ -259,6 +259,10 @@ do $formal$
 declare sid uuid:='c2230000-0000-4000-8000-000000000001'; p jsonb; next_p jsonb;
 begin
  p:=public.get_site_purge_inventory(sid);
+ if not exists(select 1 from jsonb_array_elements(p->'fk_paths') x where x->>'path'='quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id -> payment_allocations.billing_document_id' and x->>'count'='1' and x->>'depth'='4')
+ or not exists(select 1 from jsonb_array_elements(p->'fk_paths') x where x->>'path'='quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id -> advance_applications.billing_document_id' and x->>'count'='1' and x->>'depth'='4')
+ or not exists(select 1 from jsonb_array_elements(p->'fk_paths') x where x->>'path'='quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id -> customer_credit_notes.billing_document_id' and x->>'count'='2' and x->>'depth'='4')
+ then raise exception 'formal four-hop inventory missing'; end if;
  if p->'finance_retention_review_counts'->>'formal_quotes' is distinct from '1'
  or p->'finance_retention_review_counts'->>'quote_versions' is distinct from '1'
  or p->'finance_retention_review_counts'->>'issued_or_void_billing' is distinct from '1'

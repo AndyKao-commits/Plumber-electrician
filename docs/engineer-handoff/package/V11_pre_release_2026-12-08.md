@@ -187,3 +187,7 @@
 第 130 筆 Build #335、LINE #175 通過，DB #245 失敗於 v11_site_purge_inventory.sql:577 quotations_project_xor_repair。修正測試為 repair_case_id 唯一關聯，不改 constraint；新增 private.site_purge_quote_site 統一實際歸屬供附件、財務指紋、跨工地帳務及交易使用。FK inventory 擴至四跳、補維修報價子資料 allowlist，既有權限及原子交易不變。
 - 明確專屬保固、保固評估、客訴及維修關聯連結，加入內容指紋、鎖定、FK allowlist、同組織及雙端歸屬驗證，跨工地共用保固/客訴仍保護；刪除維修關聯連結而不刪另一維修案件。
 - 合成 fixture 驗證合法維修報價及正式版本刪除、其他工地維修報價/保固保留、專屬保固評估/客訴/相關維修連結清除。仍需最新 CI 及四跳、交叉保固負向測試。已入庫採購、材料使用與庫存、共用暫存地點、日薪更正及實機 Storage/UI 尚待。不新增 migration、不改正式環境、不合併 main。
+
+## 第 132 筆：修正四跳正式財務路徑
+第 131 筆 Build #336、LINE #176 通過，DB #246 失敗於 v11_site_purge_inventory.sql:318 正式財務 purge（尚未整合的關聯）。四跳清查新增直接工地報價→請款節點→請款單→請款細項/付款分配/預收抵充/折讓四條路徑。這些終端關聯已由原子交易的 children-first 精確刪除與嚴格 finance FK allowlist 支援；僅補齊路徑 allowlist，不放寬跨工地或角色規則。新增實際四跳付款分配、預收抵充、折讓計數回歸（跨工地折讓仍須拒絕）。未支援路徑錯誤 DETAIL 提供 schema 關聯名稱，不暴露資料內容，方便後續定位。
+維持未部署候選第 33 筆；第 132 筆 CI 待驗。#131 維修報價與保固/客訴 fixture 尚未走到，不提前判定通過。已入庫採購、材料使用/庫存、共用暫存地點、日薪/更正、實體 Storage/UI 仍待。未改正式環境、不合併 main。
