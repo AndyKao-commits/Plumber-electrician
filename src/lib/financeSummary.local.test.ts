@@ -18,11 +18,11 @@ describe('localDb FIN-006 財務摘要', () => {
   it('登錄成本需老闆；Member 摘要隱藏成本；免費保固保留成本', () => {
     const b = boss()
     const e = employee()
-    const repair = localDb.getRepairCases()[0]
+    const site = localDb.getSites()[0]
     const quote = localDb.createQuotation({
       createdBy: b.id,
       title: `摘要測試-${Date.now()}`,
-      repairCaseId: repair.id,
+      projectId: site.id,
       taxMode: 'zero',
     })
     localDb.addQuotationItem({

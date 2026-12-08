@@ -12,11 +12,11 @@ function boss() {
 describe('localDb 折讓／退款 FIN-005', () => {
   it('退款保留原收款；不可超退；折讓不重複扣現金', () => {
     const b = boss()
-    const repair = localDb.getRepairCases()[0]
+    const site = localDb.getSites()[0]
     const quote = localDb.createQuotation({
       createdBy: b.id,
       title: `退款測試-${Date.now()}`,
-      repairCaseId: repair.id,
+      projectId: site.id,
       taxMode: 'zero',
     })
     localDb.addQuotationItem({

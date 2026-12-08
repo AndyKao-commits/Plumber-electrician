@@ -107,7 +107,6 @@ import type {
   QuotationVersion,
   QuoteExportFormat,
   QuoteWorkflowStatus,
-  RepairCase,
   SiteProject,
   TaxMode,
 } from '@/domain/types'
@@ -167,7 +166,6 @@ const KEYS = {
   locationCheckins: 'eg.locationCheckins.v1',
   notices: 'eg.notices.v1',
   shortcuts: 'eg.shortcuts.v2',
-  repairCases: 'eg.repairCases.v2',
   quotations: 'eg.quotations.v2',
   quotationItems: 'eg.quotationItems.v1',
   quotationVersions: 'eg.quotationVersions.v1',
@@ -218,7 +216,6 @@ const emptyUsers: AppUser[] = []
 const emptySites: SiteProject[] = []
 const emptyAttendance: AttendanceRecord[] = []
 const emptyNotices: AppNotice[] = []
-const emptyRepairs: RepairCase[] = []
 const emptyQuotes: Quotation[] = []
 const emptyQuoteItems: QuotationItem[] = []
 const emptyQuoteVersions: QuotationVersion[] = []
@@ -253,22 +250,6 @@ const emptyAuditLogs: AuditLogEntry[] = []
 
 function write<T>(key: string, value: T) {
   localStorage.setItem(key, JSON.stringify(value))
-}
-
-function normalizeLocalRepair(r: RepairCase & { title?: string }): RepairCase {
-  const problemDescription =
-    r.problemDescription?.trim() || r.title?.trim() || '（未填問題）'
-  return {
-    ...r,
-    caseNumber: r.caseNumber || `RC-${r.id.slice(-6)}`,
-    problemDescription,
-    title: r.title?.trim() || problemDescription,
-    status: r.status || 'pending_schedule',
-    customerName: r.customerName ?? null,
-    customerId: r.customerId ?? null,
-    siteId: r.siteId ?? null,
-    updatedAt: r.updatedAt || r.createdAt,
-  }
 }
 
 function normalizeLocalQuote(q: Quotation): Quotation {
@@ -407,27 +388,10 @@ function seedIfNeeded() {
     },
   ]
 
-  const seededRepairs: RepairCase[] = [
-    {
-      id: 'repair-1',
-      organizationId: ORG_ID,
-      caseNumber: 'RC-SEED-0001',
-      problemDescription: '廚房水管漏水',
-      title: '廚房水管漏水',
-      status: 'pending_schedule',
-      siteId: 'site-b',
-      customerName: '陳小姐',
-      createdAt: now,
-      updatedAt: now,
-    },
-  ]
-
   write(KEYS.users, seededUsers)
   write(KEYS.sites, seededSites)
   write(KEYS.attendance, emptyAttendance)
   write(KEYS.notices, seededNotices)
-  // Keep the read-only historical quotation fixture without overwriting existing records.
-  if (localStorage.getItem(KEYS.repairCases) === null) write(KEYS.repairCases, seededRepairs)
   write(KEYS.quotations, emptyQuotes)
   write(KEYS.quotationItems, emptyQuoteItems)
   write(KEYS.quotationVersions, emptyQuoteVersions)
@@ -1230,12 +1194,6 @@ export const localDb = {
     return out.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'))
   },
 
-  getRepairCases(): RepairCase[] {
-    return read(KEYS.repairCases, emptyRepairs)
-      .map(normalizeLocalRepair)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  },
-
   getQuotations(): Quotation[] {
     return this.getAllQuotationsRaw().filter((q) => !q.deletedAt)
   },
@@ -1319,7 +1277,6 @@ export const localDb = {
       id,
       organizationId: ORG_ID,
       projectId: input.projectId ?? null,
-      repairCaseId: input.repairCaseId ?? null,
       title: input.title.trim(),
       status: 'draft',
       workflowStatus: 'editing',

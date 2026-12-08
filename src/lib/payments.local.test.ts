@@ -10,11 +10,11 @@ function boss() {
 
 function acceptedQuote(title: string) {
   const b = boss()
-  const repair = localDb.getRepairCases()[0]
+  const site = localDb.getSites()[0]
   const quote = localDb.createQuotation({
     createdBy: b.id,
     title,
-    repairCaseId: repair.id,
+    projectId: site.id,
     taxMode: 'zero',
   })
   localDb.addQuotationItem({

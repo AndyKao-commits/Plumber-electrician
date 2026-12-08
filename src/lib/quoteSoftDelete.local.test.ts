@@ -18,11 +18,11 @@ function member() {
 
 function makeQuote(title: string) {
   const b = boss()
-  const repair = localDb.getRepairCases()[0]
+  const site = localDb.getSites()[0]
   return localDb.createQuotation({
     createdBy: b.id,
     title,
-    repairCaseId: repair.id,
+    projectId: site.id,
     taxMode: 'exclusive',
     customerName: '測試客戶',
   })

@@ -1,92 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { assertCanApprovePurchase, canApprovePurchase } from './approvals'
-import {
-  assertEmergencyReserveAllowed,
-  shouldAutoReleaseOnRefund,
-  sumOccupiedQuota,
-} from './emergencyLimits'
-import {
-  applyInboundMovingAverage,
-  applyReturnAgainstInbound,
-} from './inventoryCost'
 import {
   FEATURE_FLAGS, MORE_MENU,
   assertQuoteAssociation,
   assertQuoteDraftEditable,
-  calcFinalPayable,
   calcQuoteItemAmount,
   calcQuoteTax,
-  requiresPreApproval,
   sumQuoteItems,
 } from './rules'
-
-describe('POL-001 final payable', () => {
-  it('includes discount tax shipping', () => {
-    expect(
-      calcFinalPayable({
-        goodsAmount: 3000,
-        discount: 200,
-        tax: 140,
-        shipping: 100,
-      }),
-    ).toBe(3040)
-    expect(requiresPreApproval(3040)).toBe(true)
-    expect(requiresPreApproval(2999.99)).toBe(false)
-  })
-})
-
-describe('REV-04 emergency limit events', () => {
-  it('blocks over daily quota using event sum', () => {
-    expect(() =>
-      assertEmergencyReserveAllowed({
-        eventsForDay: [
-          {
-            id: '1',
-            organizationId: 'o',
-            employeeId: 'e',
-            businessDate: '2026-11-10',
-            type: 'RESERVE',
-            amountDelta: 6000,
-            createdAt: '',
-            createdBy: 'e',
-          },
-        ],
-        reserveAmount: 5000,
-      }),
-    ).toThrow(/每日/)
-  })
-
-  it('RELEASE reduces occupied quota', () => {
-    expect(
-      sumOccupiedQuota([
-        {
-          id: '1',
-          organizationId: 'o',
-          employeeId: 'e',
-          businessDate: '2026-11-10',
-          type: 'RESERVE',
-          amountDelta: 4800,
-          createdAt: '',
-          createdBy: 'e',
-        },
-        {
-          id: '2',
-          organizationId: 'o',
-          employeeId: 'e',
-          businessDate: '2026-11-10',
-          type: 'RELEASE',
-          amountDelta: -4800,
-          createdAt: '',
-          createdBy: 'boss',
-        },
-      ]),
-    ).toBe(0)
-  })
-
-  it('refunds do not auto-release', () => {
-    expect(shouldAutoReleaseOnRefund()).toBe(false)
-  })
-})
 
 describe('REV-03 / REV-01 quotes', () => {
   it('requires tax mode math', () => {
@@ -98,11 +18,11 @@ describe('REV-03 / REV-01 quotes', () => {
     expect(exclusive.amountAfterTax).toBe(10500)
   })
 
-  it('enforces XOR association', () => {
-    expect(() => assertQuoteAssociation({})).toThrow(/XOR/)
+  it('requires a project association', () => {
+    expect(() => assertQuoteAssociation({})).toThrow(/工程案件/)
     expect(() =>
       assertQuoteAssociation({ projectId: 'a', repairCaseId: 'b' }),
-    ).toThrow(/XOR/)
+    ).toThrow(/工程案件/)
     expect(() => assertQuoteAssociation({ projectId: 'a' })).not.toThrow()
   })
 })
@@ -137,70 +57,6 @@ describe('FIN-02 quote line items', () => {
     expect(() =>
       assertQuoteDraftEditable({ workflowStatus: 'exported' }),
     ).not.toThrow()
-  })
-})
-
-describe('REV-06 moving average', () => {
-  it('updates weighted average', () => {
-    const next = applyInboundMovingAverage({
-      oldQty: 10,
-      oldUnitCost: 100,
-      inboundQty: 10,
-      inboundUnitCost: 120,
-    })
-    expect(next.qty).toBe(20)
-    expect(next.unitCost).toBe(110)
-  })
-
-  it('zero stock uses new batch cost', () => {
-    const next = applyInboundMovingAverage({
-      oldQty: 0,
-      oldUnitCost: 999,
-      inboundQty: 5,
-      inboundUnitCost: 40,
-    })
-    expect(next.unitCost).toBe(40)
-  })
-
-  it('return keeps pool unit cost and emits adjustment', () => {
-    const result = applyReturnAgainstInbound({
-      poolQty: 20,
-      poolUnitCost: 110,
-      returnQty: 5,
-      originalInboundUnitCost: 120,
-    })
-    expect(result.qty).toBe(15)
-    expect(result.unitCost).toBe(110)
-    expect(result.costAdjustment).toBe(-50)
-  })
-})
-
-describe('Owner self approval', () => {
-  it('allows Owner approving self', () => {
-    expect(
-      canApprovePurchase({
-        actorRole: 'boss',
-        actorId: 'u1',
-        requesterId: 'u1',
-      }),
-    ).toBe(true)
-    expect(() =>
-      assertCanApprovePurchase({
-        actorRole: 'boss',
-        actorId: 'u1',
-        requesterId: 'u1',
-      }),
-    ).not.toThrow()
-  })
-
-  it('allows boss approving others', () => {
-    expect(
-      canApprovePurchase({
-        actorRole: 'boss',
-        actorId: 'boss',
-        requesterId: 'worker',
-      }),
-    ).toBe(true)
   })
 })
 

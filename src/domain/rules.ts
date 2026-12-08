@@ -1,12 +1,10 @@
 import { roundMoney } from './money'
 import type {
-  PurchaseRuleSnapshot,
   QuotationItem,
   QuotationItemKind,
   TaxMode,
   UserRole,
 } from './types'
-import { applyInboundMovingAverage } from './inventoryCost'
 
 /** Confirmed product rules from planning conversations. */
 export const PRODUCT = {
@@ -35,21 +33,6 @@ export const ROLES: Record<
 > = {
   boss: { label: '老闆', defaultFinanceAuth: true },
   employee: { label: '員工／師傅', defaultFinanceAuth: false },
-}
-
-/** POL-001 + 一般採購門檻：最終應付金額（折扣後含稅運） */
-export const PURCHASE_PREAPPROVAL_THRESHOLD_NTD = 3000
-
-/** 緊急採購單次上限 */
-export const EMERGENCY_PURCHASE_SINGLE_LIMIT_NTD = 5000
-
-/** POL-002：緊急採購每人每日累計上限（Asia/Taipei） */
-export const EMERGENCY_PURCHASE_DAILY_LIMIT_NTD = 10_000
-
-export const DEFAULT_PURCHASE_RULES: PurchaseRuleSnapshot = {
-  preApprovalThresholdNtd: PURCHASE_PREAPPROVAL_THRESHOLD_NTD,
-  emergencySingleLimitNtd: EMERGENCY_PURCHASE_SINGLE_LIMIT_NTD,
-  emergencyDailyLimitNtd: EMERGENCY_PURCHASE_DAILY_LIMIT_NTD,
 }
 
 export const FEATURE_FLAGS = {
@@ -111,23 +94,6 @@ export const MORE_MENU = [
   ] },
 ] as const
 
-export type FinalPayableInput = {
-  goodsAmount: number
-  discount?: number
-  tax?: number
-  shipping?: number
-  otherBuyerFees?: number
-}
-
-/** 最終應付金額 = 商品 - 折扣 + 稅 + 運費 + 其他應由買方負擔費用 */
-export function calcFinalPayable(input: FinalPayableInput): number {
-  const discount = input.discount ?? 0
-  const tax = input.tax ?? 0
-  const shipping = input.shipping ?? 0
-  const other = input.otherBuyerFees ?? 0
-  return roundMoney(input.goodsAmount - discount + tax + shipping + other)
-}
-
 export function calcQuoteTax(input: {
   amountBeforeTax: number
   taxMode: TaxMode
@@ -159,10 +125,8 @@ export function assertQuoteAssociation(input: {
   projectId?: string | null
   repairCaseId?: string | null
 }): void {
-  const hasProject = Boolean(input.projectId)
-  const hasRepair = Boolean(input.repairCaseId)
-  if (hasProject === hasRepair) {
-    throw new Error('報價必須恰好關聯一個工程或一個維修案件（REV-01 XOR）')
+  if (!input.projectId || input.repairCaseId) {
+    throw new Error('報價必須關聯工程案件')
   }
 }
 
@@ -227,44 +191,8 @@ export function assertQuoteDraftEditable(input: {
   }
 }
 
-export function requiresPreApproval(
-  finalPayableNtd: number,
-  thresholdNtd = PURCHASE_PREAPPROVAL_THRESHOLD_NTD,
-): boolean {
-  return finalPayableNtd >= thresholdNtd
-}
-
-export function isWithinEmergencySingleLimit(
-  finalPayableNtd: number,
-  singleLimitNtd = EMERGENCY_PURCHASE_SINGLE_LIMIT_NTD,
-): boolean {
-  return finalPayableNtd <= singleLimitNtd
-}
-
-export function isWithinEmergencyDailyLimit(
-  usedTodayNtd: number,
-  nextFinalPayableNtd: number,
-  dailyLimitNtd = EMERGENCY_PURCHASE_DAILY_LIMIT_NTD,
-): boolean {
-  return usedTodayNtd + nextFinalPayableNtd <= dailyLimitNtd
-}
-
 export {
   canViewSensitiveFinance,
   canViewOthersPayroll,
 } from './permissions'
 
-/** Moving weighted average unit cost (org+material pool). */
-export function movingAverageUnitCost(
-  oldQty: number,
-  oldUnitCost: number,
-  inboundQty: number,
-  inboundUnitCost: number,
-): number {
-  return applyInboundMovingAverage({
-    oldQty,
-    oldUnitCost,
-    inboundQty,
-    inboundUnitCost,
-  }).unitCost
-}
