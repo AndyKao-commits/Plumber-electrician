@@ -431,6 +431,11 @@ do $active_test$
 declare sid uuid:='c2300000-0000-4000-8000-000000000001'; p jsonb;
 begin
  p:=public.get_site_purge_inventory(sid);
+ if not public.claim_line_event_lease('UCI-active-purge-worker','a2300000-0000-4000-8000-000000000011') then raise exception 'CI event lease not acquired'; end if;
+ begin perform private.purge_site_field_only_atomic(sid,'CI active target',p); raise exception 'live LINE event ignored';
+ exception when lock_not_available then null; end;
+ if not exists(select 1 from public.line_flow_drafts where id='f2300000-0000-4000-8000-000000000001') then raise exception 'live draft deleted'; end if;
+ perform public.release_line_event_lease('UCI-active-purge-worker','a2300000-0000-4000-8000-000000000011');
  if p->'known_attachment_inventory'->>'eligible_active_drafts' is distinct from '1' then raise exception 'active draft missing'; end if;
  update public.line_flow_drafts set flow_status='processing' where id='f2300000-0000-4000-8000-000000000001';
  p:=public.get_site_purge_inventory(sid);
@@ -444,5 +449,46 @@ begin
  or not exists(select 1 from public.line_flow_drafts where id='f2300000-0000-4000-8000-000000000002')
  or (select count(*) from private.site_purge_media_cleanup where site_id=sid)<>1
  then raise exception 'active draft purge inconsistent'; end if;
+ begin insert into public.line_flow_drafts(organization_id,profile_id,line_user_id,flow_type,flow_status,current_step,draft_payload)
+ values(public.current_user_org_id(),'b2300000-0000-4000-8000-000000000002','UCI-active-purge-worker','purchase','collecting','confirm',jsonb_build_object('siteId',sid));
+ raise exception 'stale draft recreated'; exception when insufficient_privilege then null; end;
 end $active_test$;
+rollback;
+
+-- Legacy shared construction photo: preserve one exact surviving report site
+-- and reject a multi-site visibility decision rather than guessing.
+begin;
+insert into public.organizations(id,name) values('a2310000-0000-4000-8000-000000000001','CI shared report');
+insert into public.profiles(id,organization_id,name,role,access_template) values
+ ('b2310000-0000-4000-8000-000000000001','a2310000-0000-4000-8000-000000000001','CI manager','boss','owner'),
+ ('b2310000-0000-4000-8000-000000000002','a2310000-0000-4000-8000-000000000001','CI worker','employee','member');
+insert into public.sites(id,organization_id,name) values
+ ('c2310000-0000-4000-8000-000000000001','a2310000-0000-4000-8000-000000000001','CI shared target'),
+ ('c2310000-0000-4000-8000-000000000002','a2310000-0000-4000-8000-000000000001','CI shared keep'),
+ ('c2310000-0000-4000-8000-000000000003','a2310000-0000-4000-8000-000000000001','CI third site');
+insert into storage.objects(bucket_id,name) values ('site-photos','a2310000-0000-4000-8000-000000000001/b2310000-0000-4000-8000-000000000002/photo.jpg');
+insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_path,source,status) values
+ ('d2310000-0000-4000-8000-000000000001','a2310000-0000-4000-8000-000000000001','b2310000-0000-4000-8000-000000000002','c2310000-0000-4000-8000-000000000001','a2310000-0000-4000-8000-000000000001/b2310000-0000-4000-8000-000000000002/photo.jpg','app','linked');
+insert into public.construction_reports(id,organization_id,site_id,author_id,body,photo_upload_id) values
+ ('e2310000-0000-4000-8000-000000000001','a2310000-0000-4000-8000-000000000001','c2310000-0000-4000-8000-000000000001','b2310000-0000-4000-8000-000000000002','CI target report','d2310000-0000-4000-8000-000000000001'),
+ ('e2310000-0000-4000-8000-000000000002','a2310000-0000-4000-8000-000000000001','c2310000-0000-4000-8000-000000000002','b2310000-0000-4000-8000-000000000002','CI keep report','d2310000-0000-4000-8000-000000000001'),
+ ('e2310000-0000-4000-8000-000000000003','a2310000-0000-4000-8000-000000000001','c2310000-0000-4000-8000-000000000003','b2310000-0000-4000-8000-000000000002','CI third report','d2310000-0000-4000-8000-000000000001');
+select set_config('request.jwt.claim.sub','b2310000-0000-4000-8000-000000000001',true);
+do $shared_report$
+declare sid uuid:='c2310000-0000-4000-8000-000000000001'; p jsonb;
+begin
+ p:=public.get_site_purge_inventory(sid);
+ begin perform private.purge_site_field_only_atomic(sid,'CI shared target',p); raise exception 'ambiguous photo re-anchor allowed';
+ exception when raise_exception then if sqlerrm not like '%尚未支援%' then raise; end if; end;
+ delete from public.construction_reports where id='e2310000-0000-4000-8000-000000000003';
+ begin perform private.purge_site_field_only_atomic(sid,'CI shared target',p); raise exception 'stale report references accepted';
+ exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
+ p:=public.get_site_purge_inventory(sid);
+ if private.purge_site_field_only_atomic(sid,'CI shared target',p) is distinct from sid then raise exception 'shared construction purge failed'; end if;
+ if not exists(select 1 from public.photo_uploads where id='d2310000-0000-4000-8000-000000000001' and site_id='c2310000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.construction_reports where id='e2310000-0000-4000-8000-000000000002' and photo_upload_id='d2310000-0000-4000-8000-000000000001')
+ or not exists(select 1 from storage.objects where name='a2310000-0000-4000-8000-000000000001/b2310000-0000-4000-8000-000000000002/photo.jpg')
+ or exists(select 1 from private.site_purge_media_cleanup where site_id=sid)
+ then raise exception 'shared report photo lost'; end if;
+end $shared_report$;
 rollback;

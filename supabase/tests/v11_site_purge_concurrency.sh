@@ -50,6 +50,28 @@ commit;
 SQL
 wait "$writer" || { cat "$tmp/writer"; exit 1; }
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
+update public.profiles set line_user_id='UCI-purge-concurrent' where id='b2260000-0000-4000-8000-000000000001';
+set role service_role;
+select public.claim_line_event_lease('UCI-purge-concurrent','a2260000-0000-4000-8000-000000000099');
+SQL
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+begin;
+select set_config('request.jwt.claim.sub','b2260000-0000-4000-8000-000000000001',true);
+do $line_race$
+declare sid uuid:='c2260000-0000-4000-8000-000000000001'; p jsonb;
+begin
+ p:=public.get_site_purge_inventory(sid);
+ begin perform private.purge_site_field_only_atomic(sid,'CI purge target',p); raise exception 'committed LINE lease ignored';
+ exception when lock_not_available then null; end;
+ if not exists(select 1 from public.sites where id=sid) then raise exception 'LINE lease failed to preserve site'; end if;
+end $line_race$;
+commit;
+SQL
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+set role service_role;
+select public.release_line_event_lease('UCI-purge-concurrent','a2260000-0000-4000-8000-000000000099');
+SQL
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
 begin;
 select set_config('request.jwt.claim.sub','b2260000-0000-4000-8000-000000000001',true);
 do $race$

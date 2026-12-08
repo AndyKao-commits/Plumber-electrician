@@ -51,6 +51,8 @@ begin
    select x.path,
     exists(select 1 from storage.objects o where o.bucket_id='site-photos' and o.name=x.path) as catalog_present,
     coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'site_id',p.site_id,'uploaded_by',p.uploaded_by,'source',p.source,'batch_id',p.batch_id,'deletion_requested_at',p.deletion_requested_at,'deletion_requested_by',p.deletion_requested_by) order by p.id) from public.photo_uploads p where p.storage_path=x.path),'[]'::jsonb) as photo_refs,
+    coalesce((select jsonb_agg(jsonb_build_object('id',r.id,'organization_id',r.organization_id,'site_id',r.site_id) order by r.id)
+      from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where p.storage_path=x.path),'[]'::jsonb) as report_refs,
     coalesce((select jsonb_agg(to_jsonb(o) order by o.id) from storage.objects o where o.bucket_id='site-photos' and o.name=x.path),'[]'::jsonb) as catalog_rows,
     not exists(select 1 from public.photo_uploads p where p.storage_path=x.path and p.organization_id=v_org) as missing_registration,
     exists(select 1 from public.photo_uploads p where p.storage_path=x.path and p.deletion_requested_at is not null) as deletion_in_progress,
@@ -76,7 +78,7 @@ begin
   'submitted_drafts',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from site_submissions d),'[]'::jsonb),
   'active_drafts',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from site_active_drafts d),'[]'::jsonb),
   'paths',coalesce(jsonb_agg(jsonb_build_object('path',path,'catalog_present',catalog_present,
-   'photo_refs',photo_refs,'catalog_rows',catalog_rows,'missing_registration',missing_registration,
+   'photo_refs',photo_refs,'report_refs',report_refs,'catalog_rows',catalog_rows,'missing_registration',missing_registration,
    'deletion_in_progress',deletion_in_progress,'invalid_org_prefix',invalid_org_prefix,
    'shared_or_conflicting',shared_or_conflicting,
    'disposition',case when shared_or_conflicting then 'preserve_shared'
@@ -668,6 +670,25 @@ revoke all on function public.list_pending_site_purge_cleanups() from public,ano
 grant execute on function public.list_pending_site_purge_cleanups() to authenticated;
 notify pgrst,'reload schema';
 
+-- Reject stale site selections from an event that had read an old draft.
+-- The existing LINE lease guards whole-event concurrency; this is a final
+-- database integrity check for non-FK JSON references.
+create function private.guard_line_draft_site_exists() returns trigger
+language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $draft_site$
+begin
+ if new.flow_type in ('purchase','photo_upload') and new.flow_status in ('collecting','awaiting_confirmation','processing','paused')
+ and coalesce(new.draft_payload->>'misc','false')='false'
+ and nullif(new.draft_payload->>'siteId','') is not null then
+  if not exists(select 1 from public.sites s where s.id::text=new.draft_payload->>'siteId' and s.organization_id=new.organization_id) then
+   raise exception '工地已刪除或無權存取，請重新選擇' using errcode='42501';
+  end if;
+ end if;
+ return new;
+end $draft_site$;
+revoke all on function private.guard_line_draft_site_exists() from public,anon,authenticated,service_role;
+create trigger trg_guard_line_draft_site_exists before insert or update of draft_payload,flow_status on public.line_flow_drafts
+for each row execute function private.guard_line_draft_site_exists();
+
 -- Internal transaction building block only: no authenticated/public/service
 -- EXECUTE grant, no frontend integration. It intentionally fails closed for
 -- every nonzero unsupported path. Do not deploy as a complete purge API.
@@ -717,6 +738,15 @@ begin
  if p_confirm_name is distinct from v_name then raise exception '案件名稱確認不符'; end if;
  -- Non-FK href and draft JSON need a write barrier, not just a row lock.
  -- NOWAIT rejects concurrent writers instead of queuing this operation.
+ -- LINE leases cover the full private-chat handler, including external
+ -- Storage upload and compensating cleanup. The table barrier serializes
+ -- lease claims/releases with the purge; committed live leases are rejected.
+ -- Check every linked member in this organization, including events before
+ -- they select a site. Never steal or expire a lease here.
+ lock table public.line_event_leases in share row exclusive mode nowait;
+ if exists(select 1 from public.line_event_leases l join public.profiles p on p.line_user_id=l.line_user_id
+   where p.organization_id=v_org and l.expires_at>clock_timestamp())
+ then raise exception '團隊 LINE 操作處理中，請完成後重新預覽' using errcode='55P03'; end if;
  lock table public.notices,public.line_flow_drafts,public.photo_uploads,public.construction_reports in share row exclusive mode nowait;
  -- Internal draft finance subset: conservative fail-fast barriers on known
  -- financial writers, including references not covered by a site FK.
@@ -830,11 +860,16 @@ begin
    and d.draft_payload->>'batchId'=p.batch_id::text and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id
    and p.source='line' and p.status='pending'))
  or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and p.batch_id is not null)
- -- Never detach construction media if another site's report depends on
- -- its current site-scoped visibility. Financial media uses uploader/manager ACL.
- or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and p.site_id=p_site_id and
-   (not public.photo_path_is_finance(p.storage_path)
-    or exists(select 1 from public.construction_reports r where r.photo_upload_id=p.id and r.site_id is distinct from p_site_id)))
+ -- Shared construction media may be re-anchored only to exactly one
+ -- verified surviving report site; do not widen access to the whole org.
+ -- Financial media retains the uploader/manager ACL and no site anchor.
+ or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and p.site_id=p_site_id and (
+    (public.photo_path_is_finance(p.storage_path) and exists(select 1 from public.construction_reports r where r.photo_upload_id=p.id and r.site_id is distinct from p_site_id))
+    or (not public.photo_path_is_finance(p.storage_path) and (
+      (select count(distinct r.site_id) from public.construction_reports r where r.photo_upload_id=p.id and r.site_id<>p_site_id)<>1
+      or exists(select 1 from public.construction_reports r left join public.sites s on s.id=r.site_id
+       where r.photo_upload_id=p.id and r.site_id is distinct from p_site_id
+        and (r.organization_id is distinct from v_org or s.organization_id is distinct from v_org))))))
  or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and (
    exists(select 1 from public.expense_reports e where e.receipt_photo_path=p.storage_path and e.organization_id is distinct from v_org)
    or exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=p.storage_path and r.organization_id is distinct from v_org)
@@ -1008,6 +1043,12 @@ begin
  delete from public.location_checkins where organization_id=v_org and site_id=p_site_id;
  delete from public.construction_reports where organization_id=v_org and site_id=p_site_id;
  delete from public.photo_uploads where organization_id=v_org and id=any(v_photo_ids);
+ -- Reports for the deleted site are already gone. Re-anchor the exact
+ -- surviving construction photo without modifying its owner or path.
+ update public.photo_uploads p set site_id=(
+   select distinct r.site_id from public.construction_reports r where r.photo_upload_id=p.id
+ ) where p.organization_id=v_org and p.id=any(v_shared_photo_ids) and p.site_id=p_site_id
+ and exists(select 1 from public.construction_reports r where r.photo_upload_id=p.id);
  update public.photo_uploads set site_id=null where organization_id=v_org and id=any(v_shared_photo_ids) and site_id=p_site_id;
  delete from public.line_flow_drafts where organization_id=v_org and id=any(v_submitted_draft_ids||v_active_draft_ids);
  delete from public.daily_log_versions v using public.daily_logs l where v.daily_log_id=l.id and l.organization_id=v_org and l.site_id=p_site_id and v.organization_id=v_org;

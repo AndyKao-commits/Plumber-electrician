@@ -157,3 +157,9 @@
 第 125 筆 Build #330、DB #240、LINE #170 全通過。擴充既有未部署第 33 筆 migration。
 - 納入已選定工地、collecting/awaiting_confirmation/paused、未提交的 purchase/photo_upload 草稿及其精確批次；計畫指紋納入草稿內容。交易驗證批次、組織、上傳者、照片狀態、明確收據路徑及是否被其他草稿引用，符合條件才隨工地清除並保留附件清除紀錄。Processing、混用/未解析批次及不支援草稿仍拒絕，不自動重送或重啟 LINE 操作。
 - 合成 SQL 測試：明確活動草稿與待上傳照片清除、processing 草稿拒絕、其他工地草稿保留。最新 CI 待驗。尚需核對 LINE service-role 上傳與草稿更新並行（包含已取得舊 draft 的請求），共用施工照片可見性、其餘日薪/更正與財務回歸，以及完整公開 RPC/網站與實機。不開放整案 purge、未修改正式環境。
+
+## 第 127 筆：LINE 事件並行屏障與共用施工照片
+第 126 筆 Build #331、DB #241、LINE #171 全通過。維持未部署候選第 33 筆。
+- 沿用 LINE 私聊既有 line_event_leases，工地交易以 NOWAIT 鎖住 lease table 並拒絕本組織任何未到期的已提交事件 lease（含選工地前）。避免刪除期間新事件取得 lease，並保護事件進行中 Storage 上傳與 metadata 寫入；不新增背景工作、不搶占 lease。新增 active purchase/photo_upload 草稿 JSON 工地存在性檢查，拒絕刪除後舊 siteId 被重新寫入。保守限制可能暫時阻擋同組織其他 LINE 操作；需後續驗證 lease 過期與 Edge 實際執行時間。
+- 共用非財務施工照片若能核對唯一同組織存續施工回報工地，保留 metadata、Storage、原上傳者並改關聯至該工地；不擴大為全組織可見。多工地/跨組織/財務混合或未知批次仍保護，不猜測。附件指紋納入精確 report IDs、組織及 site IDs。
+- 新增合成回歸：已提交 LINE lease 拒絕、跨連線 lease 釋放後重新預覽、刪除後舊草稿拒絕、共用施工照片唯一存續工地關聯與多工地拒絕。尚未驗證最新 CI；需核對真實照片可見性、舊資料異常、並行 claim 反向測試、剩餘財務/日薪更正及 Storage 實機。整案公開 RPC 和網站 UI 尚未接入。未修改正式環境或合併 main。
