@@ -1,0 +1,42 @@
+# V1.1｜建立／刪除完整性及發布門檻
+Owner 2026-12-08 確認。第 114 筆基準 1abd89e22508a2aae0f842ed529c1d6161186062；第 115 筆初步原始碼盤點，非全站完成證明。
+
+## 固定政策及最新規則
+所有可建立業務資料須有刪除機制；完成、結案、審核、歷史狀態不是永久拒絕理由。停用、作廢不能一律取代永久刪除。工地刪除須移除專屬關聯與附件，保護其他工地、共用資料、帳務完整性、依法保存資料與安全稽核。保留既有角色及授權；個別 site_delete 不代表財務薪資權限。刪除須後端驗權、ID 關聯分析、影響預覽、確認、DB 原子交易、Storage 一致性及稽核。不得以開發 migration 清除正式業務資料。
+維持 Online-only、Reply-only、封閉註冊；不新增環境/備份、不重播 ledger、不擅自合併或部署、不擴充無關功能。
+
+## 初步對照矩陣
+每列須補 UI、API/RPC、RLS、交易、附件及測試證據才能結案。部分為已找到程式但不證明完整；待查表示未核對全部入口及後端。
+
+| 模組 | 已讀原始碼／現況 | 待完成 |
+|---|---|---|
+| 工地、指派 | useSites、SiteDetailPage、deleteSite、20261207153000 | 舊 RPC 拒絕歷史、解除帳務關聯、軟刪報價；不符合新規則，安全完整清除未完成 |
+| 照片 | usePhotos、deletePhotoUploads、20261207155000 | prepare/confirm 拒絕回報引用；專屬及共用附件處理 |
+| 施工回報 | ReportsPage、useReports、createConstructionReport | 建立原子化候選，缺刪除 |
+| 出勤、更正 | useAttendance、AttendancePage | 打卡／申請刪除、跨工地班次及薪資相依待查 |
+| 地點 | createLocationCheckin、LocationCheckinPage | 獨立刪除方法待補 |
+| 暫存地點 | useTemporaryLocations | 新增、管理、合併；永久刪除及共用引用待查 |
+| 支出、收款 | purgeExpenseReport、purgeCashReceipt | 只允許已作廢後永久刪除；核對 RLS、憑證、核銷及付款連結 |
+| 代墊、核銷 | createEmployeeAdvance、cancelEmployeeAdvance | 取消非永久刪除；核對核銷、支出依賴 |
+| 報價、版本、細項 | softDeleteQuotation、softDeleteQuotationVersion、removeQuotationItem | 軟刪非永久刪除；正式版本與財務依賴 |
+| 追加減、成本 | createChangeOrder、addChangeOrderItem、removeChangeOrderItem、createCaseOperatingCost | 細項移除已有；整筆及成本刪除待查 |
+| 請款、節點 | manageBillingRecord、20261208092900 | 草稿刪除、正式作廢、節點取消；正式永久刪除及付款相依 |
+| 付款、預收、折讓、退款、分配 | createCustomerPayment/Advance/CreditNote/Refund、voidLinkedReceiptPayment | 共用款項與交易關聯待查 |
+| 薪資、發放、更正 | useSalary、useSalaryStatements | 建立、確認、發放、取消；永久刪除及跨工地薪資處理 |
+| 待辦、通知 | TodosPage、NotificationsPage、useNotices、deleteNotice | 本筆補個人待辦刪除入口；指派者/管理員管理、完成待辦與稽核待查 |
+| 帳號 | createMemberAccount、deleteMemberAccount、admin-delete-member | 已有 Edge；Auth、Storage、共享歷史與薪資待查 |
+| 權限、角色群組 | createRoleGroup、AccessPage | 自訂群組刪除、成員移轉待查 |
+| 支出分類、設定 | useExpenseCategories、useOrgSpendSettings | 建立、排序、更新；刪除及歷史引用待查 |
+| LINE 綁定、草稿 | createLineBindCode、line-unbind、line-webhook、20261207165000 | 解除及清理已有；附件、資料範圍與實機待查 |
+| 工地缺失、日誌 | useDefects、useDailyLogs | 建立、發布及狀態操作；可達入口與刪除待查 |
+| 稽核、法定資料 | audit_logs、正式快照防護 | 保留必要證據，依法保存部分須明確處理 |
+
+## 工地清除實作順序（未完成）
+1. 盤點正式 catalog、候選 SQL、直接 FK、間接報價/請款/付款/薪資、notices.href 及 Storage 路徑。不以名稱或 UI 可見數量為完整預覽。
+2. 後端依資料敏感度驗權；預覽及確認時重算與鎖定。舊 purge RPC 保持撤權，不直接恢復不安全流程。
+3. DB 與 Storage 無跨系統原子交易；分階段處理，部分失敗須人工核對，不自動補送、不直接 SQL 刪 storage.objects、不誤刪共用物件。
+4. 移除專屬資料，保留共用人員及其他案件；共用財務／薪資須明確分配或更正，不任意改寫正式快照或法定紀錄。
+5. CI 合成資料驗證角色、跨組織、完整 FK、共用引用、重複/並行、晚期失敗回滾；實機 Storage 及 R01–R16 仍需證據。不對正式資料執行測試寫入。
+
+## 發布門檻
+依序完成最新三套 CI、完整建立/刪除矩陣及工地清除、雙 PR 相容性、封閉帳號、UI、Online-only/Reply-only、正式 ledger/PG17/Edge/Storage、R01–R16、正式授權與部署。無可用還原點證據；任何可能破壞共用或法定資料的未驗證正式變更均停止。

@@ -15,6 +15,8 @@ insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_
  ('d2180000-0000-4000-8000-000000000002','a2180000-0000-4000-8000-000000000001','b2180000-0000-4000-8000-000000000001','c2180000-0000-4000-8000-000000000002','a2180000-0000-4000-8000-000000000001/b2180000-0000-4000-8000-000000000001/photo-b.jpg','app','pending'),
  ('d2180000-0000-4000-8000-000000000003','a2180000-0000-4000-8000-000000000002','b2180000-0000-4000-8000-000000000002',null,'a2180000-0000-4000-8000-000000000002/b2180000-0000-4000-8000-000000000002/photo-c.jpg','app','pending'),
  ('d2180000-0000-4000-8000-000000000004','a2180000-0000-4000-8000-000000000001','b2180000-0000-4000-8000-000000000001',null,'a2180000-0000-4000-8000-000000000001/b2180000-0000-4000-8000-000000000001/photo-d.jpg','app','pending');
+insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_path,source,status) values
+ ('d2180000-0000-4000-8000-000000000005','a2180000-0000-4000-8000-000000000001','b2180000-0000-4000-8000-000000000001','c2180000-0000-4000-8000-000000000001','a2180000-0000-4000-8000-000000000001/b2180000-0000-4000-8000-000000000001/photo-e.jpg','app','linked');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b2180000-0000-4000-8000-000000000001',true);
 insert into public.construction_reports(id,organization_id,site_id,author_id,body,photo_upload_id) values
@@ -39,7 +41,12 @@ begin
   raise exception 'cross-org report accepted';
  exception when insufficient_privilege then null; end;
  insert into public.construction_reports(organization_id,site_id,author_id,body) values(public.current_user_org_id(),'c2180000-0000-4000-8000-000000000001',auth.uid(),'CI text only');
- if (select count(*) from public.construction_reports where organization_id=public.current_user_org_id())<>2 then raise exception 'invalid report persisted'; end if;
+ insert into public.construction_reports(organization_id,site_id,author_id,body,photo_upload_id) values(public.current_user_org_id(),'c2180000-0000-4000-8000-000000000001',auth.uid(),'CI already linked','d2180000-0000-4000-8000-000000000005');
+ begin
+  insert into public.construction_reports(organization_id,site_id,author_id,body,photo_upload_id) values(public.current_user_org_id(),'c2180000-0000-4000-8000-000000000001',auth.uid(),'CI repeated linked','d2180000-0000-4000-8000-000000000005');
+  raise exception 'duplicate linked photo accepted';
+ exception when insufficient_privilege then null; end;
+ if (select count(*) from public.construction_reports where organization_id=public.current_user_org_id())<>3 then raise exception 'invalid report persisted'; end if;
 end $test$;
 reset role;
 rollback;
