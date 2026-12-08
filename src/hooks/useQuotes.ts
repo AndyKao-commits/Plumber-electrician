@@ -519,6 +519,16 @@ export function useQuoteDetail(quoteId: string | undefined) {
     onSuccess: invalidateAll,
   })
 
+  const manageBillingRecord = useMutation({
+    mutationFn: async (input: Omit<Parameters<typeof supabaseRepos.manageBillingRecord>[1], 'quotationId'>) => {
+      if (!user || !quoteId) throw new Error('尚未登入')
+      assertOnlineForOp('quote_publish', isBrowserOnline())
+      if (formal) await supabaseRepos.manageBillingRecord(user, { ...input, quotationId: quoteId })
+      else localDb.manageBillingRecord({ id: user.id, role: permissionRoleOf(user) }, { ...input, quotationId: quoteId })
+    },
+    onSuccess: invalidateAll,
+  })
+
   const issueBillingDocument = useMutation({
     mutationFn: async (documentId: string) => {
       if (!user) throw new Error('尚未登入')
@@ -780,6 +790,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     createBillingMilestone: createBillingMilestone.mutateAsync,
     createBillingDocument: createBillingDocument.mutateAsync,
     issueBillingDocument: issueBillingDocument.mutateAsync,
+    manageBillingRecord: manageBillingRecord.mutateAsync,
     createCustomerPayment: createCustomerPayment.mutateAsync,
     allocatePayment: allocatePayment.mutateAsync,
     createCustomerAdvance: createCustomerAdvance.mutateAsync,
@@ -804,6 +815,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
       createBillingMilestone.isPending ||
       createBillingDocument.isPending ||
       issueBillingDocument.isPending ||
+      manageBillingRecord.isPending ||
       createCustomerPayment.isPending ||
       allocatePayment.isPending ||
       createCustomerAdvance.isPending ||

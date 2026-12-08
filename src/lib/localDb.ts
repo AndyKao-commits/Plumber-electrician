@@ -1790,6 +1790,42 @@ export const localDb = {
     return next
   },
 
+  manageBillingRecord(actor: { id: string; role: string }, input: {
+    quotationId: string
+    id: string
+    action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone'
+    title?: string
+    amount?: number
+  }): void {
+    assertCanManageBilling(permissionRoleOf(actor))
+    const milestones = read(KEYS.billingMilestones, emptyBillingMilestones)
+    const docs = read(KEYS.billingDocuments, emptyBillingDocuments)
+    const now = new Date().toISOString()
+    if (input.action === 'void_document' || input.action === 'delete_draft') {
+      const d = docs.find(x => x.id === input.id && x.quotationId === input.quotationId)
+      if (!d) throw new Error('找不到請款文件')
+      if (read(KEYS.paymentAllocations, emptyPaymentAllocations).some(x => x.billingDocumentId === d.id) ||
+          read(KEYS.advanceApplications, emptyAdvanceApplications).some(x => x.billingDocumentId === d.id)) throw new Error('已有收款或預收抵充關聯')
+      if (input.action === 'void_document' && d.status === 'issued') {
+        write(KEYS.billingDocuments, docs.map(x => x.id === d.id ? { ...x, status: 'void', updatedAt: now } : x))
+        write(KEYS.billingMilestones, milestones.map(x => x.id === d.milestoneId && x.status === 'billed' ? { ...x, status: 'planned', updatedAt: now } : x))
+      } else if (input.action === 'delete_draft' && d.status === 'draft') {
+        write(KEYS.billingDocumentItems, read(KEYS.billingDocumentItems, emptyBillingDocumentItems).filter(x => x.billingDocumentId !== d.id))
+        write(KEYS.billingDocuments, docs.filter(x => x.id !== d.id))
+      } else throw new Error('文件狀態不允許此操作')
+      return
+    }
+    const m = milestones.find(x => x.id === input.id && x.quotationId === input.quotationId)
+    if (!m || m.status !== 'planned') throw new Error('僅待請款節點可操作')
+    if (docs.some(x => x.milestoneId === m.id && x.status !== 'void')) throw new Error('請先處理關聯文件')
+    if (input.action === 'cancel_milestone') {
+      write(KEYS.billingMilestones, milestones.map(x => x.id === m.id ? { ...x, status: 'cancelled', updatedAt: now } : x))
+    } else if (input.action === 'edit_milestone') {
+      if (!input.title?.trim() || input.amount === undefined || !Number.isFinite(input.amount) || input.amount < 0) throw new Error('請輸入正確名稱及金額')
+      write(KEYS.billingMilestones, milestones.map(x => x.id === m.id ? { ...x, title: input.title!.trim(), plannedAmount: input.amount!, updatedAt: now } : x))
+    } else throw new Error('未知操作')
+  },
+
   listBillingMilestones(quotationId: string): BillingMilestone[] {
     return read(KEYS.billingMilestones, emptyBillingMilestones)
       .filter((m) => m.quotationId === quotationId)

@@ -120,3 +120,27 @@ describe('localDb 請款 FIN-003', () => {
     ).toThrow(/無權管理請款/)
   })
 })
+
+ describe('請款生命週期', () => {
+  it('僅刪除草稿，正式文件作廢後保留快照及取消節點', () => {
+    const b = boss(), actor = { id: b.id, role: b.role }
+    const quote = localDb.createQuotation({createdBy:b.id,title:'生命週期測試',repairCaseId:localDb.getRepairCases()[0].id,taxMode:'zero'})
+    localDb.addQuotationItem({quotationId:quote.id,kind:'labor',description:'工資',qty:1,unitPrice:10000})
+    localDb.exportQuotationVersion(actor,quote.id)
+    localDb.setQuoteWorkflowStatus(actor,quote.id,'accepted')
+    const m = localDb.createBillingMilestone(actor,{quotationId:quote.id,code:'LIFE',title:'訂金',plannedAmount:1000})
+    const action = {quotationId:quote.id,id:m.id}
+    localDb.manageBillingRecord(actor,{...action,action:'edit_milestone',title:'新訂金',amount:2000})
+    const d = localDb.createBillingDocument(actor,{quotationId:quote.id,milestoneId:m.id})
+    expect(()=>localDb.manageBillingRecord(actor,{...action,action:'cancel_milestone'})).toThrow()
+    localDb.manageBillingRecord(actor,{quotationId:quote.id,id:d.id,action:'delete_draft'})
+    expect(localDb.listBillingDocuments(quote.id)).toHaveLength(0)
+    const d2 = localDb.createBillingDocument(actor,{quotationId:quote.id,milestoneId:m.id})
+    const issued = localDb.issueBillingDocument(actor,d2.id)
+    expect(()=>localDb.manageBillingRecord(actor,{quotationId:quote.id,id:d2.id,action:'delete_draft'})).toThrow()
+    localDb.manageBillingRecord(actor,{quotationId:quote.id,id:d2.id,action:'void_document'})
+    expect(localDb.listBillingDocuments(quote.id)[0]).toMatchObject({...issued,status:'void',updatedAt:expect.any(String)})
+    localDb.manageBillingRecord(actor,{...action,action:'cancel_milestone'})
+    expect(localDb.listBillingMilestones(quote.id)[0].status).toBe('cancelled')
+  })
+})

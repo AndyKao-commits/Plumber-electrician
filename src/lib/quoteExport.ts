@@ -5,6 +5,7 @@ import { PRODUCT } from '@/domain/rules'
 
 export type QuotePdfOptions = {
   companyName?: string
+  companyPhone?: string | null
   contactPhone?: string | null
   constructionNotes?: string | null
   generatedAtLabel?: string

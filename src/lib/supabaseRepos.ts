@@ -2823,6 +2823,24 @@ export const supabaseRepos = {
     return mapChangeOrderRow(data as Record<string, unknown>)
   },
 
+  async manageBillingRecord(actor: AppUser, input: {
+    quotationId: string
+    id: string
+    action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone'
+    title?: string
+    amount?: number
+  }): Promise<void> {
+    assertCanManageBilling(permissionRoleOf(actor))
+    const { error } = await sb().rpc('manage_billing_record', {
+      p_quote: requireUuid(input.quotationId, '報價'),
+      p_id: requireUuid(input.id, '請款'),
+      p_action: input.action,
+      p_title: input.title ?? null,
+      p_amount: input.amount ?? null,
+    })
+    if (error) throw new AppError(toUserMessage(error, '無法處理請款紀錄'))
+  },
+
   async listBillingMilestones(quotationId: string): Promise<BillingMilestone[]> {
     const qid = requireUuid(quotationId, '報價')
     const { data, error } = await sb()
