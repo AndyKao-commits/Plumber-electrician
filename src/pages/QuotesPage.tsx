@@ -214,7 +214,7 @@ export function QuotesPage() {
                   <span className="badge steel">
                     {QUOTE_WORKFLOW_LABELS[q.workflowStatus]}
                   </span>
-                  <span className="badge">
+                  <span className={`badge ${q.workflowStatus === 'accepted' ? 'ok' : q.workflowStatus === 'rejected' ? 'danger' : q.workflowStatus === 'cancelled' ? 'cancel' : q.workflowStatus === 'editing' ? '' : 'pending'}`}>
                     {CUSTOMER_ACCEPT_LABELS[q.workflowStatus]}
                   </span>
                 </div>

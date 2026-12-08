@@ -931,7 +931,7 @@ export function QuoteDetailPage() {
       </section>
 
       {actionSuccess ? (
-        <p style={{ color: 'var(--ok, #0a7a3e)' }}>{actionSuccess}</p>
+        <p style={{ color: 'var(--status-ok-ink)' }}>{actionSuccess}</p>
       ) : null}
       {actionError ? (
         <p style={{ color: 'var(--danger)' }}>{actionError}</p>

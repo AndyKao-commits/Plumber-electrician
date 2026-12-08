@@ -280,7 +280,7 @@ export function SiteDetailPage() {
           <span className="badge">
             {site.kind === 'formal' ? '正式工程' : '臨時維修'}
           </span>
-          <span className={`badge ${site.status === 'closed' ? '' : 'ok'}`}>
+          <span className={`badge ${site.status === 'closed' ? 'cancel' : ''}`}>
             {SITE_STATUS_LABELS[site.status]}
           </span>
         </div>
@@ -748,7 +748,7 @@ export function SiteDetailPage() {
                       borderRadius: 8,
                       display: 'block',
                       outline: reportPhotoIds[photo.id]
-                        ? '2px solid var(--amber)'
+                        ? '2px solid var(--color-link)'
                         : 'none',
                     }}
                   />
@@ -819,7 +819,7 @@ export function SiteDetailPage() {
               <div key={log.id} className="site-link stack">
                 <div className="row between">
                   <strong style={{ margin: 0 }}>{log.logDate}</strong>
-                  <span className="badge">
+                  <span className={`badge ${log.status === 'published' ? 'ok' : ''}`}>
                     {log.status === 'published'
                       ? `已發布 v${log.currentVersion}`
                       : '草稿'}

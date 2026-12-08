@@ -10,7 +10,6 @@ import { isBossLike } from '@/domain/roleGroups'
 import {
   PAY_TYPE_LABELS,
   SALARY_CATEGORIES,
-  SALARY_CATEGORY_COLORS,
   SALARY_CATEGORY_LABELS,
   SALARY_STATUS_LABELS,
   canConfirmSalaryEntry,
@@ -288,7 +287,7 @@ export function SalaryAdminPage() {
             >
               <div className="row between">
                 <strong style={{ margin: 0 }}>{r.name}</strong>
-                <span className="badge">
+                <span className="badge pending">
                   尚未支付 NT${r.unpaidTotal.toLocaleString()}
                 </span>
               </div>
@@ -466,10 +465,7 @@ export function SalaryAdminPage() {
                 }
                 const list = byDay.get(cell.day) ?? []
                 const hasPending = list.some((e) => e.status === 'pending')
-                const color =
-                  list[0] != null
-                    ? SALARY_CATEGORY_COLORS[list[0].category]
-                    : undefined
+                const color = list.length ? 'var(--color-ink)' : undefined
                 const sum = list.reduce((s, e) => s + e.amount, 0)
                 return (
                   <button
@@ -479,14 +475,10 @@ export function SalaryAdminPage() {
                     style={
                       list.length
                         ? {
-                            borderColor: hasPending ? color : 'transparent',
+                            borderColor: hasPending ? 'var(--status-pending-line)' : 'transparent',
                             borderWidth: hasPending ? 2 : 1,
-                            background: hasPending
-                              ? 'transparent'
-                              : color
-                                ? `color-mix(in srgb, ${color} 22%, white)`
-                                : undefined,
-                            color: hasPending ? color : undefined,
+                            background: hasPending ? 'var(--status-pending-bg)' : 'var(--color-surface)',
+                            color: hasPending ? 'var(--status-pending-ink)' : color,
                           }
                         : undefined
                     }
@@ -719,14 +711,14 @@ function SalaryEntryCard(props: {
   const [correcting, setCorrecting] = useState(false)
   const [amt, setAmt] = useState(String(e.amount))
   const [reason, setReason] = useState('')
-  const color = SALARY_CATEGORY_COLORS[e.category]
+  const color = 'var(--color-ink)'
   const pending = e.status === 'pending'
 
   return (
     <div
       className="site-link stack"
       style={{
-        borderColor: pending ? color : undefined,
+        borderColor: pending ? 'var(--status-pending-line)' : undefined,
         borderWidth: pending ? 2 : undefined,
         borderStyle: pending ? 'solid' : undefined,
       }}
@@ -735,7 +727,7 @@ function SalaryEntryCard(props: {
         <strong style={{ margin: 0, color }}>
           {e.title} · NT${e.amount.toLocaleString()}
         </strong>
-        <span className="badge">{SALARY_STATUS_LABELS[e.status]}</span>
+        <span className={`badge ${e.status === 'pending' ? 'pending' : e.status === 'confirmed' || e.status === 'paid' ? 'ok' : e.status === 'cancelled' ? 'cancel' : ''}`}>{SALARY_STATUS_LABELS[e.status]}</span>
       </div>
       <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
         {SALARY_CATEGORY_LABELS[e.category]}

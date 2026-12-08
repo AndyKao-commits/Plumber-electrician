@@ -6,7 +6,6 @@ import { Link } from 'react-router-dom'
 import { buildMonthGrid } from '@/domain/attendanceCalendar'
 import {
   PAY_TYPE_LABELS,
-  SALARY_CATEGORY_COLORS,
   SALARY_CATEGORY_LABELS,
   SALARY_STATUS_LABELS,
   currentTaipeiPeriod,
@@ -166,7 +165,7 @@ export function MySalaryPage() {
                   <strong style={{ margin: 0 }}>
                     {m.year} 年 {m.month} 月
                   </strong>
-                  <span className="badge">
+                  <span className={`badge ${m.unpaidTotal > 0 ? 'pending' : m.unpaidTotal === 0 ? 'ok' : ''}`}>
                     {m.unpaidTotal > 0
                       ? `尚未收到 NT$${m.unpaidTotal.toLocaleString()}`
                       : m.unpaidTotal < 0
@@ -304,10 +303,7 @@ export function MySalaryPage() {
             }
             const list = byDay.get(cell.day) ?? []
             const hasPending = list.some((e) => e.status === 'pending')
-            const color =
-              list[0] != null
-                ? SALARY_CATEGORY_COLORS[list[0].category]
-                : undefined
+            const color = list.length ? 'var(--color-ink)' : undefined
             return (
               <button
                 key={cell.day}
@@ -316,14 +312,10 @@ export function MySalaryPage() {
                 style={
                   list.length
                     ? {
-                        borderColor: hasPending ? color : 'transparent',
+                        borderColor: hasPending ? 'var(--status-pending-line)' : 'transparent',
                         borderWidth: hasPending ? 2 : 1,
-                        background: hasPending
-                          ? 'transparent'
-                          : color
-                            ? `color-mix(in srgb, ${color} 22%, white)`
-                            : undefined,
-                        color: hasPending ? color : undefined,
+                        background: hasPending ? 'var(--status-pending-bg)' : 'var(--color-surface)',
+                        color: hasPending ? 'var(--status-pending-ink)' : color,
                       }
                     : undefined
                 }
@@ -343,10 +335,10 @@ export function MySalaryPage() {
               dayEntries.map((e) => (
                 <div key={e.id} className="site-link stack">
                   <div className="row between">
-                    <strong style={{ color: SALARY_CATEGORY_COLORS[e.category] }}>
+                    <strong style={{ color: 'var(--color-ink)' }}>
                       {e.title} · NT${e.amount.toLocaleString()}
                     </strong>
-                    <span className="badge">
+                    <span className={`badge ${e.status === 'pending' ? 'pending' : e.status === 'confirmed' || e.status === 'paid' ? 'ok' : e.status === 'cancelled' ? 'cancel' : ''}`}>
                       {SALARY_STATUS_LABELS[e.status]}
                     </span>
                   </div>

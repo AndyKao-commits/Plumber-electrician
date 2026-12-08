@@ -836,7 +836,7 @@ export function ExpensesPage() {
                       {a.note ? ` · ${a.note}` : ''}
                     </p>
                   </div>
-                  <span className="badge">{ADVANCE_STATUS_LABELS[a.status]}</span>
+                  <span className={`badge ${a.status === 'cancelled' ? 'cancel' : a.status === 'open' ? 'pending' : 'ok'}`}>{ADVANCE_STATUS_LABELS[a.status]}</span>
                 </div>
                 {isBoss && a.status !== 'cancelled' ? (
                   <button
@@ -1071,7 +1071,7 @@ export function ExpensesPage() {
                       {rc?.quotationId ? ' · 已關聯報價' : ''}
                     </p>
                   </div>
-                  <span className="badge">{row.statusLabel}</span>
+                  <span className={`badge ${(exp?.status ?? rc?.status)?.includes('pending') ? 'pending' : (exp?.status ?? rc?.status) === 'returned' ? 'danger' : (exp?.status ?? rc?.status) === 'cancelled' ? 'cancel' : 'ok'}`}>{row.statusLabel}</span>
                 </div>
                 {isBoss && exp?.status === 'pending_review' ? (
                   <div className="row">

@@ -35,7 +35,7 @@ export default defineConfig({
         short_name: '工程管家',
         description: '水電工程行出勤、工地與採購管理',
         theme_color: '#1B3A4B',
-        background_color: '#EEF1F4',
+        background_color: '#EEF3F4',
         display: 'standalone',
         start_url: '/',
         lang: 'zh-Hant',

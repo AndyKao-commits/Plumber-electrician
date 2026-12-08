@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { clearPostLoginRedirect } from '@/components/RequireAuth'
 import { PRODUCT } from '@/domain/rules'
-import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
+import { roleLevelNameOf } from '@/domain/roleGroups'
 import { primaryNavigation } from '@/domain/navigation'
 import { useNotices } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
@@ -10,7 +10,6 @@ export function AppShell() {
   const navigate = useNavigate()
   const { user, logout, isLoggingOut } = useUser()
   const { unreadCount } = useNotices(user?.id)
-  const uiTone = isBossLike(user) ? 'admin' : 'staff'
 
   async function onLogout() {
     clearPostLoginRedirect()
@@ -23,7 +22,7 @@ export function AppShell() {
   }
 
   return (
-    <div className="app-shell" data-ui-tone={uiTone}>
+    <div className="app-shell">
       <header className="topbar">
         <div className="brand">
           <strong>{PRODUCT.name}</strong>

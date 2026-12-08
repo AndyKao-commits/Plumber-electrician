@@ -200,7 +200,7 @@ export function AttendancePage() {
           <>
             <div className="attendance-day-card is-open">
               <div className="row between" style={{ alignItems: 'center' }}>
-                <span className="badge ok">上班中</span>
+                <span className="badge">上班中</span>
                 <span className="muted">
                   已打卡{' '}
                   {formatDistanceStrict(new Date(openShift.clockInAt), new Date(), {
@@ -278,7 +278,7 @@ export function AttendancePage() {
           {pendingCorrections.map((c) => (
             <div key={c.id} className="site-link stack">
               <div className="row between">
-                <span className="badge">待核准</span>
+                <span className="badge pending">待核准</span>
                 <span className="muted">
                   {formatTaipei(c.createdAt, 'MM/dd HH:mm')}
                 </span>

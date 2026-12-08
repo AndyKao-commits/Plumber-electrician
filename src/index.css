@@ -1,30 +1,47 @@
 :root {
-  /* Brand: staff / general surfaces */
-  --bg: #172c3c;
-  --bg-elevated: #254657;
-  --bg-deep: #102432;
-  --ink: #ffffff;
-  --ink-muted: rgba(255, 255, 255, 0.68);
-  --accent: #9cd9d2;
-  --accent-ink: #172c3c;
+  /* Shared light theme for every role. */
+  --color-bg: #eef3f4;
+  --color-surface: #ffffff;
+  --color-line: #e3eaed;
+  --color-ink: #17303d;
+  --color-ink-muted: #4a6572;
+  --color-primary: #1b3a4b;
+  --color-primary-ink: #ffffff;
+  --color-link: #1f7a74;
+  --color-overlay: color-mix(in srgb, var(--color-primary) 72%, transparent);
 
-  /* Functional status colors */
-  --status-success: #276c60;
-  --status-danger: #995043;
-  --status-warning: #b89552;
-  --status-disabled: #64748b;
+  --status-pending-bg: #fff0cf;
+  --status-pending-ink: #7a5200;
+  --status-pending-line: #c98a00;
+  --status-ok-bg: #ddf1e6;
+  --status-ok-ink: #1c5a3a;
+  --status-ok-line: #8cc7a5;
+  --status-danger-bg: #fde7e5;
+  --status-danger-ink: #b3261e;
+  --status-danger-line: #e7a19c;
+  --status-cancel-bg: #e3eaed;
+  --status-cancel-ink: #3c5361;
+  --status-cancel-line: #b7c7ce;
 
-  /* Backward-compatible aliases used throughout the app */
-  --steel: #254657;
-  --steel-deep: #172c3c;
-  --amber: var(--accent);
-  --amber-hot: var(--accent);
-  --amber-soft: color-mix(in srgb, var(--accent) 18%, var(--bg-elevated));
-  --danger: var(--status-danger);
-  --ok: var(--status-success);
-  --line: rgba(255, 255, 255, 0.14);
-  --shadow: 0 16px 34px rgba(4, 16, 24, 0.28);
-  --radius: 15px;
+  /* Existing selectors use these aliases while their styles are migrated. */
+  --bg: var(--color-bg);
+  --bg-elevated: var(--color-surface);
+  --bg-deep: var(--color-bg);
+  --ink: var(--color-ink);
+  --ink-muted: var(--color-ink-muted);
+  --accent: var(--color-link);
+  --accent-ink: var(--color-primary-ink);
+  --steel: var(--color-surface);
+  --steel-deep: var(--color-bg);
+  --status-success: var(--status-ok-ink);
+  --status-danger: var(--status-danger-ink);
+  --status-warning: var(--status-pending-ink);
+  --status-disabled: var(--status-cancel-ink);
+  --danger: var(--status-danger-ink);
+  --ok: var(--status-ok-ink);
+  --line: var(--color-line);
+  --shadow: 0 5px 16px color-mix(in srgb, var(--color-primary) 8%, transparent);
+  --radius: 12px;
   --font-sans: 'Noto Sans TC', 'Barlow', system-ui, sans-serif;
   --font-display: 'Barlow', 'Noto Sans TC', system-ui, sans-serif;
   color: var(--ink);
@@ -33,18 +50,6 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-}
-
-[data-ui-tone='admin'] {
-  --bg: #222c38;
-  --bg-elevated: #354353;
-  --bg-deep: #18212b;
-  --accent: #e5c58c;
-  --accent-ink: #222c38;
-  --steel: #354353;
-  --steel-deep: #222c38;
-  --line: rgba(229, 197, 140, 0.18);
-  --shadow: 0 16px 34px rgba(10, 15, 21, 0.32);
 }
 
 * {
@@ -114,7 +119,7 @@ button {
   font-family: var(--font-display);
   font-size: 1.35rem;
   letter-spacing: 0.04em;
-  color: var(--accent);
+  color: var(--color-primary);
 }
 
 .brand span {
@@ -135,7 +140,7 @@ button {
   overflow: hidden;
   background: var(--bg-elevated);
   color: var(--ink);
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  border: 1px solid var(--line);
 }
 
 .hero-panel::after {
@@ -143,7 +148,7 @@ button {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: var(--accent);
+  background: var(--color-link);
   pointer-events: none;
 }
 
@@ -166,7 +171,7 @@ button {
   gap: 8px;
   padding: 14px 16px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--bg-deep) 82%, transparent);
+  background: var(--color-bg);
   color: var(--ink);
   border: 1px solid var(--line);
 }
@@ -218,12 +223,12 @@ button {
 .btn {
   appearance: none;
   border: 2px solid transparent;
-  border-radius: 14px;
+  border-radius: 8px;
   min-height: 48px;
   padding: 14px 18px;
   font-weight: 800;
   letter-spacing: 0.03em;
-  box-shadow: 0 8px 18px rgba(8, 38, 54, 0.12);
+  box-shadow: none;
   transition:
     transform 160ms ease,
     background 160ms ease,
@@ -232,14 +237,19 @@ button {
 }
 
 .btn-secondary {
-  background: transparent;
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
-  color: var(--accent);
+  background: var(--color-surface);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
   box-shadow: none;
 }
 
 .btn:active {
   transform: translateY(1px) scale(0.99);
+}
+
+.btn-secondary:hover,
+.btn-ghost:hover {
+  background: color-mix(in srgb, black 10%, var(--color-surface));
 }
 
 .btn:disabled {
@@ -248,31 +258,30 @@ button {
   box-shadow: none;
 }
 
-.btn-primary {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
-  box-shadow: 0 10px 22px color-mix(in srgb, var(--accent) 24%, transparent);
+.btn-primary,
+.btn-steel {
+  background: var(--color-primary);
+  color: var(--color-primary-ink);
+  border-color: var(--color-primary);
+  box-shadow: none;
 }
 
-.btn-steel {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
-  box-shadow: 0 10px 22px color-mix(in srgb, var(--accent) 22%, transparent);
+.btn-primary:hover,
+.btn-steel:hover {
+  background: color-mix(in srgb, black 10%, var(--color-primary));
 }
 
 .btn-ghost {
-  background: transparent;
-  border-color: var(--line);
-  color: var(--ink);
+  background: var(--color-surface);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
   box-shadow: none;
 }
 
 .btn-danger {
-  background: color-mix(in srgb, var(--danger) 24%, var(--bg-elevated));
-  color: #fff;
-  border-color: color-mix(in srgb, var(--danger) 64%, var(--line));
+  background: var(--color-surface);
+  color: var(--status-danger-ink);
+  border-color: var(--status-danger-line);
   box-shadow: none;
   font-weight: 800;
 }
@@ -293,16 +302,14 @@ button {
 }
 
 .clock-btn.in {
-  background: var(--accent);
-  color: var(--accent-ink);
-  box-shadow: 0 16px 30px color-mix(in srgb, var(--accent) 28%, transparent);
+  background: var(--color-primary);
+  color: var(--color-primary-ink);
 }
 
 .clock-btn.out {
-  background: var(--bg-deep);
-  color: var(--ink);
-  border: 2px solid var(--accent);
-  box-shadow: 0 16px 30px rgba(4, 16, 24, 0.34);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  border: 2px solid var(--color-primary);
 }
 
 .field {
@@ -322,8 +329,9 @@ button {
 .field textarea {
   width: 100%;
   border: 1.5px solid var(--line);
-  background: var(--bg-deep);
-  border-radius: 12px;
+  background: var(--color-surface);
+  border-radius: 8px;
+  min-height: 48px;
   padding: 12px 14px;
   color: var(--ink);
 }
@@ -336,8 +344,9 @@ button {
 .field input:focus,
 .field select:focus,
 .field textarea:focus {
-  outline: 2px solid color-mix(in srgb, var(--accent) 48%, transparent);
-  border-color: var(--accent);
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+  border-color: var(--color-link);
 }
 
 .badge {
@@ -348,18 +357,34 @@ button {
   padding: 4px 10px;
   font-size: 0.75rem;
   font-weight: 800;
-  background: var(--status-warning);
-  color: #fff;
+  background: var(--status-cancel-bg);
+  color: var(--status-cancel-ink);
+  border: 1px solid var(--status-cancel-line);
 }
 
+.badge.pending {
+  background: var(--status-pending-bg);
+  color: var(--status-pending-ink);
+  border-color: var(--status-pending-line);
+}
+
+.badge.danger {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
+  border-color: var(--status-danger-line);
+}
+
+.badge.cancel,
 .badge.steel {
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-deep));
-  color: var(--accent);
+  background: var(--status-cancel-bg);
+  color: var(--status-cancel-ink);
+  border-color: var(--status-cancel-line);
 }
 
 .badge.ok {
-  background: var(--ok);
-  color: #fff;
+  background: var(--status-ok-bg);
+  color: var(--status-ok-ink);
+  border-color: var(--status-ok-line);
 }
 
 .site-link {
@@ -367,14 +392,14 @@ button {
   padding: 14px;
   border-radius: 14px;
   border: 1.5px solid var(--line);
-  background: color-mix(in srgb, var(--bg-deep) 58%, var(--bg-elevated));
+  background: var(--color-surface);
   transition:
     border-color 160ms ease,
     transform 160ms ease;
 }
 
 .site-link:hover {
-  border-color: var(--accent);
+  border-color: var(--color-link);
   transform: translateY(-1px);
 }
 
@@ -403,7 +428,7 @@ button {
   text-align: center;
   font-weight: 800;
   border-radius: 16px;
-  background: color-mix(in srgb, var(--bg-deep) 58%, var(--bg-elevated));
+  background: var(--color-surface);
   border: 1.5px solid var(--line);
   color: var(--ink);
   transition:
@@ -414,7 +439,7 @@ button {
 
 .shortcut-tile:hover {
   transform: translateY(-1px);
-  border-color: var(--accent);
+  border-color: var(--color-link);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated));
 }
 
@@ -445,8 +470,8 @@ button {
 }
 
 .bottom-nav a.active {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--color-link);
+  color: var(--color-primary-ink);
 }
 
 .login-page {
@@ -465,19 +490,19 @@ button {
   font-family: var(--font-display);
   font-size: clamp(2.2rem, 8vw, 3rem);
   letter-spacing: 0.08em;
-  color: #fff;
+  color: var(--color-ink);
 }
 
 .login-card .lead {
   margin: 8px 0 0;
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--color-ink-muted);
 }
 
 .account-option {
   width: 100%;
   text-align: left;
   border: 1.5px solid var(--line);
-  background: color-mix(in srgb, var(--bg-deep) 58%, var(--bg-elevated));
+  background: var(--color-surface);
   border-radius: 14px;
   padding: 14px;
   display: flex;
@@ -488,12 +513,13 @@ button {
 }
 
 .account-option.is-admin {
-  border-color: color-mix(in srgb, #e5c58c 56%, var(--line));
+  border-color: var(--color-line);
 }
 
 .account-option.is-admin .badge {
-  background: #e5c58c;
-  color: #222c38;
+  background: var(--status-cancel-bg);
+  color: var(--status-cancel-ink);
+  border-color: var(--status-cancel-line);
 }
 
 .account-option strong {
@@ -530,20 +556,20 @@ button {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ok);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 50%, transparent);
+  background: var(--color-link);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-link) 50%, transparent);
   animation: pulse 1.6s infinite;
 }
 
 @keyframes pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 45%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-link) 45%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 10px color-mix(in srgb, var(--ok) 0%, transparent);
+    box-shadow: 0 0 0 10px color-mix(in srgb, var(--color-link) 0%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 0%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-link) 0%, transparent);
   }
 }
 
@@ -586,9 +612,9 @@ button {
 }
 
 .attendance-cal-day.selected {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elevated));
-  color: var(--accent);
+  border-color: var(--color-link);
+  background: var(--color-surface);
+  color: var(--color-link);
   font-weight: 700;
 }
 
@@ -602,7 +628,7 @@ button {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--danger);
+  background: var(--color-link);
 }
 
 .attendance-day-card {
@@ -617,7 +643,7 @@ button {
 }
 
 .attendance-day-card.is-open {
-  border-left: 3px solid var(--ok);
+  border-left: 3px solid var(--color-link);
   padding-left: 12px;
 }
 
@@ -636,7 +662,7 @@ button {
 }
 
 .attendance-day-site.is-missing {
-  color: var(--status-warning);
+  color: var(--status-pending-ink);
   font-weight: 600;
 }
 
@@ -692,13 +718,13 @@ button {
 .expense-category-section {
   padding: 14px;
   border-radius: 18px;
-  background: color-mix(in srgb, var(--bg-deep) 78%, var(--bg-elevated));
+  background: var(--color-surface);
   border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
 }
 
 .expense-category-title {
   display: block;
-  color: var(--accent);
+  color: var(--color-primary);
   font-size: 1.08rem;
   letter-spacing: 0.02em;
 }
@@ -751,12 +777,12 @@ button {
 }
 
 .expense-category-card:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--color-link);
   outline-offset: 2px;
 }
 
 .expense-category-card.is-selected {
-  border-color: var(--accent);
+  border-color: var(--color-link);
   background: color-mix(in srgb, var(--accent) 13%, var(--bg-elevated));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }
@@ -771,8 +797,8 @@ button {
   display: grid;
   place-items: center;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--color-link);
+  color: var(--color-primary-ink);
   font-size: 0.72rem;
   font-weight: 900;
 }
@@ -787,7 +813,7 @@ button {
   height: 34px;
   display: grid;
   place-items: center;
-  color: var(--accent);
+  color: var(--color-link);
 }
 
 .expense-category-icon svg {
@@ -829,7 +855,7 @@ button {
   padding: 13px 14px;
   border-radius: 14px;
   border: 1.5px solid var(--line);
-  background: color-mix(in srgb, var(--bg-deep) 62%, var(--bg-elevated));
+  background: var(--color-surface);
   color: var(--ink);
   cursor: pointer;
   transition:
@@ -863,7 +889,7 @@ button {
   color: transparent;
   font-size: 1rem;
   font-weight: 900;
-  background: var(--bg-deep);
+  background: var(--color-surface);
 }
 
 .advance-toggle > span:last-child {
@@ -882,14 +908,14 @@ button {
 }
 
 .advance-toggle.is-checked {
-  border-color: var(--accent);
+  border-color: var(--color-link);
   background: color-mix(in srgb, var(--accent) 11%, var(--bg-elevated));
 }
 
 .advance-toggle.is-checked .advance-toggle-check {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
+  background: var(--color-link);
+  color: var(--color-primary-ink);
+  border-color: var(--color-link);
 }
 
 
@@ -900,7 +926,7 @@ button {
   padding: 14px 16px;
   border-radius: 14px;
   border: 1.5px solid var(--line);
-  background: color-mix(in srgb, var(--bg-deep) 60%, var(--bg-elevated));
+  background: var(--color-surface);
   color: var(--ink);
   display: flex;
   align-items: center;
@@ -928,27 +954,27 @@ button {
   display: grid;
   place-items: center;
   border: 1.5px solid color-mix(in srgb, var(--accent) 55%, var(--line));
-  color: var(--accent);
+  color: var(--color-link);
   font-size: 1.2rem;
   font-weight: 900;
 }
 
 .signature-trigger.is-signed {
-  border-color: var(--accent);
+  border-color: var(--color-link);
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-elevated));
 }
 
 .signature-trigger.is-signed .signature-trigger-status {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
+  background: var(--color-link);
+  color: var(--color-primary-ink);
+  border-color: var(--color-link);
 }
 
 .signature-preview {
   margin-top: 8px;
   padding: 10px;
   border-radius: 12px;
-  background: #fff;
+  background: var(--color-surface);
   border: 1px solid var(--line);
 }
 
@@ -966,7 +992,7 @@ button {
   display: grid;
   place-items: center;
   padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
-  background: rgba(8, 18, 26, 0.72);
+  background: var(--color-overlay);
   backdrop-filter: blur(4px);
   color: var(--ink);
   overscroll-behavior: none;
@@ -982,8 +1008,8 @@ button {
   overflow: hidden;
   border-radius: 20px;
   border: 1px solid var(--line);
-  background: var(--bg-deep);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
+  background: var(--color-surface);
+  box-shadow: var(--shadow);
   touch-action: none;
   overscroll-behavior: none;
 }
@@ -1032,8 +1058,8 @@ button {
   border-radius: 18px;
   overflow: hidden;
   border: 2px solid color-mix(in srgb, var(--accent) 48%, var(--line));
-  background: #fff;
-  box-shadow: inset 0 0 0 1px rgba(23, 44, 60, 0.06);
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-line);
   touch-action: none;
   overscroll-behavior: none;
   -webkit-user-select: none;
@@ -1044,7 +1070,7 @@ button {
   width: 100%;
   height: 100%;
   display: block;
-  background: #fff;
+  background: var(--color-surface);
   touch-action: none;
   cursor: crosshair;
 }
@@ -1055,7 +1081,7 @@ button {
   right: 8%;
   bottom: 22%;
   height: 1px;
-  background: rgba(23, 44, 60, 0.16);
+  background: var(--color-line);
   pointer-events: none;
 }
 
@@ -1106,7 +1132,7 @@ button {
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(8, 18, 26, 0.72);
+  background: var(--color-overlay);
   backdrop-filter: blur(4px);
 }
 
@@ -1117,7 +1143,7 @@ button {
   border-radius: 18px;
   border: 1px solid var(--line);
   background: var(--bg-elevated);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--shadow);
   overflow: auto;
 }
 
@@ -1125,7 +1151,7 @@ button {
   margin-top: 14px;
   padding: 12px;
   border-radius: 14px;
-  background: #fff;
+  background: var(--color-surface);
   border: 1px solid var(--line);
 }
 
@@ -1159,3 +1185,12 @@ button {
 @media (max-width: 360px) {
   .quote-item-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* A consistent visible keyboard focus across web and LIFF controls. */
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+}
+
+.bottom-nav a { min-height: 44px; }
+.btn-danger:hover { background: color-mix(in srgb, black 5%, var(--color-surface)); }

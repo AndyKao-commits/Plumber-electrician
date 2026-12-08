@@ -97,7 +97,7 @@ export function LiffAttendancePage() {
           </button>
         )}
         {flash ? (
-          <p style={{ color: 'var(--ok)', margin: 0 }}>{flash}</p>
+          <p style={{ color: 'var(--color-link)', margin: 0 }}>{flash}</p>
         ) : null}
         {error ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>{error}</p>
