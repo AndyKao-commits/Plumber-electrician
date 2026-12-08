@@ -4675,11 +4675,14 @@ export const supabaseRepos = {
     reportId: string,
     preview: ConstructionReportDeletePreview,
     assertConnected: () => void,
+    withPhoto = false,
   ): Promise<void> {
     const id = requireUuid(reportId, '施工回報')
     if (preview.id !== id) throw new AppError('施工回報與確認資料不符')
+    if (withPhoto && !preview.photoUploadId) throw new AppError('沒有可清除的回報照片')
     assertConnected()
-    const { data, error } = await sb().rpc('delete_construction_report_confirmed', {
+    const rpc = withPhoto ? 'delete_construction_report_with_photo_confirmed' : 'delete_construction_report_confirmed'
+    const { data, error } = await sb().rpc(rpc, {
       p_report_id: id,
       p_preview: preview,
     })
