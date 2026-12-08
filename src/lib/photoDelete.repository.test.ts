@@ -37,3 +37,38 @@ describe('photo deletion confirmation', () => {
   expect(db.remove).not.toHaveBeenCalled()
  })
 })
+
+describe('explicit site media cleanup', () => {
+ const events = new EventTarget()
+ let connection: ReturnType<typeof beginOnlineOperation>
+ beforeEach(() => {
+  vi.resetAllMocks()
+  connection = beginOnlineOperation(events, () => true)
+  db.storageFrom.mockReturnValue({ remove: db.remove })
+  db.rpc.mockResolvedValueOnce({data:[{storage_path:path,object_exists:true}],error:null})
+ })
+ afterEach(() => connection.dispose())
+ it('only removes server-returned paths and confirms after Storage success', async () => {
+  db.remove.mockResolvedValue({error:null})
+  db.rpc.mockResolvedValueOnce({data:1,error:null})
+  await expect(supabaseRepos.confirmSiteMediaCleanup(id,connection.assertConnected)).resolves.toBe(1)
+  expect(db.remove).toHaveBeenCalledWith([path])
+  expect(db.rpc).toHaveBeenLastCalledWith('confirm_site_purge_cleanup',{p_site_id:id})
+ })
+ it('does not confirm or retry after a partial Storage failure', async () => {
+  db.remove.mockResolvedValue({error:{message:'partial failure'}})
+  await expect(supabaseRepos.confirmSiteMediaCleanup(id,connection.assertConnected)).rejects.toThrow(/不會自動補送/)
+  expect(db.remove).toHaveBeenCalledTimes(1)
+  expect(db.rpc).toHaveBeenCalledTimes(1)
+ })
+ it('does not confirm after an interruption even if reconnected', async () => {
+  db.remove.mockImplementation(async () => {events.dispatchEvent(new Event('offline'));events.dispatchEvent(new Event('online'));return {error:null}})
+  await expect(supabaseRepos.confirmSiteMediaCleanup(id,connection.assertConnected)).rejects.toThrow(/人工確認/)
+  expect(db.rpc).toHaveBeenCalledTimes(1)
+ })
+ it('manually confirms a catalog-missing object without a second Storage removal', async () => {
+  db.rpc.mockReset().mockResolvedValueOnce({data:[{storage_path:path,object_exists:false}],error:null}).mockResolvedValueOnce({data:1,error:null})
+  await expect(supabaseRepos.confirmSiteMediaCleanup(id,connection.assertConnected)).resolves.toBe(1)
+  expect(db.remove).not.toHaveBeenCalled()
+ })
+})

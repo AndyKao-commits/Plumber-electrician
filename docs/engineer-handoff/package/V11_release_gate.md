@@ -180,3 +180,10 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 - 將既有附件清查 CTE 抽為單一來源 private.site_purge_media_plan(uuid)，僅管理員組織範圍內的內部 helper，anon/authenticated/service_role 無 EXECUTE。精確路徑、照片 metadata ID、Storage catalog row、刪除意圖及引用狀態；分為 eligible、preserve_shared、manual_review、catalog_missing。額外檢查路徑組織/上傳者前綴、缺 metadata、其他未完成 LINE 批次與既有刪除意圖。公開 inventory 只提供數量與指紋，不提供路徑。指紋涵蓋附件身份/意圖，避免同筆數的過期預覽。
 - 保留現有 Storage / 財務附件 RLS 與 photo guards，尚未授權整案 Storage remove，也未放寬內部交易對附件的拒絕；不能將 eligible 視為實際刪除授權。Supabase Storage API 才能刪除物件，SQL catalog 僅唯讀確認。後續必須實作跨請求刪除意圖、引用鎖定、精確授權、API remove、部分失敗人工核對、完成確認；版本化 bucket/實體檔案尚需核對。不新增離線或背景佇列。
 - 擴充合成回歸：共用檔案保留、專屬檔案分類、同筆數意圖變更使舊預覽失效、禁止私有路徑直接呼叫。新增現有 Database CI 中新版 purge 與財務 writer 的雙連線 NOWAIT 衝突及使用者重新預覽後明確提交測試（非自動重試）。第 123 筆 CI 待驗。其餘待核銷/收款連結、共用日薪與更正、Storage 實際清除、UI、實機尚未完成；未改正式環境。
+
+## 第 124 筆：專屬附件 DB-first 清除候選
+第 123 筆 Build #328、LINE #168 通過；DB #238 附件清查步驟通過，整套仍驗證中（提交前再查）。沿用尚未部署第 33 筆 migration。
+- 內部工地交易允許已註冊、單一 metadata/Storage catalog、明確專屬且無批次的附件，先在同一資料庫原子交易寫入 private.site_purge_media_cleanup 精確物件 ID/version 清除紀錄，再刪除關聯業務與照片 metadata、工地；SQL 不刪 Storage。若 DB 交易失敗清除紀錄亦回滾。共用、缺失、異常、LINE 批次、其他未知關聯仍拒絕交易，避免誤刪；待整合完整分類。
+- 新增僅管理員同組織可查及確認已提交的附件清除 RPC；Storage SELECT/DELETE restrictive policy 僅對該精確未確認物件允許，保留一般照片防護。永久保留已清除路徑識別，阻止 authenticated Storage 重新上傳及所有 metadata writer 重新註冊；service_role 本身繞過 Storage RLS，所有既有上傳採 UUID 路徑，仍須驗證服務端路徑及實際 Storage API。無背景工作、無自動補送/重試。
+- Repository 增加 confirmSiteMediaCleanup：明確線上呼叫、只刪 server 回傳路徑、再核對完成、斷線或部分失敗人工確認。未接入網站，也未公開內部整案 purge；尚需可恢復的 UI 入口及實際 Storage 驗收。
+- 合成 SQL 測試：DB-first 保留實體目錄、未移除不可確認、權限、路徑重用、確認與重複操作；CI 目錄移除僅為隔離測試模擬，非 Storage 實機。新增 repository 成功、部分失敗、斷網、人工再確認測試。最新 CI 待驗。尚缺共用附件及 LINE 批次整合、完整財務與日薪更正、實機驗證。不修改正式環境，不合併 main。

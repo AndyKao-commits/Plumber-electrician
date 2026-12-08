@@ -4384,6 +4384,34 @@ export const supabaseRepos = {
     if (error) throw new AppError(toUserMessage(error, '無法捨棄照片'))
   },
 
+  // Explicit user-initiated cleanup of an already committed site deletion.
+  // No automatic retry; missing objects can be confirmed on a new manual action.
+  async confirmSiteMediaCleanup(siteId: string, assertConnected: () => void): Promise<number> {
+    const id = requireUuid(siteId, '工地')
+    assertConnected()
+    const { data, error } = await sb().rpc('get_site_purge_cleanup', { p_site_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法確認工地附件清除範圍'))
+    const rows = data as Array<{ storage_path: string; object_exists: boolean }> | null
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.storage_path !== 'string' || !row.storage_path || typeof row.object_exists !== 'boolean')
+      || new Set(rows.map(row => row.storage_path)).size !== rows.length) {
+      throw new AppError('附件清除狀態未確認，請人工核對')
+    }
+    try {
+      assertConnected()
+      const paths = rows.filter(row => row.object_exists).map(row => row.storage_path)
+      if (paths.length) {
+        const { error: storageError } = await sb().storage.from('site-photos').remove(paths)
+        if (storageError) throw new AppError(toUserMessage(storageError, '附件清除失敗'))
+      }
+      assertConnected()
+      const { data: confirmed, error: confirmError } = await sb().rpc('confirm_site_purge_cleanup', { p_site_id: id })
+      if (confirmError || confirmed !== rows.length) throw new AppError('附件清除尚未確認完成')
+      return confirmed
+    } catch {
+      throw new AppError('工地資料已刪除，附件可能尚未全部清除。請人工確認後主動重新操作；不會自動補送。')
+    }
+  },
+
   async deletePhotoUploads(photoIds: string[], assertConnected?: () => void): Promise<number> {
     const ids = [...new Set(photoIds.map((id) => requireUuid(id, '照片')))]
     if (ids.length === 0) return 0

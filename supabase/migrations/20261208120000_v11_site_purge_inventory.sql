@@ -509,6 +509,130 @@ end;
 $$;
 revoke all on function public.protect_accepted_change_order_items() from public,anon,authenticated,service_role;
 
+-- Database-first attachment cleanup receipt. No scheduled job, queue, or
+-- automatic replay. A path is never reusable once its business references
+-- have been deleted. No FK to sites: the site is removed atomically.
+create table private.site_purge_media_cleanup (
+ site_id uuid not null,
+ organization_id uuid not null,
+ actor_id uuid not null,
+ storage_path text primary key,
+ object_id uuid not null,
+ object_version text,
+ requested_at timestamptz not null default now(),
+ confirmed_at timestamptz
+);
+alter table private.site_purge_media_cleanup enable row level security;
+revoke all on private.site_purge_media_cleanup from public,anon,authenticated,service_role;
+
+create function public.site_purge_path_reserved(p_path text) returns boolean
+language sql stable security definer set search_path=pg_catalog,public,pg_temp as $reserved$
+ select exists(select 1 from private.site_purge_media_cleanup c
+  where c.storage_path=p_path and c.organization_id=public.current_user_org_id())
+$reserved$;
+revoke all on function public.site_purge_path_reserved(text) from public,anon,authenticated,service_role;
+grant execute on function public.site_purge_path_reserved(text) to authenticated;
+
+-- Only a current authorized manager may remove the exact committed object;
+-- never permit removal if another business reference or replacement exists.
+create function public.site_purge_cleanup_allowed(p_path text) returns boolean
+language sql stable security definer set search_path=pg_catalog,public,pg_temp as $allowed$
+ select coalesce(public.current_user_is_boss_like(),false)
+ and coalesce(public.current_user_feature_enabled('site_delete'),false)
+ and auth.uid() is not null
+ and exists(select 1 from private.site_purge_media_cleanup c
+  join storage.objects o on o.bucket_id='site-photos' and o.name=c.storage_path
+   and o.id=c.object_id and (to_jsonb(o)->>'version') is not distinct from c.object_version
+  where c.storage_path=p_path and c.organization_id=public.current_user_org_id()
+   and c.confirmed_at is null)
+ and not exists(select 1 from public.photo_uploads p where p.storage_path=p_path)
+ and not exists(select 1 from public.expense_reports e where e.receipt_photo_path=p_path)
+ and not exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=p_path)
+ and not exists(select 1 from public.employee_advances a where a.receipt_photo_path=p_path)
+$allowed$;
+revoke all on function public.site_purge_cleanup_allowed(text) from public,anon,authenticated,service_role;
+grant execute on function public.site_purge_cleanup_allowed(text) to authenticated;
+
+-- Do not change the normal photo guards or allow generic file deletion.
+drop policy if exists site_photos_read_guard on storage.objects;
+create policy site_photos_read_guard on storage.objects as restrictive for select to authenticated
+using(bucket_id<>'site-photos' or case when public.site_purge_path_reserved(name)
+ then public.site_purge_cleanup_allowed(name) else public.photo_path_allowed(name,false) end);
+drop policy if exists site_photos_delete_guard on storage.objects;
+create policy site_photos_delete_guard on storage.objects as restrictive for delete to authenticated
+using(bucket_id<>'site-photos' or case when public.site_purge_path_reserved(name)
+ then public.site_purge_cleanup_allowed(name) else public.photo_path_allowed(name,true) end);
+drop policy if exists v11_photo_delete_intent on storage.objects;
+create policy v11_photo_delete_intent on storage.objects as restrictive for delete to authenticated
+using(bucket_id<>'site-photos' or case when public.site_purge_path_reserved(name)
+ then public.site_purge_cleanup_allowed(name) else public.construction_photo_remove_allowed(name) end);
+create policy v11_site_purge_reserved_no_upload on storage.objects as restrictive for insert to authenticated
+with check(bucket_id<>'site-photos' or not public.site_purge_path_reserved(name));
+
+-- Applies to both authenticated and service-role metadata writers. Existing
+-- finance/report guards still reject unregistered/deleting attachments.
+create function private.guard_site_purge_reserved_photo() returns trigger
+language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $guard$
+begin
+ if exists(select 1 from private.site_purge_media_cleanup c where c.storage_path=new.storage_path) then
+  raise exception '已刪除案件的附件路徑不可重新使用' using errcode='42501';
+ end if;
+ return new;
+end $guard$;
+revoke all on function private.guard_site_purge_reserved_photo() from public,anon,authenticated,service_role;
+create trigger trg_site_purge_reserved_photo before insert or update of storage_path on public.photo_uploads
+for each row execute function private.guard_site_purge_reserved_photo();
+
+-- The site need not exist; authorization is based on committed cleanup
+-- receipts and current organization/role. Return only this site's paths.
+create function public.get_site_purge_cleanup(p_site_id uuid) returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog,public,pg_temp as $cleanup$
+declare v_org uuid:=public.current_user_org_id(); v_rows jsonb;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
+ or not coalesce(public.current_user_feature_enabled('site_delete'),false)
+ or not exists(select 1 from private.site_purge_media_cleanup c where c.site_id=p_site_id and c.organization_id=v_org)
+ then raise exception '找不到附件清除紀錄或無權操作' using errcode='42501'; end if;
+ if exists(select 1 from private.site_purge_media_cleanup c join storage.objects o on o.bucket_id='site-photos' and o.name=c.storage_path
+  where c.site_id=p_site_id and c.organization_id=v_org and c.confirmed_at is null
+   and not public.site_purge_cleanup_allowed(c.storage_path))
+ then raise exception '附件已變更或重新引用，請人工確認'; end if;
+ select coalesce(jsonb_agg(jsonb_build_object('storage_path',c.storage_path,'object_exists',
+  exists(select 1 from storage.objects o where o.bucket_id='site-photos' and o.name=c.storage_path))
+  order by c.storage_path),'[]'::jsonb) into v_rows
+ from private.site_purge_media_cleanup c where c.site_id=p_site_id and c.organization_id=v_org and c.confirmed_at is null;
+ return v_rows;
+end $cleanup$;
+revoke all on function public.get_site_purge_cleanup(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.get_site_purge_cleanup(uuid) to authenticated;
+
+create function public.confirm_site_purge_cleanup(p_site_id uuid) returns integer
+language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $confirm$
+declare v_org uuid:=public.current_user_org_id(); v_rows jsonb; v_count integer;
+begin
+ v_rows:=public.get_site_purge_cleanup(p_site_id);
+ perform 1 from private.site_purge_media_cleanup c where c.site_id=p_site_id and c.organization_id=v_org order by c.storage_path for update;
+ if exists(select 1 from private.site_purge_media_cleanup c where c.site_id=p_site_id and c.organization_id=v_org and c.confirmed_at is null
+  and (exists(select 1 from storage.objects o where o.bucket_id='site-photos' and o.name=c.storage_path)
+   or exists(select 1 from public.photo_uploads p where p.storage_path=c.storage_path)
+   or exists(select 1 from public.expense_reports e where e.receipt_photo_path=c.storage_path)
+   or exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=c.storage_path)
+   or exists(select 1 from public.employee_advances a where a.receipt_photo_path=c.storage_path)))
+ then raise exception '附件尚未確認清除，請人工核對'; end if;
+ update private.site_purge_media_cleanup set confirmed_at=now()
+ where site_id=p_site_id and organization_id=v_org and confirmed_at is null;
+ get diagnostics v_count=row_count;
+ if v_count>0 then
+  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+  select v_org,'site.media_cleanup',auth.uid(),p.name,'site',p_site_id::text,jsonb_build_object('confirmed_count',v_count)::text,'ok'
+  from public.profiles p where p.id=auth.uid() and p.organization_id=v_org;
+ end if;
+ return v_count;
+end $confirm$;
+revoke all on function public.confirm_site_purge_cleanup(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.confirm_site_purge_cleanup(uuid) to authenticated;
+notify pgrst,'reload schema';
+
 -- Internal transaction building block only: no authenticated/public/service
 -- EXECUTE grant, no frontend integration. It intentionally fails closed for
 -- every nonzero unsupported path. Do not deploy as a complete purge API.
@@ -522,6 +646,8 @@ declare
  v_name text;
  v_actor_name text;
  v_current jsonb;
+ v_media_plan jsonb;
+ v_photo_ids uuid[];
  v_quote_ids uuid[];
  v_bill_ids uuid[];
  v_change_ids uuid[];
@@ -552,7 +678,7 @@ begin
  if p_confirm_name is distinct from v_name then raise exception '案件名稱確認不符'; end if;
  -- Non-FK href and draft JSON need a write barrier, not just a row lock.
  -- NOWAIT rejects concurrent writers instead of queuing this operation.
- lock table public.notices,public.line_flow_drafts in share row exclusive mode nowait;
+ lock table public.notices,public.line_flow_drafts,public.photo_uploads,public.construction_reports in share row exclusive mode nowait;
  -- Internal draft finance subset: conservative fail-fast barriers on known
  -- financial writers, including references not covered by a site FK.
  -- No public endpoint may execute this incomplete transaction.
@@ -633,6 +759,26 @@ begin
  then raise exception '存在尚未支援的出勤薪資關聯，請人工核對'; end if;
  v_current:=public.get_site_purge_inventory(p_site_id);
  if p_expected_inventory is null or p_expected_inventory is distinct from v_current then raise exception '案件關聯已變更，請重新預覽'; end if;
+ v_media_plan:=private.site_purge_media_plan(p_site_id);
+ if md5(v_media_plan::text) is distinct from v_current->'known_attachment_inventory'->>'scope_fingerprint' then
+  raise exception '案件關聯已變更，請重新預覽'; end if;
+ -- Only exclusive, registered, exact catalog identities are supported here.
+ -- Shared/ambiguous attachments must not be removed as a side effect.
+ if exists(select 1 from jsonb_array_elements(v_media_plan->'paths') x
+  where x->>'disposition'<>'eligible' or jsonb_array_length(x->'photo_refs')<>1
+   or jsonb_array_length(x->'catalog_rows')<>1)
+ or (v_media_plan->>'submitted_line_batches')::bigint>0
+ then raise exception '案件附件含共用或待確認關聯，未執行任何刪除'; end if;
+ select coalesce(array_agg((r->>'id')::uuid),array[]::uuid[]) into v_photo_ids
+ from jsonb_array_elements(v_media_plan->'paths') x cross join lateral jsonb_array_elements(x->'photo_refs') r;
+ if exists(select 1 from public.photo_uploads p where p.site_id=p_site_id and not p.id=any(v_photo_ids))
+ or exists(select 1 from public.construction_reports r where r.site_id=p_site_id and r.photo_upload_id is not null and not r.photo_upload_id=any(v_photo_ids))
+ or exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids) and (p.organization_id is distinct from v_org or p.batch_id is not null))
+ or exists(select 1 from pg_constraint c where c.contype='f' and c.confrelid='public.photo_uploads'::regclass
+  and not (c.conrelid='public.construction_reports'::regclass and cardinality(c.conkey)=1 and cardinality(c.confkey)=1
+   and c.conkey[1]=(select attnum from pg_attribute where attrelid=c.conrelid and attname='photo_upload_id' and not attisdropped)
+   and c.confkey[1]=(select attnum from pg_attribute where attrelid=c.confrelid and attname='id' and not attisdropped)))
+ then raise exception '案件附件含尚未支援的關聯，未執行任何刪除'; end if;
  -- Owner policy: no extra statutory-retention workflow in this personal tool.
  -- Status alone is not a deletion veto. Still reject shared/ambiguous links.
  if exists(select 1 from public.quotations q where q.id=any(v_quote_ids) and q.repair_case_id is not null)
@@ -701,12 +847,16 @@ begin
     'attendance.site_id -> location_checkins.attendance_id',
     'attendance_corrections.proposed_site_id',
     'salary_entries.site_id',
-    'salary_entries.site_id -> salary_entry_corrections.salary_entry_id'))
-  or (v_current->'known_attachment_inventory'->>'known_distinct_paths')::bigint>0
+    'salary_entries.site_id -> salary_entry_corrections.salary_entry_id',
+    'photo_uploads.site_id','photo_uploads.site_id -> construction_reports.photo_upload_id'))
   or (v_current->>'known_site_line_drafts')::bigint>0
   or (v_current->>'other_site_href_notices')::bigint>0
-  or exists(select 1 from public.construction_reports where site_id=p_site_id and photo_upload_id is not null)
  then raise exception '案件含尚未整合的關聯，未執行任何刪除'; end if;
+ -- Commit the exact cleanup receipt with the business transaction. No
+ -- Storage API is called inside SQL and no file is removed before commit.
+ insert into private.site_purge_media_cleanup(site_id,organization_id,actor_id,storage_path,object_id,object_version)
+ select p_site_id,v_org,v_actor,x->>'path',(x->'catalog_rows'->0->>'id')::uuid,x->'catalog_rows'->0->>'version'
+ from jsonb_array_elements(v_media_plan->'paths') x;
  -- Exact protected-row authorization exists only inside this transaction.
  insert into private.site_finance_purge_context(transaction_id,actor_id,organization_id,site_id,relation_name,row_id)
  select txid_current(),v_actor,v_org,p_site_id,x.relation_name,x.id from (
@@ -771,6 +921,7 @@ begin
  delete from public.notices where organization_id=v_org and href='/sites/'||p_site_id::text;
  delete from public.location_checkins where organization_id=v_org and site_id=p_site_id;
  delete from public.construction_reports where organization_id=v_org and site_id=p_site_id;
+ delete from public.photo_uploads where organization_id=v_org and id=any(v_photo_ids);
  delete from public.daily_log_versions v using public.daily_logs l where v.daily_log_id=l.id and l.organization_id=v_org and l.site_id=p_site_id and v.organization_id=v_org;
  delete from public.daily_logs where organization_id=v_org and site_id=p_site_id;
  delete from public.site_defects where organization_id=v_org and site_id=p_site_id;
@@ -780,7 +931,7 @@ begin
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
  (v_current||jsonb_build_object('deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
- 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids))::text,'ok');
+ 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'storage_cleanup_pending',cardinality(v_photo_ids)))::text,'ok');
  return p_site_id;
 end $purge$;
 revoke all on function private.purge_site_field_only_atomic(uuid,text,jsonb) from public,anon,authenticated,service_role;

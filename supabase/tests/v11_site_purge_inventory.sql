@@ -305,3 +305,55 @@ begin
  exception when raise_exception then if sqlerrm not like '%不可刪除%' then raise; end if; end;
 end $formal$;
 rollback;
+
+-- Exact database-first cleanup receipt, isolated synthetic catalog only.
+begin;
+insert into public.organizations(id,name) values
+ ('a2270000-0000-4000-8000-000000000001','CI attachment cleanup'),
+ ('a2270000-0000-4000-8000-000000000002','CI outside cleanup');
+insert into public.profiles(id,organization_id,name,role,access_template) values
+ ('b2270000-0000-4000-8000-000000000001','a2270000-0000-4000-8000-000000000001','CI manager','boss','owner'),
+ ('b2270000-0000-4000-8000-000000000002','a2270000-0000-4000-8000-000000000001','CI worker','employee','member'),
+ ('b2270000-0000-4000-8000-000000000003','a2270000-0000-4000-8000-000000000002','CI outside','boss','owner');
+insert into public.sites(id,organization_id,name) values
+ ('c2270000-0000-4000-8000-000000000001','a2270000-0000-4000-8000-000000000001','CI attachment target');
+insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_path,source,status) values
+ ('d2270000-0000-4000-8000-000000000001','a2270000-0000-4000-8000-000000000001','b2270000-0000-4000-8000-000000000002','c2270000-0000-4000-8000-000000000001','a2270000-0000-4000-8000-000000000001/b2270000-0000-4000-8000-000000000002/photo.jpg','app','linked');
+insert into storage.objects(id,bucket_id,name) values
+ ('e2270000-0000-4000-8000-000000000001','site-photos','a2270000-0000-4000-8000-000000000001/b2270000-0000-4000-8000-000000000002/photo.jpg');
+insert into public.construction_reports(id,organization_id,site_id,author_id,body,photo_upload_id) values
+ ('f2270000-0000-4000-8000-000000000001','a2270000-0000-4000-8000-000000000001','c2270000-0000-4000-8000-000000000001','b2270000-0000-4000-8000-000000000002','CI report','d2270000-0000-4000-8000-000000000001');
+select set_config('request.jwt.claim.sub','b2270000-0000-4000-8000-000000000001',true);
+do $cleanup_test$
+declare sid uuid:='c2270000-0000-4000-8000-000000000001'; p jsonb;
+ path text:='a2270000-0000-4000-8000-000000000001/b2270000-0000-4000-8000-000000000002/photo.jpg';
+begin
+ if public.site_purge_cleanup_allowed(path) then raise exception 'uncommitted cleanup allowed'; end if;
+ p:=public.get_site_purge_inventory(sid);
+ if private.purge_site_field_only_atomic(sid,'CI attachment target',p) is distinct from sid then raise exception 'media purge transaction failed'; end if;
+ if exists(select 1 from public.sites where id=sid)
+ or exists(select 1 from public.photo_uploads where storage_path=path)
+ or exists(select 1 from public.construction_reports where site_id=sid)
+ or not exists(select 1 from storage.objects where bucket_id='site-photos' and name=path)
+ or not public.site_purge_cleanup_allowed(path)
+ then raise exception 'database-first cleanup inconsistent'; end if;
+ if public.get_site_purge_cleanup(sid)->0->>'object_exists' is distinct from 'true' then raise exception 'pending object not listed'; end if;
+ begin perform public.confirm_site_purge_cleanup(sid); raise exception 'premature confirmation accepted';
+ exception when raise_exception then if sqlerrm not like '%尚未確認清除%' then raise; end if; end;
+ perform set_config('request.jwt.claim.sub','b2270000-0000-4000-8000-000000000002',true);
+ if public.site_purge_cleanup_allowed(path) then raise exception 'worker cleanup allowed'; end if;
+ begin perform public.get_site_purge_cleanup(sid); raise exception 'worker cleanup list exposed'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b2270000-0000-4000-8000-000000000003',true);
+ begin perform public.get_site_purge_cleanup(sid); raise exception 'cross-org cleanup list exposed'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b2270000-0000-4000-8000-000000000001',true);
+ begin insert into public.photo_uploads(organization_id,uploaded_by,storage_path,source,status)
+ values(public.current_user_org_id(),'b2270000-0000-4000-8000-000000000002',path,'app','pending');
+ raise exception 'reserved metadata recreated'; exception when insufficient_privilege then null; end;
+ -- Catalog-only simulation of successful external Storage removal. This
+ -- fixture is rolled back; production SQL never deletes storage.objects.
+ delete from storage.objects where bucket_id='site-photos' and name=path;
+ if public.confirm_site_purge_cleanup(sid)<>1 or public.site_purge_cleanup_allowed(path)
+ or not public.site_purge_path_reserved(path) then raise exception 'cleanup confirmation inconsistent'; end if;
+ if public.confirm_site_purge_cleanup(sid)<>0 then raise exception 'duplicate cleanup confirmed twice'; end if;
+end $cleanup_test$;
+rollback;
