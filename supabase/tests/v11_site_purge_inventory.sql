@@ -208,5 +208,25 @@ begin
  or not exists(select 1 from public.customer_credit_notes where id='d2240000-0000-4000-8000-000000000001')
  or exists(select 1 from public.audit_logs where action='site.delete' and target_id=sid::text)
  then raise exception 'rejected formal purge changed records'; end if;
+ perform set_config('request.jwt.claim.sub','b2230000-0000-4000-8000-000000000001',true);
+ if has_table_privilege('authenticated','private.site_finance_purge_context','insert')
+ or has_table_privilege('service_role','private.site_finance_purge_context','insert')
+ or has_function_privilege('authenticated','private.site_finance_purge_allowed(text,uuid,uuid)','execute')
+ then raise exception 'private authorization context exposed'; end if;
+ -- Remove only the intentionally inconsistent synthetic fixture, not a real shared record.
+ delete from public.customer_credit_notes where id='d2240000-0000-4000-8000-000000000001';
+ p:=public.get_site_purge_inventory(sid);
+ if private.purge_site_field_only_atomic(sid,'CI formal',p) is distinct from sid then raise exception 'formal purge failed'; end if;
+ if exists(select 1 from public.sites where id=sid)
+ or exists(select 1 from public.quotation_versions where id='e2230000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.billing_documents where id='a2240000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.customer_payments where id='b2240000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.payment_allocations where id='c2240000-0000-4000-8000-000000000001')
+ or exists(select 1 from private.site_finance_purge_context where transaction_id=txid_current())
+ or not exists(select 1 from public.billing_documents where id='a2240000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.audit_logs where action='site.delete' and target_id=sid::text)
+ then raise exception 'formal purge scope or audit incorrect'; end if;
+ begin delete from public.billing_documents where id='a2240000-0000-4000-8000-000000000002'; raise exception 'other document guard removed';
+ exception when raise_exception then if sqlerrm not like '%不可刪除%' then raise; end if; end;
 end $formal$;
 rollback;

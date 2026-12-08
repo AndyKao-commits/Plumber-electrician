@@ -278,6 +278,161 @@ revoke all on function public.get_site_purge_inventory(uuid) from public,anon,au
 grant execute on function public.get_site_purge_inventory(uuid) to authenticated;
 notify pgrst,'reload schema';
 
+-- Private, exact-row deletion authorization. No client-controlled GUC or public RPC.
+create table private.site_finance_purge_context (
+ transaction_id bigint not null,
+ actor_id uuid not null,
+ organization_id uuid not null,
+ site_id uuid not null,
+ relation_name text not null check (relation_name in ('quotation_items','quotation_versions','billing_documents','billing_document_items','change_order_items')),
+ row_id uuid not null,
+ primary key(transaction_id,relation_name,row_id)
+);
+alter table private.site_finance_purge_context enable row level security;
+revoke all on private.site_finance_purge_context from public,anon,authenticated,service_role;
+create function private.site_finance_purge_allowed(p_relation text,p_id uuid,p_org uuid)
+returns boolean language sql volatile security definer set search_path=pg_catalog,public,pg_temp as $scope$
+ select exists(select 1 from private.site_finance_purge_context c join public.sites s on s.id=c.site_id and s.organization_id=c.organization_id
+ where c.transaction_id=txid_current() and c.actor_id=auth.uid() and c.organization_id=p_org
+ and c.organization_id=public.current_user_org_id() and public.current_user_is_boss_like()
+ and c.relation_name=p_relation and c.row_id=p_id)
+$scope$;
+revoke all on function private.site_finance_purge_allowed(text,uuid,uuid) from public,anon,authenticated,service_role;
+create or replace function public.protect_frozen_quotation_items()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  ws text;
+begin
+  if tg_op='DELETE' and private.site_finance_purge_allowed('quotation_items',old.id,old.organization_id) then return old; end if;
+  select coalesce(q.workflow_status, 'editing') into ws
+  from public.quotations q
+  where q.id = coalesce(new.quotation_id, old.quotation_id);
+
+  if ws in ('accepted', 'cancelled') then
+    raise exception 'accepted or cancelled quotation items are immutable';
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.protect_frozen_quotation_items() from public,anon,authenticated,service_role;
+create or replace function public.protect_quotation_version_immutable()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op='DELETE' and private.site_finance_purge_allowed('quotation_versions',old.id,old.organization_id) then return old; end if;
+  if tg_op = 'DELETE' then
+    raise exception 'quotation versions cannot be hard-deleted';
+  end if;
+
+  if tg_op = 'UPDATE' then
+    if new.snapshot is distinct from old.snapshot
+      or new.version_no is distinct from old.version_no
+      or new.quote_number is distinct from old.quote_number
+      or new.quotation_id is distinct from old.quotation_id
+      or new.organization_id is distinct from old.organization_id
+      or new.exported_at is distinct from old.exported_at
+      or new.exported_by is distinct from old.exported_by
+      or new.export_format is distinct from old.export_format
+    then
+      raise exception 'quotation version content is immutable';
+    end if;
+    return new;
+  end if;
+
+  return new;
+end;
+$$;
+revoke all on function public.protect_quotation_version_immutable() from public,anon,authenticated,service_role;
+create or replace function public.protect_issued_billing_document()
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $billing_guard$
+begin
+  if tg_op='DELETE' and private.site_finance_purge_allowed('billing_documents',old.id,old.organization_id) then return old; end if;
+ if tg_op='DELETE' then
+  if old.status in ('issued','void') then raise exception '正式或作廢請款文件不可刪除'; end if;
+  return old;
+ end if;
+ if old.status='void' then
+  if new is distinct from old then raise exception '作廢請款文件不可修改'; end if;
+ elsif old.status='issued' then
+  if (to_jsonb(new)-array['status','updated_at','voided_at','voided_by']) is distinct from
+     (to_jsonb(old)-array['status','updated_at','voided_at','voided_by']) then
+   raise exception '正式請款文件內容不可修改';
+  end if;
+  if new.status='void' then
+   if exists(select 1 from public.payment_allocations where billing_document_id=old.id)
+      or exists(select 1 from public.advance_applications where billing_document_id=old.id) then
+    raise exception '已有收款或預收抵充關聯，不可直接處理';
+   end if;
+   new.voided_at:=now();
+   new.voided_by:=auth.uid();
+   update public.billing_milestones set status='planned',updated_at=now() where id=old.milestone_id and organization_id=old.organization_id and status='billed';
+  elsif new.status is distinct from old.status or new.voided_at is distinct from old.voided_at or new.voided_by is distinct from old.voided_by then
+   raise exception '正式請款文件狀態不可變更';
+  end if;
+ end if;
+ return new;
+end $billing_guard$;
+revoke all on function public.protect_issued_billing_document() from public,anon,authenticated,service_role;
+create or replace function public.protect_issued_billing_items()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  st text;
+begin
+  if tg_op='DELETE' and private.site_finance_purge_allowed('billing_document_items',old.id,old.organization_id) then return old; end if;
+  select status into st
+  from public.billing_documents
+  where id = coalesce(new.billing_document_id, old.billing_document_id);
+  if st in ('issued', 'void') then
+    raise exception 'issued billing document items are immutable';
+  end if;
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.protect_issued_billing_items() from public,anon,authenticated,service_role;
+create or replace function public.protect_accepted_change_order_items()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  st text;
+begin
+  if tg_op='DELETE' and private.site_finance_purge_allowed('change_order_items',old.id,old.organization_id) then return old; end if;
+  select status into st
+  from public.change_orders
+  where id = coalesce(new.change_order_id, old.change_order_id);
+
+  if st in ('accepted', 'cancelled') then
+    raise exception 'accepted or cancelled change order items are immutable';
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.protect_accepted_change_order_items() from public,anon,authenticated,service_role;
+
 -- Internal transaction building block only: no authenticated/public/service
 -- EXECUTE grant, no frontend integration. It intentionally fails closed for
 -- every nonzero unsupported path. Do not deploy as a complete purge API.
@@ -297,6 +452,8 @@ declare
  v_expense_ids uuid[];
  v_receipt_ids uuid[];
  v_advance_ids uuid[];
+ v_payment_ids uuid[];
+ v_customer_advance_ids uuid[];
 begin
  if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
    or not coalesce(public.current_user_feature_enabled('site_delete'),false) then
@@ -326,6 +483,8 @@ begin
  select coalesce(array_agg(id),array[]::uuid[]) into v_expense_ids from public.expense_reports where site_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_receipt_ids from public.cash_receipt_reports where site_id=p_site_id or quotation_id=any(v_quote_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_advance_ids from public.employee_advances where site_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_payment_ids from public.customer_payments where quotation_id=any(v_quote_ids);
+ select coalesce(array_agg(id),array[]::uuid[]) into v_customer_advance_ids from public.customer_advances where quotation_id=any(v_quote_ids);
  perform 1 from public.site_members where site_id=p_site_id order by user_id for update;
  perform 1 from public.site_defects where site_id=p_site_id order by id for update;
  perform 1 from public.daily_logs where site_id=p_site_id order by id for update;
@@ -341,52 +500,103 @@ begin
    'public.expense_reports'::regclass,'public.cash_receipt_reports'::regclass,'public.employee_advances'::regclass)
   and (n.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1))
  then raise exception '存在尚未支援的資料關聯，請人工核對'; end if;
+ -- Unknown inbound finance FK edges cannot silently cascade beyond the reviewed graph.
+ if exists(select 1 from pg_constraint c
+  join pg_class pa on pa.oid=c.confrelid join pg_namespace pn on pn.oid=pa.relnamespace
+  join pg_class ch on ch.oid=c.conrelid join pg_namespace cn on cn.oid=ch.relnamespace
+  join pg_attribute ca on ca.attrelid=c.conrelid and ca.attnum=c.conkey[1]
+  join pg_attribute pca on pca.attrelid=c.confrelid and pca.attnum=c.confkey[1]
+  where c.contype='f' and pn.nspname='public' and pa.relname in ('quotations','quotation_items','quotation_versions','billing_milestones','billing_documents','change_orders','customer_payments','customer_advances','customer_credit_notes','customer_refunds','case_operating_costs','cash_receipt_reports','billing_document_items','payment_allocations','advance_applications','change_order_items','receipt_payment_links','expense_reports','employee_advances')
+   and (cn.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1 or pca.attname<>'id'
+    or (pa.relname||':'||ch.relname||'.'||ca.attname) not in ('quotations:quotation_items.quotation_id','quotations:quotation_versions.quotation_id','quotations:billing_milestones.quotation_id','quotations:billing_documents.quotation_id','quotations:change_orders.quotation_id','quotations:customer_payments.quotation_id','quotations:customer_advances.quotation_id','quotations:customer_credit_notes.quotation_id','quotations:customer_refunds.quotation_id','quotations:case_operating_costs.quotation_id','quotations:cash_receipt_reports.quotation_id','billing_milestones:billing_documents.milestone_id','billing_documents:billing_document_items.billing_document_id','billing_documents:payment_allocations.billing_document_id','billing_documents:advance_applications.billing_document_id','billing_documents:customer_credit_notes.billing_document_id','change_orders:change_order_items.change_order_id','customer_payments:payment_allocations.payment_id','customer_payments:customer_refunds.payment_id','customer_payments:receipt_payment_links.payment_id','customer_advances:advance_applications.advance_id','cash_receipt_reports:receipt_payment_links.receipt_id','expense_reports:employee_advances.expense_report_id')))
+ then raise exception '存在尚未支援的財務資料關聯，請人工核對'; end if;
  v_current:=public.get_site_purge_inventory(p_site_id);
  if p_expected_inventory is null or p_expected_inventory is distinct from v_current then raise exception '案件關聯已變更，請重新預覽'; end if;
- -- This incomplete route never clears formal records merely because a manager
- -- requested deletion. A separate retention-review gate remains necessary.
- if exists(select 1 from jsonb_each_text(v_current->'finance_retention_review_counts') x where x.value::bigint>0)
- or exists(select 1 from public.quotations q where q.id=any(v_quote_ids) and
-   (q.status::text<>'draft' or q.workflow_status is distinct from 'editing' or q.frozen or q.current_version<>0 or q.last_exported_at is not null or q.published_at is not null or q.repair_case_id is not null))
- or exists(select 1 from public.billing_milestones where quotation_id=any(v_quote_ids) and status not in ('planned','cancelled'))
- or exists(select 1 from public.change_orders where id=any(v_change_ids) and status<>'draft')
- or exists(select 1 from public.employee_advances where expense_report_id=any(v_expense_ids))
+ -- Owner policy: no extra statutory-retention workflow in this personal tool.
+ -- Status alone is not a deletion veto. Still reject shared/ambiguous links.
+ if exists(select 1 from public.quotations q where q.id=any(v_quote_ids) and q.repair_case_id is not null)
+ or exists(select 1 from public.employee_advances a where
+   (a.expense_report_id=any(v_expense_ids) and not a.id=any(v_advance_ids))
+   or (a.id=any(v_advance_ids) and a.expense_report_id is not null and not a.expense_report_id=any(v_expense_ids)))
  or exists(select 1 from public.cash_receipt_reports where id=any(v_receipt_ids) and
    ((site_id is not null and site_id<>p_site_id) or (quotation_id is not null and not quotation_id=any(v_quote_ids))))
+ or exists(select 1 from public.receipt_payment_links l where
+   (l.receipt_id=any(v_receipt_ids)) is distinct from (l.payment_id=any(v_payment_ids)))
+ or exists(select 1 from public.billing_documents b join public.billing_milestones s on s.id=b.milestone_id
+   where (b.id=any(v_bill_ids)) is distinct from (s.quotation_id=any(v_quote_ids)))
  or (v_current->>'cross_site_finance_links')::bigint>0
  then raise exception '案件有待確認保留或共用帳務，未執行任何刪除'; end if;
  if exists(select 1 from jsonb_array_elements(v_current->'fk_paths') x
    where (x->>'count')::bigint>0 and x->>'path' not in (
-    'site_members.site_id','site_defects.site_id','daily_logs.site_id',
-    'daily_logs.site_id -> daily_log_versions.daily_log_id',
-    'construction_reports.site_id','location_checkins.site_id',
-    'quotations.project_id','quotations.project_id -> quotation_items.quotation_id',
+    'quotations.project_id',
+    'quotations.project_id -> quotation_items.quotation_id',
+    'quotations.project_id -> quotation_versions.quotation_id',
     'quotations.project_id -> billing_milestones.quotation_id',
-    'quotations.project_id -> billing_documents.quotation_id',
     'quotations.project_id -> billing_milestones.quotation_id -> billing_documents.milestone_id',
+    'quotations.project_id -> billing_documents.quotation_id',
     'quotations.project_id -> billing_documents.quotation_id -> billing_document_items.billing_document_id',
+    'quotations.project_id -> billing_documents.quotation_id -> payment_allocations.billing_document_id',
+    'quotations.project_id -> billing_documents.quotation_id -> advance_applications.billing_document_id',
+    'quotations.project_id -> billing_documents.quotation_id -> customer_credit_notes.billing_document_id',
     'quotations.project_id -> change_orders.quotation_id',
     'quotations.project_id -> change_orders.quotation_id -> change_order_items.change_order_id',
-    'expense_reports.site_id','cash_receipt_reports.site_id','quotations.project_id -> cash_receipt_reports.quotation_id',
-    'employee_advances.site_id'))
+    'quotations.project_id -> customer_payments.quotation_id',
+    'quotations.project_id -> customer_payments.quotation_id -> payment_allocations.payment_id',
+    'quotations.project_id -> customer_payments.quotation_id -> customer_refunds.payment_id',
+    'quotations.project_id -> customer_payments.quotation_id -> receipt_payment_links.payment_id',
+    'quotations.project_id -> customer_advances.quotation_id',
+    'quotations.project_id -> customer_advances.quotation_id -> advance_applications.advance_id',
+    'quotations.project_id -> customer_credit_notes.quotation_id',
+    'quotations.project_id -> customer_refunds.quotation_id',
+    'quotations.project_id -> case_operating_costs.quotation_id',
+    'quotations.project_id -> cash_receipt_reports.quotation_id',
+    'quotations.project_id -> cash_receipt_reports.quotation_id -> receipt_payment_links.receipt_id',
+    'expense_reports.site_id',
+    'expense_reports.site_id -> employee_advances.expense_report_id',
+    'cash_receipt_reports.site_id',
+    'cash_receipt_reports.site_id -> receipt_payment_links.receipt_id',
+    'employee_advances.site_id',
+    'site_members.site_id',
+    'site_defects.site_id',
+    'daily_logs.site_id',
+    'daily_logs.site_id -> daily_log_versions.daily_log_id',
+    'construction_reports.site_id',
+    'location_checkins.site_id'))
   or (v_current->'known_attachment_inventory'->>'known_distinct_paths')::bigint>0
   or (v_current->>'known_site_line_drafts')::bigint>0
   or (v_current->>'other_site_href_notices')::bigint>0
   or exists(select 1 from public.construction_reports where site_id=p_site_id and photo_upload_id is not null)
  then raise exception '案件含尚未整合的關聯，未執行任何刪除'; end if;
- -- Explicit deletion order: no bypass of immutable version/document/item
- -- guards, no unlink fallback, no deletion of unsupported money transactions.
- -- All DML including site deletion and audit shares the same transaction.
+ -- Exact protected-row authorization exists only inside this transaction.
+ insert into private.site_finance_purge_context(transaction_id,actor_id,organization_id,site_id,relation_name,row_id)
+ select txid_current(),v_actor,v_org,p_site_id,x.relation_name,x.id from (
+  select 'quotation_items' as relation_name,id from public.quotation_items where organization_id=v_org and quotation_id=any(v_quote_ids)
+  union all select 'quotation_versions',id from public.quotation_versions where organization_id=v_org and quotation_id=any(v_quote_ids)
+  union all select 'billing_documents',id from public.billing_documents where organization_id=v_org and id=any(v_bill_ids)
+  union all select 'billing_document_items',id from public.billing_document_items where organization_id=v_org and billing_document_id=any(v_bill_ids)
+  union all select 'change_order_items',id from public.change_order_items where organization_id=v_org and change_order_id=any(v_change_ids)
+ ) x;
+ -- Explicit children-first order; both endpoints of links must be in scope.
+ delete from public.receipt_payment_links where organization_id=v_org and receipt_id=any(v_receipt_ids) and payment_id=any(v_payment_ids);
+ delete from public.payment_allocations where organization_id=v_org and payment_id=any(v_payment_ids) and billing_document_id=any(v_bill_ids);
+ delete from public.advance_applications where organization_id=v_org and advance_id=any(v_customer_advance_ids) and billing_document_id=any(v_bill_ids);
+ delete from public.customer_refunds where organization_id=v_org and quotation_id=any(v_quote_ids) and payment_id=any(v_payment_ids);
+ delete from public.customer_credit_notes where organization_id=v_org and quotation_id=any(v_quote_ids) and (billing_document_id is null or billing_document_id=any(v_bill_ids));
+ delete from public.customer_payments where organization_id=v_org and id=any(v_payment_ids);
+ delete from public.customer_advances where organization_id=v_org and id=any(v_customer_advance_ids);
+ delete from public.case_operating_costs where organization_id=v_org and quotation_id=any(v_quote_ids);
  delete from public.billing_document_items where organization_id=v_org and billing_document_id=any(v_bill_ids);
  delete from public.billing_documents where organization_id=v_org and id=any(v_bill_ids);
  delete from public.billing_milestones where organization_id=v_org and quotation_id=any(v_quote_ids);
  delete from public.change_order_items where organization_id=v_org and change_order_id=any(v_change_ids);
  delete from public.change_orders where organization_id=v_org and id=any(v_change_ids);
+ delete from public.quotation_versions where organization_id=v_org and quotation_id=any(v_quote_ids);
  delete from public.quotation_items where organization_id=v_org and quotation_id=any(v_quote_ids);
  delete from public.cash_receipt_reports where organization_id=v_org and id=any(v_receipt_ids);
  delete from public.employee_advances where organization_id=v_org and id=any(v_advance_ids);
  delete from public.expense_reports where organization_id=v_org and id=any(v_expense_ids);
  delete from public.quotations where organization_id=v_org and id=any(v_quote_ids);
+ delete from private.site_finance_purge_context where transaction_id=txid_current() and actor_id=v_actor and site_id=p_site_id;
  -- Keep shared attendance, user accounts and company settings intact.
  delete from public.notices where organization_id=v_org and href='/sites/'||p_site_id::text;
  delete from public.location_checkins where organization_id=v_org and site_id=p_site_id;
@@ -400,7 +610,7 @@ begin
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
  (v_current||jsonb_build_object('deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
- 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids))::text,'ok');
+ 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids))::text,'ok');
  return p_site_id;
 end $purge$;
 revoke all on function private.purge_site_field_only_atomic(uuid,text,jsonb) from public,anon,authenticated,service_role;
