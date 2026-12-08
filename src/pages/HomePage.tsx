@@ -2,6 +2,7 @@ import { salarySettlementReminder } from '@/domain/salarySettlementReminder'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { isBossLike } from '@/domain/roleGroups'
+import { hasFeature } from '@/domain/featureAccess'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { useAttendance } from '@/hooks/useAttendance'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
@@ -124,7 +125,21 @@ export function HomePage() {
             {isClockingIn ? '上班打卡中…' : '一鍵上班'}
           </button>
         )}
+        {!isBoss ? <Link to="/attendance">出勤紀錄與補打卡</Link> : null}
       </section>
+
+      {!isBoss ? (
+        <section className="panel stack">
+          <strong>現場快捷操作</strong>
+          <div className="grid-2">
+            <Link className="btn btn-steel" to="/expenses?focus=expense">我花錢了</Link>
+            <Link className="btn btn-steel" to="/expenses?focus=receipt">我收錢了</Link>
+            {hasFeature(user, 'photos') ? <Link className="btn btn-ghost" to="/photos">拍照</Link> : null}
+            <Link className="btn btn-ghost" to="/reports">今日回報</Link>
+          </div>
+          <Link to="/sites">我的工地</Link>
+        </section>
+      ) : null}
 
       {openShift && !openShift.siteId ? (
         <section className="panel stack">
@@ -152,11 +167,11 @@ export function HomePage() {
         <section className="panel stack">
           <strong>今天要處理</strong>
           <div className="grid-2">
-            <Link className="site-link" to="/expenses?pending=expense">
+            <Link className="site-link" to="/expenses?view=pending">
               <p>待審核支出</p>
               <h3>{pendingExpenses.length}</h3>
             </Link>
-            <Link className="site-link" to="/expenses?pending=receipt">
+            <Link className="site-link" to="/expenses?view=pending">
               <p>待確認收款</p>
               <h3>{pendingReceipts.length}</h3>
             </Link>

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export const reportKeys = {

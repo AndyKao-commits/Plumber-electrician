@@ -8,7 +8,7 @@ import {
   getLineLoginExchangeUrl,
 } from '@/lib/lineLogin'
 import { toUserMessage } from '@/lib/errors'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { resolveSupabaseAnonKey } from '@/lib/supabaseConfig'
 
 export function LineBindCallbackPage() {

@@ -271,6 +271,18 @@ export function MySalaryPage() {
             <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}>下載 CSV</button>
             <button type="button" className="btn btn-ghost" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}>下載 PDF</button>
           </div>
+          <div className="site-link stack">
+            <strong>薪資單內容</strong>
+            {s.entries.filter(e => e.status === 'confirmed' || e.status === 'paid').map(e => (
+              <div className="row between" key={e.id}>
+                <span>{SALARY_CATEGORY_LABELS[e.category]} · {e.title}</span>
+                <span>NT${e.amount.toLocaleString()}</span>
+              </div>
+            ))}
+            <div className="row between"><strong>應領</strong><strong>NT${summarizeSalaryMonth(s.entries, s.payments).confirmedTotal.toLocaleString()}</strong></div>
+            <div className="row between"><span>實領</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).paidTotal.toLocaleString()}</span></div>
+            <div className="row between"><span>尚未收到</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).unpaidTotal.toLocaleString()}</span></div>
+          </div>
         </div>)}
         {!statements.loading && !statements.statements.length ? <p>本月尚無已發放薪資單</p> : null}
       </section>

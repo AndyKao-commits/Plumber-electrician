@@ -243,6 +243,9 @@ describe('V1.1 finance dashboard', () => {
     expect(filterCashLedger(rows,pendingFinanceFilter('expense')).map(r=>r.amount)).toEqual([900])
     expect(filterCashLedger(rows,pendingFinanceFilter('receipt')).map(r=>r.amount)).toEqual([700])
   })
+  it('combines all pending decisions across months without confirmed cash', () => {
+    expect(filterCashLedger(rows, pendingFinanceFilter('all')).map(r => r.id)).toEqual(['rc:r2', 'exp:old'])
+  })
   it('keeps monthly confirmed totals independent of pending filters', () => {
     expect(monthlyConfirmedFinance(rows,'2026-11')).toMatchObject({expenseTotal:500,receiptTotal:3000,net:2500,count:2})
     expect(monthlyConfirmedFinance(rows,'2026-10')).toMatchObject({expenseTotal:0,receiptTotal:0,count:0})

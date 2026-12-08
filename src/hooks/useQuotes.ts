@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { assertOnlineForOp } from '@/domain/offlineOps'
+import { assertOnlineForOp } from '@/lib/onlineOperation'
 import type {
   ChangeOrderKind,
   ChangeOrderStatus,
@@ -13,7 +13,7 @@ import type {
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
 import { permissionRoleOf } from '@/domain/roleGroups'

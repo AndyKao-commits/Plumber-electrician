@@ -5,7 +5,7 @@ import type { AttendanceCorrection, AttendanceRecord, JobType } from '@/domain/t
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { runOnlineOperation } from '@/lib/onlineOperation'
 import { writeBearingQueryOptions } from '@/lib/queryClient'
 import { supabaseRepos } from '@/lib/supabaseRepos'

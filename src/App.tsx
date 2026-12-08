@@ -125,7 +125,6 @@ export default function App() {
             <Route path="/location-checkin" element={<Protected><LocationCheckinPage /></Protected>} />
             <Route path="/reports" element={<Protected><ReportsPage /></Protected>} />
             <Route path="/audit" element={<Protected><AuditPage /></Protected>} />
-            <Route path="/offline-queue" element={<Navigate to="/attendance" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

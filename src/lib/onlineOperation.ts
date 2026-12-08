@@ -1,4 +1,4 @@
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { isBrowserOnline } from '@/lib/connectivity'
 
 /** An interrupted operation must be explicitly started again, even after reconnect. */
 export function beginOnlineOperation(
@@ -36,4 +36,9 @@ export async function runOnlineOperation<T>(
   } finally {
     connection?.dispose()
   }
+}
+
+/** All business operations require connectivity before dispatch. */
+export function assertOnlineForOp(_operation: string, online: boolean): void {
+  if (!online) throw new Error('此操作需連線後才能完成')
 }

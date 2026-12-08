@@ -55,8 +55,6 @@ export const DEFAULT_PURCHASE_RULES: PurchaseRuleSnapshot = {
 export const FEATURE_FLAGS = {
   /** V1.1：簡化現場流程 */
   v1Simplified: true,
-  /** 正式業務僅限連線操作，不支援離線佇列及補送。 */
-  offlineFirst: false,
   gpsOptionalOnClockIn: true,
   autoDeductBreak: false,
   payrollMonthly: true,
@@ -91,94 +89,26 @@ export const HOME_SHORTCUTS = [
 ] as const
 
 export const MORE_MENU = [
-  {
-    id: 'work',
-    label: '工作',
-    items: [
-      {
-        id: 'todos',
-        label: '待辦',
-        path: '/todos',
-        description: '今日事項與完成狀態',
-      },
-      {
-        id: 'notices',
-        label: '通知中心',
-        path: '/notifications',
-        description: '站內通知與待辦',
-      },
-      {
-        id: 'photos',
-        label: '施工照片',
-        path: '/photos',
-        description: '全工地照片歸檔',
-      },
-      {
-        id: 'quotes',
-        label: '報價',
-        path: '/quotes',
-        description: '案件報價與匯出',
-      },
-      {
-        id: 'team',
-        label: '今日團隊',
-        path: '/team',
-        description: '到班狀態與位置',
-      },
-      {
-        id: 'reports',
-        label: '施工回報',
-        path: '/reports',
-        description: '文字回報列表',
-      },
-    ],
-  },
-  {
-    id: 'account',
-    label: '帳號與管理',
-    items: [
-      {
-        id: 'profile',
-        label: '個人中心',
-        path: '/profile',
-        description: '個人資料、LINE 綁定',
-      },
-      {
-        id: 'access',
-        label: '權限／身分組',
-        path: '/access',
-        description: '設定成員權限與身分組名稱',
-        bossOnly: true,
-      },
-      {
-        id: 'my-salary',
-        label: '我的薪資與出勤',
-        path: '/my-salary',
-        description: '當月累積、明細與歷史出勤',
-      },
-      {
-        id: 'salary-admin',
-        label: '薪資管理',
-        path: '/salary',
-        description: '設定薪資、獎勵、確認與付款',
-        bossOnly: true,
-      },
-      {
-        id: 'settings',
-        label: '收支審核設定',
-        path: '/settings',
-        description: '現場支出／收支審核門檻',
-        bossOnly: true,
-      },
-      {
-        id: 'audit',
-        label: '操作紀錄',
-        path: '/audit',
-        description: '敏感操作稽核',
-        bossOnly: true,
-      },
-    ],
-  },
+  { id: 'work', label: '工作', items: [
+    { id: 'todos', label: '待辦', path: '/todos', description: '今日事項與完成狀態', feature: 'todos' },
+    { id: 'notices', label: '通知中心', path: '/notifications', description: '站內通知與待辦' },
+    { id: 'photos', label: '施工照片', path: '/photos', description: '全工地照片歸檔', feature: 'photos' },
+    { id: 'reports', label: '施工回報', path: '/reports', description: '文字回報列表', feature: 'sites' },
+    { id: 'team', label: '今日團隊', path: '/team', description: '到班狀態與位置' },
+  ] },
+  { id: 'salary-quotes', label: '薪資與報價', items: [
+    { id: 'my-salary', label: '我的薪資與出勤', path: '/my-salary', description: '當月累積、明細與歷史出勤' },
+    { id: 'quotes', label: '報價', path: '/quotes', description: '案件報價與匯出', feature: 'quotes' },
+    { id: 'salary-admin', label: '薪資管理', path: '/salary', description: '設定薪資、獎勵、確認與付款', bossOnly: true },
+  ] },
+  { id: 'personal', label: '個人', items: [
+    { id: 'profile', label: '個人中心', path: '/profile', description: '個人資料、LINE 綁定' },
+  ] },
+  { id: 'management', label: '管理', items: [
+    { id: 'settings', label: '設定', path: '/settings', description: '現場支出／收支審核門檻', bossOnly: true },
+    { id: 'access', label: '權限／身分組', path: '/access', description: '設定成員權限與身分組名稱', bossOnly: true },
+    { id: 'audit', label: '操作紀錄', path: '/audit', description: '敏感操作稽核', bossOnly: true },
+  ] },
 ] as const
 
 export type FinalPayableInput = {

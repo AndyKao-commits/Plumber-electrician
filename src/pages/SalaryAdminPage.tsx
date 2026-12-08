@@ -402,7 +402,7 @@ export function SalaryAdminPage() {
                     )
                   }
                 >
-                  匯出 Excel
+                  匯出 CSV
                 </button>
                 <button
                   type="button"

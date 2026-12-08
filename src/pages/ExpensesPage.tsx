@@ -115,7 +115,8 @@ export function ExpensesPage() {
   const [loadingPaymentCandidates, setLoadingPaymentCandidates] = useState(false)
 
   const [searchParams] = useSearchParams()
-  const pendingType = searchParams.get('pending')
+  const pendingType = searchParams.get('view') === 'pending' ? 'all' : searchParams.get('pending')
+  const focus = searchParams.get('focus')
   const [submittingEntry, setSubmittingEntry] = useState(false)
   const entryLock = useRef(false)
   const [entryForm, setEntryForm] = useState<'expense' | 'receipt' | null>(null)
@@ -127,7 +128,7 @@ export function ExpensesPage() {
   const [filterSiteId, setFilterSiteId] = useState<string>('all')
   const [progressSiteId, setProgressSiteId] = useState('')
   useEffect(() => {
-    if (pendingType !== 'expense' && pendingType !== 'receipt') return
+    if (pendingType !== 'expense' && pendingType !== 'receipt' && pendingType !== 'all') return
     const filter = pendingFinanceFilter(pendingType)
     setFilterMonth(filter.month)
     setFilterKind(filter.kind)
@@ -135,6 +136,12 @@ export function ExpensesPage() {
     setFilterSiteId(filter.siteId)
     setDetailsOpen(true)
   }, [pendingType])
+  useEffect(() => {
+    if (focus !== 'expense' && focus !== 'receipt') return
+    setEntryForm(focus)
+    const id = window.setTimeout(() => document.getElementById(`report-${focus}`)?.scrollIntoView({ block: 'start' }), 60)
+    return () => window.clearTimeout(id)
+  }, [focus])
 
   const receiptSelectedSite = receiptLocationChoice.startsWith('site:')
     ? receiptLocationChoice.slice(5)
@@ -241,14 +248,14 @@ export function ExpensesPage() {
   )
   const pendingExpenses = visibleExpenses.filter(e => e.status === 'pending_review')
   const pendingReceipts = visibleReceipts.filter(r => r.status === 'pending_confirm')
-  function showPending(kind: LedgerEntryKind) {
+  function showPending(kind: LedgerEntryKind | 'all') {
     const filter = pendingFinanceFilter(kind)
     setFilterMonth(filter.month)
     setFilterKind(filter.kind)
     setFilterStatus(filter.status)
     setFilterSiteId(filter.siteId)
     setDetailsOpen(true)
-    document.getElementById('finance-details')?.scrollIntoView({ block: 'start' })
+    window.setTimeout(() => document.getElementById('finance-details')?.scrollIntoView({ block: 'start' }), 60)
   }
 
   const categorySummary = useMemo(() => {
@@ -410,11 +417,11 @@ export function ExpensesPage() {
       <section className="panel stack">
         <strong>收支管理</strong>
         <div className="grid-2">
-          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>新增支出</button>
-          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>新增收款</button>
+          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>＋ 回報支出</button>
+          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>＋ 回報收款</button>
         </div>
       </section>
-      <section className="panel stack" hidden={entryForm !== 'expense'} style={{ display: entryForm === 'expense' ? undefined : 'none' }}>
+      <section id="report-expense" className="panel stack" hidden={entryForm !== 'expense'} style={{ display: entryForm === 'expense' ? undefined : 'none' }}>
         <strong>回報支出</strong>
         <form
           className="stack"
@@ -576,7 +583,7 @@ export function ExpensesPage() {
         </form>
       </section>
 
-      <section className="panel stack" hidden={entryForm !== 'receipt'} style={{ display: entryForm === 'receipt' ? undefined : 'none' }}>
+      <section id="report-receipt" className="panel stack" hidden={entryForm !== 'receipt'} style={{ display: entryForm === 'receipt' ? undefined : 'none' }}>
         <strong>回報收款</strong>
         <p className="muted" style={{ margin: 0 }}>
           填金額與日期即可；不一定要有報價。單一已接受報價會自動帶入。
@@ -722,13 +729,16 @@ export function ExpensesPage() {
       </section>
 
       <section className="panel stack">
-        <strong>待處理事項（全部期間）</strong>
+        <strong>{isBoss ? '待你處理' : '等老闆確認'}</strong>
+        <p>{pendingExpenses.length + pendingReceipts.length} 筆 · 支出待審核 {pendingExpenses.length} · 收款待確認 {pendingReceipts.length}</p>
+        {pendingExpenses.length + pendingReceipts.length === 0 ? <p className="muted">目前沒有待處理的支出或收款</p> : null}
+        <button type="button" className="btn btn-steel" onClick={() => showPending('all')}>只看這些</button>
         <button type="button" className="btn btn-ghost" onClick={() => showPending('expense')}>待審核支出 · {pendingExpenses.length} 筆</button>
         <button type="button" className="btn btn-ghost" onClick={() => showPending('receipt')}>待確認收款 · {pendingReceipts.length} 筆</button>
         <button type="button" className="btn btn-ghost" onClick={() => document.getElementById('finance-advances')?.scrollIntoView({ block: 'start' })}>待核銷代墊 · {openAdvances.length} 筆</button>
       </section>
       <section className="panel stack">
-        <strong>本月已確認收支</strong>
+        <strong>本月摘要</strong>
         <div className="grid-2">
           <div className="site-link">
             <p>支出合計（已確認）</p>
@@ -741,10 +751,6 @@ export function ExpensesPage() {
           <div className="site-link">
             <p>淨額（收−支）</p>
             <h3>NT${ledgerSummary.net.toLocaleString()}</h3>
-          </div>
-          <div className="site-link">
-            <p>已確認筆數</p>
-            <h3>{ledgerSummary.count}</h3>
           </div>
         </div>
       </section>
@@ -854,6 +860,10 @@ export function ExpensesPage() {
         )}
       </section>
 
+
+      <details id="finance-details" className="panel" open={detailsOpen} onToggle={e => setDetailsOpen(e.currentTarget.open)}>
+        <summary>收支明細、分類統計與匯出</summary>
+        <div className="stack" style={{ marginTop: 16 }}>
       {progressSite ? (
         <section className="panel stack">
           <strong>工地收款進度</strong>
@@ -936,9 +946,6 @@ export function ExpensesPage() {
         </section>
       ) : null}
 
-      <details id="finance-details" className="panel" open={detailsOpen} onToggle={e => setDetailsOpen(e.currentTarget.open)}>
-        <summary>收支明細、分類統計與匯出</summary>
-        <div className="stack" style={{ marginTop: 16 }}>
       <section className="panel stack">
         <strong>篩選／匯出</strong>
         <div className="grid-2">
@@ -973,6 +980,7 @@ export function ExpensesPage() {
               onChange={(e) => setFilterStatus(e.target.value)}
             >
               <option value="active">進行中（不含作廢）</option>
+              <option value="pending">待處理（待審核＋待確認）</option>
               <option value="pending_review">支出待審核</option>
               <option value="pending_confirm">收款待確認</option>
               <option value="confirmed">已確認</option>

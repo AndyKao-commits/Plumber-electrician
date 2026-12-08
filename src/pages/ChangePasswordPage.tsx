@@ -3,7 +3,7 @@ import { Navigate } from 'react-router-dom'
 import { useUser } from '@/hooks/useUser'
 import { toUserMessage } from '@/lib/errors'
 import { isFormalMode } from '@/lib/dataMode'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export function ChangePasswordPage() {

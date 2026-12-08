@@ -206,15 +206,13 @@ describe('Owner self approval', () => {
 
 describe('V1.1 release surface', () => {
   it('keeps online-only, same-day attendance and reply-only rules', () => {
-    expect(FEATURE_FLAGS.offlineFirst).toBe(false)
     expect(FEATURE_FLAGS.overnightShiftsAllowed).toBe(false)
     expect(FEATURE_FLAGS.lineProactivePush).toBe(false)
     expect(FEATURE_FLAGS.autoDeductBreak).toBe(false)
   })
-  it('does not advertise retired queue or removed ERP routes', () => {
+  it('does not advertise removed ERP routes', () => {
     const paths: string[] = []
     for (const group of MORE_MENU) for (const item of group.items) paths.push(item.path)
-    expect(paths).not.toContain('/offline-queue')
     for (const path of ["/inventory","/petty-cash","/suppliers","/analytics","/customers","/repairs","/complaints","/purchases"]) expect(paths).not.toContain(path)
   })
 })
