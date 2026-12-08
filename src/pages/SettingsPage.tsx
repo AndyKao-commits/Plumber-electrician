@@ -59,6 +59,7 @@ export function SettingsPage() {
   const [lineRichMenuKind, setLineRichMenuKind] = useState<'visitor' | 'staff' | 'admin_work' | 'admin_manage'>('visitor')
   const [lineRichMenuImage, setLineRichMenuImage] = useState<File | null>(null)
   const [lineRichMenuBusy, setLineRichMenuBusy] = useState(false)
+  const lineRichMenuLock = useRef(false)
   const [lineRichMenuResult, setLineRichMenuResult] = useState<string | null>(null)
   const [lineRichMenuError, setLineRichMenuError] = useState<string | null>(null)
 
@@ -112,6 +113,7 @@ export function SettingsPage() {
   }
 
   async function createLineRichMenu() {
+    if (lineRichMenuLock.current) return
     if (!supabase) {
       setLineRichMenuError('尚未設定 Supabase')
       return
@@ -135,6 +137,10 @@ export function SettingsPage() {
         : { width: 2500, height: 1686 }
 
     const connection = beginOnlineOperation()
+    lineRichMenuLock.current = true
+    setLineRichMenuBusy(true)
+    setLineRichMenuError(null)
+    setLineRichMenuResult(null)
     try {
     connection.assertConnected()
     const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
@@ -161,9 +167,6 @@ export function SettingsPage() {
       return
     }
 
-    setLineRichMenuBusy(true)
-    setLineRichMenuError(null)
-    setLineRichMenuResult(null)
     try {
       const form = new FormData()
       form.append('kind', lineRichMenuKind)
@@ -211,13 +214,13 @@ export function SettingsPage() {
       setLineRichMenuError(
         error instanceof Error ? error.message : '建立 LINE 圖文選單失敗',
       )
-    } finally {
-      setLineRichMenuBusy(false)
     }
     } catch (error) {
       setLineRichMenuError(error instanceof Error ? error.message : '目前無法完成操作')
     } finally {
       connection.dispose()
+      lineRichMenuLock.current = false
+      setLineRichMenuBusy(false)
     }
   }
 
@@ -295,6 +298,7 @@ export function SettingsPage() {
           <label htmlFor="line-rich-menu-kind">選單類型</label>
           <select
             id="line-rich-menu-kind"
+            disabled={lineRichMenuBusy}
             value={lineRichMenuKind}
             onChange={(event) => {
               setLineRichMenuKind(
@@ -317,6 +321,7 @@ export function SettingsPage() {
           <input
             key={lineRichMenuKind}
             id="line-rich-menu-image"
+            disabled={lineRichMenuBusy}
             type="file"
             accept="image/png,image/jpeg"
             onChange={(event) => {

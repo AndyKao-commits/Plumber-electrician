@@ -73,6 +73,11 @@ describe('quote PDF／CSV 版面', () => {
     expect(html).not.toContain('null')
   })
 
+  it('顯示實際公司名稱並跳脫 HTML', () => {
+    const html = buildQuotePrintHtml(baseSnap, { companyName: '甲&乙水電' })
+    expect(html).toContain('甲&amp;乙水電')
+  })
+
   it('無細項時顯示提示文字', () => {
     const html = buildQuotePrintHtml({ ...baseSnap, items: [] })
     expect(html).toContain('尚未建立報價細項')
