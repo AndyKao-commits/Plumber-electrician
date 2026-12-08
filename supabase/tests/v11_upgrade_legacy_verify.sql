@@ -9,7 +9,30 @@ begin
  if exists(select 1 from pg_policies where policyname in ('photo_uploads_read_guard','photo_uploads_update_guard','photo_uploads_delete_guard','photo_uploads_insert_guard','site_photos_read_guard','site_photos_delete_guard','site_photos_update_guard','attendance_corrections_pending_insert_guard') and (qual='false' or with_check='false')) then raise exception 'legacy placeholder policy survived'; end if;
  if (select count(*) from pg_trigger where tgname in ('trg_guard_photo_identity','trg_guard_attendance_correction_operation') and tgfoid in ('public.guard_photo_identity()'::regprocedure,'public.guard_attendance_correction_operation()'::regprocedure))<>2 then raise exception 'legacy trigger replacement incomplete'; end if;
  foreach signature in array array['public.get_site_purge_preview(uuid)','public.prepare_site_purge(uuid,jsonb)','public.purge_site_with_history(uuid,text,jsonb)'] loop
-  if has_function_privilege('authenticated',signature,'execute') or has_function_privilege('anon',signature,'execute') or has_function_privilege('service_role',signature,'execute') then raise exception 'legacy purge remains callable: %',signature; end if;
+  if to_regprocedure(signature) is not null then raise exception 'retired purge function still exists: %',signature; end if;
  end loop;
 end $check$;
 drop function public.ci_legacy_guard();
+
+do $retired$
+declare t text;
+begin
+ foreach t in array array['purchases','emergency_limit_events','materials','petty_cash_accounts','petty_cash_top_up_requests','petty_cash_disbursements','petty_cash_ledger_entries','customers','customer_contacts','customer_site_links','repair_cases','repair_assignments','repair_visits','warranties','warranty_assessments','complaints','related_repair_cases','material_usages','material_units','material_serials','stock_locations','stock_balances','stock_reservations','stock_movements','suppliers'] loop
+  if to_regclass('public.'||t) is not null then raise exception 'retired table exists: %',t; end if;
+ end loop;
+ if exists(select 1 from information_schema.columns where table_schema='public' and table_name='quotations' and column_name='repair_case_id') then raise exception 'retired quote FK exists'; end if;
+ if not exists(select 1 from public.quotations where id='e2990000-0000-4000-8000-000000000001' and project_id='c2990000-0000-4000-8000-000000000001' and customer_name='CI customer')
+ or not exists(select 1 from public.quotations where id='e2990000-0000-4000-8000-000000000002' and project_id is null and customer_name='CI customer')
+ then raise exception 'historical quote lost or reassigned'; end if;
+end $retired$;
+begin;
+set local role service_role;
+do $$ begin
+ begin execute 'insert into public.purchases default values'; raise exception 'retired service write allowed'; exception when undefined_table then null; end;
+end $$;
+reset role;
+set local role authenticated;
+do $$ begin
+ begin execute 'insert into public.materials default values'; raise exception 'retired client write allowed'; exception when undefined_table then null; end;
+end $$;
+rollback;

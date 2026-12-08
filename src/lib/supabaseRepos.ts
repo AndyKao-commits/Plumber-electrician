@@ -208,7 +208,7 @@ function mapCashReceiptRow(row: Record<string, unknown>): CashReceiptReport {
 }
 
 const QUOTE_SELECT =
-  'id, organization_id, project_id, repair_case_id, title, status, workflow_status, quote_number, customer_name, customer_phone, site_address, tax_mode, tax_rate, amount_before_tax, discount, tax_amount, amount_after_tax, notes, construction_notes, payment_terms, valid_until, current_version, last_exported_at, frozen, created_at, updated_at, published_at, created_by, deleted_at, deleted_by, delete_reason'
+  'id, organization_id, project_id, title, status, workflow_status, quote_number, customer_name, customer_phone, site_address, tax_mode, tax_rate, amount_before_tax, discount, tax_amount, amount_after_tax, notes, construction_notes, payment_terms, valid_until, current_version, last_exported_at, frozen, created_at, updated_at, published_at, created_by, deleted_at, deleted_by, delete_reason'
 
 function mapQuotationRow(row: Record<string, unknown>): Quotation {
   const status = row.status as Quotation['status']
@@ -220,7 +220,7 @@ function mapQuotationRow(row: Record<string, unknown>): Quotation {
     id: String(row.id),
     organizationId: String(row.organization_id),
     projectId: (row.project_id as string | null) ?? null,
-    repairCaseId: (row.repair_case_id as string | null) ?? null,
+    repairCaseId: null,
     title: String(row.title),
     status,
     workflowStatus,
@@ -2388,8 +2388,8 @@ export const supabaseRepos = {
       financeAuthorized: actor.financeAuthorized,
     })
     const projectId = optionalUuid(input.projectId, '工程')
-    const repairCaseId = optionalUuid(input.repairCaseId, '維修案件')
-    assertQuoteAssociation({ projectId, repairCaseId })
+    if (input.repairCaseId) throw new AppError('維修管理已移除，請由工程案件建立報價')
+    assertQuoteAssociation({ projectId, repairCaseId: null })
     if (!input.taxMode) throw new AppError('建立報價必須選擇稅務模式（REV-03）')
     const taxRate = input.taxMode === 'zero' ? 0 : 0.05
     const quoteNumber = `Q-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
@@ -2398,7 +2398,6 @@ export const supabaseRepos = {
       .from('quotations')
       .insert({
         project_id: projectId,
-        repair_case_id: repairCaseId,
         title: input.title.trim(),
         status: 'draft',
         workflow_status: 'editing',
