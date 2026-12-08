@@ -78,11 +78,12 @@ do $$ begin
 end $$;
 -- Deleting an individual visit leaves the actual attendance and other visits intact.
 set local role authenticated;
-select set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000002',true);
+select set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000001',true);
 do $location_test$
 declare v_id uuid; v_preview jsonb;
 begin
  select id into strict v_id from public.location_checkins where attendance_id='d1600000-0000-4000-8000-000000000001' and site_id='c1600000-0000-4000-8000-000000000001';
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000002',true);
  v_preview:=public.get_location_checkin_delete_preview(v_id);
  perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000004',true);
  begin perform public.delete_location_checkin_confirmed(v_id,v_preview); raise exception 'worker deleted visit'; exception when insufficient_privilege then null; end;
