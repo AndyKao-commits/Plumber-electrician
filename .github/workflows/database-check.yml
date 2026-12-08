@@ -61,6 +61,8 @@ jobs:
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking
         run: bash supabase/tests/v11_receipt_payment_concurrency.sh
+      - name: Concurrent billing lifecycle and attendance approval
+        run: bash supabase/tests/v11_billing_attendance_concurrency.sh
       - name: Concurrent salary statement confirmation and isolated period writes
         run: bash supabase/tests/v11_salary_concurrency.sh
       - name: Concurrent site deletion and finance confirmation
