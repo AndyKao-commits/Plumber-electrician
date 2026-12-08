@@ -107,4 +107,50 @@ begin
  if not exists(select 1 from public.construction_reports where photo_upload_id='d2180000-0000-4000-8000-000000000005') then raise exception 'unrelated report lost'; end if;
  if (select count(*) from public.audit_logs where action='construction_report.delete' and organization_id='a2180000-0000-4000-8000-000000000001')<>2 then raise exception 'report deletion audit count incorrect'; end if;
 end $delete_test$;
+-- Optional photo cleanup: legacy shared reference must reject the entire operation.
+select set_config('request.jwt.claim.sub','',true);
+insert into public.construction_reports(id,organization_id,site_id,author_id,body,photo_upload_id) values
+ ('e2180000-0000-4000-8000-000000000009','a2180000-0000-4000-8000-000000000001','c2180000-0000-4000-8000-000000000001','b2180000-0000-4000-8000-000000000001','CI shared legacy reference','d2180000-0000-4000-8000-000000000005');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2180000-0000-4000-8000-000000000003',true);
+do $both_test$
+declare v_id uuid; v_preview jsonb;
+begin
+ select id into strict v_id from public.construction_reports where body='CI already linked' and organization_id=public.current_user_org_id();
+ v_preview:=public.get_construction_report_delete_preview(v_id);
+ begin
+  perform public.delete_construction_report_with_photo_confirmed(v_id,v_preview);
+  raise exception 'shared photo deletion accepted';
+ exception when raise_exception then
+  if sqlerrm not like '照片為共用%' then raise; end if;
+ end;
+ if not exists(select 1 from public.construction_reports where id=v_id) then raise exception 'report lost after shared photo refusal'; end if;
+ if exists(select 1 from public.photo_uploads where id='d2180000-0000-4000-8000-000000000005' and deletion_requested_at is not null) then raise exception 'shared photo marked'; end if;
+end $both_test$;
+reset role;
+delete from public.construction_reports where id='e2180000-0000-4000-8000-000000000009';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2180000-0000-4000-8000-000000000003',true);
+do $both_test$
+declare v_id uuid; v_preview jsonb;
+begin
+ select id into strict v_id from public.construction_reports where body='CI already linked' and organization_id=public.current_user_org_id();
+ v_preview:=public.get_construction_report_delete_preview(v_id);
+ begin
+  perform public.delete_construction_report_with_photo_confirmed(v_id,v_preview||'{"revision":"stale"}'::jsonb);
+  raise exception 'stale preview accepted';
+ exception when raise_exception then
+  if sqlerrm <> '回報已變更，請重新確認' then raise; end if;
+ end;
+ perform public.delete_construction_report_with_photo_confirmed(v_id,v_preview);
+ if exists(select 1 from public.construction_reports where id=v_id) then raise exception 'report not deleted'; end if;
+ if not exists(select 1 from public.photo_uploads where id='d2180000-0000-4000-8000-000000000005' and deletion_requested_at is not null and deletion_requested_by=auth.uid()) then raise exception 'atomic photo intent missing'; end if;
+ if public.confirm_construction_photo_delete(array['d2180000-0000-4000-8000-000000000005'::uuid])<>1 then raise exception 'missing object confirmation failed'; end if;
+end $both_test$;
+reset role;
+do $both_test$
+begin
+ if exists(select 1 from public.photo_uploads where id='d2180000-0000-4000-8000-000000000005') then raise exception 'photo metadata remains after confirmation'; end if;
+ if not exists(select 1 from public.photo_uploads where id='d2180000-0000-4000-8000-000000000001') then raise exception 'unrelated photo removed'; end if;
+end $both_test$;
 rollback;
