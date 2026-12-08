@@ -194,3 +194,8 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 - 共用財務附件保留原 metadata 與實體檔案，僅解除本案 site_id，禁止列入 Storage 清除紀錄；僅接受單一註冊與 catalog、無批次且已確認無跨組織引用的範圍。不猜測施工照片其他工地可見權限，涉及跨工地施工回報仍待處理。
 - 新增管理員唯讀 list_pending_site_purge_cleanups RPC，只回傳工地 ID、待處理數量與時間，供後續人工入口使用，沒有背景執行或自動補送。
 - 新增真實 submit_line_cash_atomic 合成 fixture 驗證兩張 LINE 收據、提交草稿、共用財務附件與待清除列表權限。最新 CI 待驗。未開放整案 public purge 或接入 UI；未完成活動草稿、共用施工附件、日薪/更正、代墊核銷/收款連結完整測試、實機 Storage。未修改正式環境或合併 main。
+
+## 第 126 筆：明確工地活動草稿清除候選
+第 125 筆 Build #330、DB #240、LINE #170 全通過。擴充既有未部署第 33 筆 migration。
+- 納入已選定工地、collecting/awaiting_confirmation/paused、未提交的 purchase/photo_upload 草稿及其精確批次；計畫指紋納入草稿內容。交易驗證批次、組織、上傳者、照片狀態、明確收據路徑及是否被其他草稿引用，符合條件才隨工地清除並保留附件清除紀錄。Processing、混用/未解析批次及不支援草稿仍拒絕，不自動重送或重啟 LINE 操作。
+- 合成 SQL 測試：明確活動草稿與待上傳照片清除、processing 草稿拒絕、其他工地草稿保留。最新 CI 待驗。尚需核對 LINE service-role 上傳與草稿更新並行（包含已取得舊 draft 的請求），共用施工照片可見性、其餘日薪/更正與財務回歸，以及完整公開 RPC/網站與實機。不開放整案 purge、未修改正式環境。

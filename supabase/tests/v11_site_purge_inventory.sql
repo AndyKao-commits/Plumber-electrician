@@ -406,3 +406,43 @@ begin
  begin perform public.list_pending_site_purge_cleanups(); raise exception 'worker cleanup inventory exposed'; exception when insufficient_privilege then null; end;
 end $batch_test$;
 rollback;
+
+-- Active explicit-site drafts are deleted with their exclusive pending media.
+-- Processing drafts are not assumed safe. No service-role storage write here.
+begin;
+insert into public.organizations(id,name) values('a2300000-0000-4000-8000-000000000001','CI active draft purge');
+insert into public.profiles(id,organization_id,name,role,access_template,line_user_id) values
+ ('b2300000-0000-4000-8000-000000000001','a2300000-0000-4000-8000-000000000001','CI manager','boss','owner','UCI-active-purge-manager'),
+ ('b2300000-0000-4000-8000-000000000002','a2300000-0000-4000-8000-000000000001','CI worker','employee','member','UCI-active-purge-worker');
+insert into public.sites(id,organization_id,name) values
+ ('c2300000-0000-4000-8000-000000000001','a2300000-0000-4000-8000-000000000001','CI active target'),
+ ('c2300000-0000-4000-8000-000000000002','a2300000-0000-4000-8000-000000000001','CI active keep');
+insert into storage.objects(bucket_id,name) values
+ ('site-photos','a2300000-0000-4000-8000-000000000001/b2300000-0000-4000-8000-000000000002/pending.jpg');
+insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_path,source,status,batch_id) values
+ ('d2300000-0000-4000-8000-000000000001','a2300000-0000-4000-8000-000000000001','b2300000-0000-4000-8000-000000000002','c2300000-0000-4000-8000-000000000001','a2300000-0000-4000-8000-000000000001/b2300000-0000-4000-8000-000000000002/pending.jpg','line','pending','e2300000-0000-4000-8000-000000000001');
+insert into public.line_flow_drafts(id,organization_id,profile_id,line_user_id,flow_type,flow_status,current_step,draft_payload) values
+ ('f2300000-0000-4000-8000-000000000001','a2300000-0000-4000-8000-000000000001','b2300000-0000-4000-8000-000000000002','UCI-active-purge-worker','purchase','collecting','attach_receipt',
+ '{"kind":"expense","amount":100,"item":"CI materials","siteId":"c2300000-0000-4000-8000-000000000001","batchId":"e2300000-0000-4000-8000-000000000001","receiptPaths":["a2300000-0000-4000-8000-000000000001/b2300000-0000-4000-8000-000000000002/pending.jpg"]}'),
+ ('f2300000-0000-4000-8000-000000000002','a2300000-0000-4000-8000-000000000001','b2300000-0000-4000-8000-000000000001','UCI-active-purge-manager','purchase','collecting','confirm',
+ '{"kind":"expense","amount":200,"item":"CI other","siteId":"c2300000-0000-4000-8000-000000000002"}');
+select set_config('request.jwt.claim.sub','b2300000-0000-4000-8000-000000000001',true);
+do $active_test$
+declare sid uuid:='c2300000-0000-4000-8000-000000000001'; p jsonb;
+begin
+ p:=public.get_site_purge_inventory(sid);
+ if p->'known_attachment_inventory'->>'eligible_active_drafts' is distinct from '1' then raise exception 'active draft missing'; end if;
+ update public.line_flow_drafts set flow_status='processing' where id='f2300000-0000-4000-8000-000000000001';
+ p:=public.get_site_purge_inventory(sid);
+ begin perform private.purge_site_field_only_atomic(sid,'CI active target',p); raise exception 'processing draft deleted';
+ exception when raise_exception then if sqlerrm not like '%尚未%' and sqlerrm not like '%待確認%' then raise; end if; end;
+ update public.line_flow_drafts set flow_status='collecting' where id='f2300000-0000-4000-8000-000000000001';
+ p:=public.get_site_purge_inventory(sid);
+ if private.purge_site_field_only_atomic(sid,'CI active target',p) is distinct from sid then raise exception 'active draft purge failed'; end if;
+ if exists(select 1 from public.line_flow_drafts where id='f2300000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.photo_uploads where id='d2300000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.line_flow_drafts where id='f2300000-0000-4000-8000-000000000002')
+ or (select count(*) from private.site_purge_media_cleanup where site_id=sid)<>1
+ then raise exception 'active draft purge inconsistent'; end if;
+end $active_test$;
+rollback;

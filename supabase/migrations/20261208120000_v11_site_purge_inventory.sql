@@ -25,6 +25,18 @@ begin
    and ((d.cash_submission_result->>'kind'='expense' and exists(select 1 from site_expenses e where e.id::text=d.cash_submission_result->>'id'))
      or (d.cash_submission_result->>'kind'='receipt' and exists(select 1 from site_receipts r where r.id::text=d.cash_submission_result->>'id')))),
  site_batches as (select batch_id,profile_id from site_submissions where batch_id is not null),
+ site_active_drafts as (
+  select d.id,d.profile_id,d.draft_payload,d.flow_type,d.flow_status,d.updated_at
+  from public.line_flow_drafts d where d.organization_id=v_org
+  and d.draft_payload->>'siteId'=p_site_id::text and d.cash_submission_result is null
+  and d.cash_submission_batch_id is null and d.flow_type in ('purchase','photo_upload')
+  and d.flow_status in ('collecting','awaiting_confirmation','paused')
+  and coalesce(d.draft_payload->>'misc','false')='false'
+ ),
+ active_batches as (
+  select distinct d.draft_payload->>'batchId' as batch_id,d.profile_id
+  from site_active_drafts d where nullif(d.draft_payload->>'batchId','') is not null
+ ),
  raw_paths as (
    select storage_path as path from public.photo_uploads where organization_id=v_org and site_id=p_site_id
    union all select p.storage_path from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where r.organization_id=v_org and r.site_id=p_site_id
@@ -32,6 +44,7 @@ begin
    union all select proof_photo_path from site_receipts
    union all select receipt_photo_path from site_advances
    union all select p.storage_path from public.photo_uploads p join site_batches b on b.batch_id=p.batch_id and b.profile_id=p.uploaded_by where p.organization_id=v_org
+   union all select p.storage_path from public.photo_uploads p join active_batches b on b.batch_id=p.batch_id::text and b.profile_id=p.uploaded_by where p.organization_id=v_org
  ),
  paths as (select distinct path from raw_paths where nullif(btrim(path),'') is not null),
  classified as (
@@ -54,11 +67,14 @@ begin
        and not exists(select 1 from site_batches b where b.batch_id=p.batch_id and b.profile_id=p.uploaded_by and p.organization_id=v_org))
      or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.organization_id=p.organization_id and d.profile_id=p.uploaded_by and d.cash_submission_batch_id=p.batch_id
        where p.storage_path=x.path and p.batch_id is not null and d.cash_submission_result is null)
+     or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.draft_payload->>'batchId'=p.batch_id::text
+       where p.storage_path=x.path and p.batch_id is not null and not exists(select 1 from site_active_drafts a where a.id=d.id))
     ) as shared_or_conflicting
    from paths x
  )
  select jsonb_build_object('submitted_line_batches',(select count(distinct batch_id) from site_batches),
   'submitted_drafts',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from site_submissions d),'[]'::jsonb),
+  'active_drafts',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from site_active_drafts d),'[]'::jsonb),
   'paths',coalesce(jsonb_agg(jsonb_build_object('path',path,'catalog_present',catalog_present,
    'photo_refs',photo_refs,'catalog_rows',catalog_rows,'missing_registration',missing_registration,
    'deletion_in_progress',deletion_in_progress,'invalid_org_prefix',invalid_org_prefix,
@@ -239,6 +255,7 @@ begin
   'deletion_in_progress',count(*) filter(where (x->>'deletion_in_progress')::boolean),
   'submitted_line_batches',(v_media_plan->>'submitted_line_batches')::bigint,
   'submitted_drafts',jsonb_array_length(v_media_plan->'submitted_drafts'),
+  'eligible_active_drafts',jsonb_array_length(v_media_plan->'active_drafts'),
   'scope_fingerprint',md5(v_media_plan::text))
  into v_media from jsonb_array_elements(v_media_plan->'paths') x;
 
@@ -668,6 +685,7 @@ declare
  v_photo_ids uuid[];
  v_shared_photo_ids uuid[];
  v_submitted_draft_ids uuid[];
+ v_active_draft_ids uuid[];
  v_cleanup_count integer;
  v_quote_ids uuid[];
  v_bill_ids uuid[];
@@ -794,6 +812,8 @@ begin
  then raise exception '案件附件含待確認關聯，未執行任何刪除'; end if;
  select coalesce(array_agg((x->>'id')::uuid),array[]::uuid[]) into v_submitted_draft_ids
  from jsonb_array_elements(v_media_plan->'submitted_drafts') x;
+ select coalesce(array_agg((x->>'id')::uuid),array[]::uuid[]) into v_active_draft_ids
+ from jsonb_array_elements(v_media_plan->'active_drafts') x;
  select coalesce(array_agg((r->>'id')::uuid),array[]::uuid[]) into v_photo_ids
  from jsonb_array_elements(v_media_plan->'paths') x cross join lateral jsonb_array_elements(x->'photo_refs') r
  where x->>'disposition'='eligible';
@@ -805,7 +825,10 @@ begin
  or exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids||v_shared_photo_ids) and p.organization_id is distinct from v_org)
  or exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids) and p.batch_id is not null and not exists(
    select 1 from public.line_flow_drafts d where d.id=any(v_submitted_draft_ids) and d.cash_submission_batch_id=p.batch_id
-   and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id and p.source='line' and p.status='linked'))
+   and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id and p.source='line' and p.status='linked')
+  and not exists(select 1 from public.line_flow_drafts d where d.id=any(v_active_draft_ids)
+   and d.draft_payload->>'batchId'=p.batch_id::text and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id
+   and p.source='line' and p.status='pending'))
  or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and p.batch_id is not null)
  -- Never detach construction media if another site's report depends on
  -- its current site-scoped visibility. Financial media uses uploader/manager ACL.
@@ -819,6 +842,20 @@ begin
    or exists(select 1 from public.construction_reports r where r.photo_upload_id=p.id and r.organization_id is distinct from v_org)))
  -- Every member of a submitted batch must be accounted for, without
  -- permitting a legacy reused batch ID or an unregistered primary receipt.
+ -- The active draft's exact batch and every explicitly listed receipt
+ -- must resolve to a reserved exclusive photo. Reject malformed/ambiguous IDs.
+ or exists(select 1 from public.line_flow_drafts d where d.id=any(v_active_draft_ids) and
+  (d.organization_id is distinct from v_org
+   or (nullif(d.draft_payload->>'batchId','') is not null and d.draft_payload->>'batchId' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+   or (d.draft_payload ? 'receiptPaths' and jsonb_typeof(d.draft_payload->'receiptPaths')<>'array')
+   or exists(select 1 from public.line_flow_drafts other where other.id<>d.id and nullif(d.draft_payload->>'batchId','') is not null
+     and (other.draft_payload->>'batchId'=d.draft_payload->>'batchId' or other.cash_submission_batch_id::text=d.draft_payload->>'batchId'))
+   or exists(select 1 from public.photo_uploads p where p.batch_id::text=d.draft_payload->>'batchId'
+     and (p.organization_id is distinct from v_org or p.uploaded_by is distinct from d.profile_id or not p.id=any(v_photo_ids)))
+   or exists(select 1 from jsonb_array_elements_text(case when jsonb_typeof(d.draft_payload->'receiptPaths')='array' then d.draft_payload->'receiptPaths' else '[]'::jsonb end) path
+     where not exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids) and p.storage_path=path and p.batch_id::text=d.draft_payload->>'batchId' and p.uploaded_by=d.profile_id))
+   or (nullif(d.draft_payload->>'receiptPhotoPath','') is not null and not exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids)
+     and p.storage_path=d.draft_payload->>'receiptPhotoPath' and p.batch_id::text=d.draft_payload->>'batchId' and p.uploaded_by=d.profile_id))))
  or exists(select 1 from public.line_flow_drafts d join public.photo_uploads p on p.batch_id=d.cash_submission_batch_id
    where d.id=any(v_submitted_draft_ids) and
     (p.organization_id is distinct from v_org or p.uploaded_by is distinct from d.profile_id or not p.id=any(v_photo_ids)))
@@ -897,7 +934,7 @@ begin
     'salary_entries.site_id',
     'salary_entries.site_id -> salary_entry_corrections.salary_entry_id',
     'photo_uploads.site_id','photo_uploads.site_id -> construction_reports.photo_upload_id'))
-  or (v_current->>'known_site_line_drafts')::bigint>0
+  or exists(select 1 from public.line_flow_drafts d where d.organization_id=v_org and d.draft_payload->>'siteId'=p_site_id::text and not d.id=any(v_active_draft_ids))
   or (v_current->>'other_site_href_notices')::bigint>0
  then raise exception '案件含尚未整合的關聯，未執行任何刪除'; end if;
  -- Commit the exact cleanup receipt with the business transaction. No
@@ -972,7 +1009,7 @@ begin
  delete from public.construction_reports where organization_id=v_org and site_id=p_site_id;
  delete from public.photo_uploads where organization_id=v_org and id=any(v_photo_ids);
  update public.photo_uploads set site_id=null where organization_id=v_org and id=any(v_shared_photo_ids) and site_id=p_site_id;
- delete from public.line_flow_drafts where organization_id=v_org and id=any(v_submitted_draft_ids);
+ delete from public.line_flow_drafts where organization_id=v_org and id=any(v_submitted_draft_ids||v_active_draft_ids);
  delete from public.daily_log_versions v using public.daily_logs l where v.daily_log_id=l.id and l.organization_id=v_org and l.site_id=p_site_id and v.organization_id=v_org;
  delete from public.daily_logs where organization_id=v_org and site_id=p_site_id;
  delete from public.site_defects where organization_id=v_org and site_id=p_site_id;
@@ -982,7 +1019,7 @@ begin
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
  (v_current||jsonb_build_object('deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
- 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'preserved_shared_photo_ids',v_shared_photo_ids,'deleted_submitted_line_draft_ids',v_submitted_draft_ids,'storage_cleanup_pending',v_cleanup_count))::text,'ok');
+ 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'preserved_shared_photo_ids',v_shared_photo_ids,'deleted_submitted_line_draft_ids',v_submitted_draft_ids,'deleted_active_line_draft_ids',v_active_draft_ids,'storage_cleanup_pending',v_cleanup_count))::text,'ok');
  return p_site_id;
 end $purge$;
 revoke all on function private.purge_site_field_only_atomic(uuid,text,jsonb) from public,anon,authenticated,service_role;
