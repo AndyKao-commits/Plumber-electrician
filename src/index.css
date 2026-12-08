@@ -40,7 +40,7 @@
   --danger: var(--status-danger-ink);
   --ok: var(--status-ok-ink);
   --line: var(--color-line);
-  --shadow: 0 5px 16px color-mix(in srgb, var(--color-primary) 8%, transparent);
+  --shadow: 0 2px 3px color-mix(in srgb, var(--color-primary) 9%, transparent);
   --radius: 12px;
   --font-sans: 'Noto Sans TC', 'Barlow', system-ui, sans-serif;
   --font-display: 'Barlow', 'Noto Sans TC', system-ui, sans-serif;
@@ -90,7 +90,7 @@ button {
   width: min(720px, 100%);
   margin: 0 auto;
   min-height: 100dvh;
-  padding: 20px 16px 96px;
+  padding: 20px 16px calc(96px + env(safe-area-inset-bottom, 0px));
 }
 
 .app-shell::before {
@@ -294,13 +294,13 @@ button {
 
 .clock-btn {
   width: 100%;
-  min-height: 96px;
-  border-radius: 22px;
+  min-height: 48px;
+  border-radius: 12px;
   border: none;
   font-family: var(--font-display);
-  font-size: 1.55rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .clock-btn.in {
@@ -309,8 +309,8 @@ button {
 }
 
 .clock-btn.out {
-  background: var(--color-surface);
-  color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-primary-ink);
   border: 2px solid var(--color-primary);
 }
 
@@ -448,32 +448,37 @@ button {
 .bottom-nav {
   position: fixed;
   left: 50%;
-  bottom: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   width: min(690px, calc(100% - 24px));
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
-  padding: 8px;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
-  border: 1.5px solid var(--line);
-  backdrop-filter: blur(10px);
+  gap: 0;
+  padding: 0;
+  border-radius: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
   box-shadow: var(--shadow);
 }
 
 .bottom-nav a {
+  display: grid;
+  place-items: center;
   text-align: center;
+  min-height: 56px;
   padding: 10px 4px;
-  border-radius: 12px;
-  font-size: 0.82rem;
-  font-weight: 800;
+  border-top: 3px solid transparent;
+  font-size: 0.85rem;
+  font-weight: 500;
   color: var(--ink-muted);
 }
 
 .bottom-nav a.active {
-  background: var(--color-link);
-  color: var(--color-primary-ink);
+  background: var(--color-surface);
+  border-top-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 700;
 }
 
 .login-page {
@@ -1196,3 +1201,45 @@ button {
 
 .bottom-nav a { min-height: 44px; }
 .btn-danger:hover { background: color-mix(in srgb, black 5%, var(--color-surface)); }
+
+/* 2026-12-08 工程管家介面調整示意：僅樣式，不改權限與業務規則。 */
+.field-action-grid, .salary-summary-grid, .salary-download-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.field-action-grid .btn {
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+  text-align: center;
+  padding: 12px 8px;
+  border-radius: 12px;
+}
+.more-menu-group { gap: 0; }
+.more-menu-heading { margin: 0; color: var(--color-ink-muted); font-size: .95rem; }
+.more-menu-item {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.more-menu-item:last-child { border-bottom: 0; }
+.more-menu-item > span:first-child { flex: 1; min-width: 0; }
+.more-menu-item:focus-visible, .bottom-nav a:focus-visible, .btn:focus-visible, .clock-btn:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: -3px;
+}
+.salary-summary-grid > div { min-width: 0; }
+.salary-summary-grid p { margin: 0; color: var(--color-ink-muted); }
+.salary-summary-grid h3 { margin: 4px 0 0; font-size: clamp(1.15rem, 4.8vw, 1.55rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.salary-slip-lines > .row { min-height: 48px; padding: 10px 0; border-bottom: 1px solid var(--color-line); }
+.salary-slip-lines > .row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.salary-slip-lines > .row:last-child { border: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .fade-up, .pulse-dot { animation: none; }
+  .btn, .site-link, .shortcut-tile { transition: none; }
+}
