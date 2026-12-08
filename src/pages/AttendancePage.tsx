@@ -265,7 +265,7 @@ export function AttendancePage() {
             {isClockingIn ? '打卡中…' : '一鍵上班'}
           </button>
         )}
-        {attendanceMessage ? <p role="status" style={{ color: attendanceMessage.includes('草稿') ? 'var(--status-warning)' : 'var(--ok)' }}>{attendanceMessage}</p> : null}
+        {attendanceMessage ? <p role="status" style={{ color: attendanceMessage.includes('草稿') ? 'var(--color-ink-muted)' : 'var(--status-ok-ink)' }}>{attendanceMessage}</p> : null}
         {attendanceError ? <p role="alert" className="error">{attendanceError}</p> : null}
       </section>
 
