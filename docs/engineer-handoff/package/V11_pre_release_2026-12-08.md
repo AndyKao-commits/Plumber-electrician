@@ -13,7 +13,7 @@
 | 正式 Supabase | `rhpzvqvkmllbdtkpouwn`，PostgreSQL 17.11，22 筆 migration，最新 `20261207015600` | CI 隔離 PG15 通過不等於正式 PG17 相容；核對 catalog、資料相依、權限及還原點 |
 | 候選 V1.1 migration | 下列 31 個版本均未列正式 ledger；`receipt_payment_links`、`salary_statements` 尚不存在 | 只依序套用確認缺少且已審核的版本；禁止 reset、push 全歷史或刪除既有資料 |
 | 註冊與歷史清除 RPC | 正式 `complete_signup(text,text,text)` 為 SECURITY DEFINER，匿名及登入角色有 EXECUTE；三支舊工地清除 RPC 仍允許登入角色執行 | 候選 migration 封閉註冊與撤銷舊清除 RPC；還須核對 hosted Auth 關閉公開與匿名註冊 |
-| 備份／回復 | 現有連接工具不能讀取正式備份、保留期或還原點；未取得可回復證據 | 不新增備份系統；重大 schema 變更前，核對既有可用還原點與回復方式 |
+| 備份／回復 | Owner 表示 Supabase 無法備份且不要求新增備份；目前未取得可用還原點證據 | 明列無備份風險；網站回退不能回復資料庫。逐筆審核影響並準備前向修復，重大資料變更仍受專案安全規範限制 |
 | 實際驗收 | R01–R16 的真實角色、手機、桌面、LINE、Storage／Auth 尚未完成 | 以既有授權帳號逐項記錄版本、裝置、角色、結果；不得用 CI 冒稱實機成功 |
 
 ## 本筆連結整合
@@ -62,9 +62,9 @@
 ## 發布前執行順序與停止條件
 
 1. **程式整合**：完成其餘 38 個差異檔的功能語意核對，保留 V1.1 的 Online-only、封閉帳號、收款關聯、薪資快照及 PR #120 必要的報價／請款／LINE 行為。每次提交讀回變更檔案並查三套 CI。
-2. **正式唯讀預檢**：確認正式 schema 與候選 SQL 前置條件、22 筆 ledger 的版本和物件內容，檢查既有資料是否違反新增唯一鍵／FK。確認 hosted Auth 禁止公開 signup、匿名登入，並核對既有備份／還原點、Storage 物件回復範圍。任一項無法證明即停止 schema 發布。
+2. **正式唯讀預檢**：確認正式 schema 與候選 SQL 前置條件、22 筆 ledger 的版本和物件內容，檢查既有資料是否違反新增唯一鍵／FK。確認 hosted Auth 禁止公開 signup、匿名登入。Owner 已表明不新增備份；須記錄沒有還原點的風險，逐筆審核 migration 對正式資料與 Storage 的影響及前向修復方案。若有可能破壞歷史資料或無法安全修復，停止 schema 發布。
 3. **授權角色驗收**：管理員、主管、師傅、停用帳號、跨組織、未登入；工地 → 報價、收支待處理、薪資發放、照片與 LINE。於手機及桌面核對淺色對比、強光、PWA 更新和斷線後不續送。不得在正式庫製造陌生測試帳號或破壞業務資料。
 4. **資料庫發布**：門檻成立後，按上述 31 筆版本逐一套用**仍未套用**且已確認相容的 migration；每筆檢查 schema/權限/資料完整性，失敗即停止。禁止重播 PR #120 或 77 筆歷史 migration、reset 正式庫、刪除歷史資料。
-5. **應用發布**：先驗證並部署必要 Edge Function（含 `line-webhook` 與管理員開通帳號功能；不重部署 `line-push`），再以 Production 環境建置 V1.1 網站，核對正式別名、版本 SHA、登入／業務讀寫及回退路徑。Vercel 回退無法撤銷 DB migration；資料庫須預先準備前向修復或既有還原方式。
+5. **應用發布**：先驗證並部署必要 Edge Function（含 `line-webhook` 與管理員開通帳號功能；不重部署 `line-push`），再以 Production 環境建置 V1.1 網站，核對正式別名、版本 SHA、登入／業務讀寫及回退路徑。Vercel 回退無法撤銷 DB migration；資料庫須預先準備前向修復方案；目前不能假定存在既有還原點。
 
 目前決策：**尚未達正式發布門檻**。本查核不變更正式資料、Auth 設定、LINE 或 Vercel 正式別名。
