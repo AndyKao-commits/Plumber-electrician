@@ -20,10 +20,11 @@ begin
    where r.organization_id=v_org and (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.organization_id=v_org and q.project_id=p_site_id))),
  site_advances as (select a.id,a.receipt_photo_path from public.employee_advances a where a.organization_id=v_org
    and (a.site_id=p_site_id or exists(select 1 from site_expenses e where e.id=a.expense_report_id))),
- site_batches as (select d.cash_submission_batch_id as batch_id,d.profile_id from public.line_flow_drafts d
-   where d.organization_id=v_org and d.cash_submission_batch_id is not null
-   and (exists(select 1 from site_expenses e where e.id::text=d.cash_submission_result->>'id')
-     or exists(select 1 from site_receipts r where r.id::text=d.cash_submission_result->>'id'))),
+ site_submissions as (select d.id,d.profile_id,d.cash_submission_batch_id as batch_id,d.cash_submission_result,d.updated_at from public.line_flow_drafts d
+   where d.organization_id=v_org and d.flow_type='purchase' and d.flow_status='completed'
+   and ((d.cash_submission_result->>'kind'='expense' and exists(select 1 from site_expenses e where e.id::text=d.cash_submission_result->>'id'))
+     or (d.cash_submission_result->>'kind'='receipt' and exists(select 1 from site_receipts r where r.id::text=d.cash_submission_result->>'id')))),
+ site_batches as (select batch_id,profile_id from site_submissions where batch_id is not null),
  raw_paths as (
    select storage_path as path from public.photo_uploads where organization_id=v_org and site_id=p_site_id
    union all select p.storage_path from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where r.organization_id=v_org and r.site_id=p_site_id
@@ -57,6 +58,7 @@ begin
    from paths x
  )
  select jsonb_build_object('submitted_line_batches',(select count(distinct batch_id) from site_batches),
+  'submitted_drafts',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from site_submissions d),'[]'::jsonb),
   'paths',coalesce(jsonb_agg(jsonb_build_object('path',path,'catalog_present',catalog_present,
    'photo_refs',photo_refs,'catalog_rows',catalog_rows,'missing_registration',missing_registration,
    'deletion_in_progress',deletion_in_progress,'invalid_org_prefix',invalid_org_prefix,
@@ -236,6 +238,7 @@ begin
   'missing_registration',count(*) filter(where (x->>'missing_registration')::boolean),
   'deletion_in_progress',count(*) filter(where (x->>'deletion_in_progress')::boolean),
   'submitted_line_batches',(v_media_plan->>'submitted_line_batches')::bigint,
+  'submitted_drafts',jsonb_array_length(v_media_plan->'submitted_drafts'),
   'scope_fingerprint',md5(v_media_plan::text))
  into v_media from jsonb_array_elements(v_media_plan->'paths') x;
 
@@ -631,6 +634,21 @@ begin
 end $confirm$;
 revoke all on function public.confirm_site_purge_cleanup(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.confirm_site_purge_cleanup(uuid) to authenticated;
+-- Read-only list for future manual recovery UI. It does not initiate deletion.
+create function public.list_pending_site_purge_cleanups() returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog,public,pg_temp as $pending$
+declare v_org uuid:=public.current_user_org_id(); v_result jsonb;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
+ or not coalesce(public.current_user_feature_enabled('site_delete'),false)
+ then raise exception '無權查閱待清除附件' using errcode='42501'; end if;
+ select coalesce(jsonb_agg(to_jsonb(x) order by x.requested_at,x.site_id),'[]'::jsonb) into v_result
+ from (select c.site_id,min(c.requested_at) as requested_at,count(*) as pending_count
+ from private.site_purge_media_cleanup c where c.organization_id=v_org and c.confirmed_at is null group by c.site_id) x;
+ return v_result;
+end $pending$;
+revoke all on function public.list_pending_site_purge_cleanups() from public,anon,authenticated,service_role;
+grant execute on function public.list_pending_site_purge_cleanups() to authenticated;
 notify pgrst,'reload schema';
 
 -- Internal transaction building block only: no authenticated/public/service
@@ -648,6 +666,9 @@ declare
  v_current jsonb;
  v_media_plan jsonb;
  v_photo_ids uuid[];
+ v_shared_photo_ids uuid[];
+ v_submitted_draft_ids uuid[];
+ v_cleanup_count integer;
  v_quote_ids uuid[];
  v_bill_ids uuid[];
  v_change_ids uuid[];
@@ -762,18 +783,45 @@ begin
  v_media_plan:=private.site_purge_media_plan(p_site_id);
  if md5(v_media_plan::text) is distinct from v_current->'known_attachment_inventory'->>'scope_fingerprint' then
   raise exception '案件關聯已變更，請重新預覽'; end if;
- -- Only exclusive, registered, exact catalog identities are supported here.
- -- Shared/ambiguous attachments must not be removed as a side effect.
+ -- Allow only one known metadata/catalog identity per path. Shared
+ -- financial evidence stays registered and must never enter cleanup.
+ -- Ambiguous batches and cross-organization references fail closed.
  if exists(select 1 from jsonb_array_elements(v_media_plan->'paths') x
-  where x->>'disposition'<>'eligible' or jsonb_array_length(x->'photo_refs')<>1
+  where x->>'disposition' not in ('eligible','preserve_shared')
+   or (x->>'invalid_org_prefix')::boolean or (x->>'deletion_in_progress')::boolean
+   or (x->>'missing_registration')::boolean or jsonb_array_length(x->'photo_refs')<>1
    or jsonb_array_length(x->'catalog_rows')<>1)
- or (v_media_plan->>'submitted_line_batches')::bigint>0
- then raise exception '案件附件含共用或待確認關聯，未執行任何刪除'; end if;
+ then raise exception '案件附件含待確認關聯，未執行任何刪除'; end if;
+ select coalesce(array_agg((x->>'id')::uuid),array[]::uuid[]) into v_submitted_draft_ids
+ from jsonb_array_elements(v_media_plan->'submitted_drafts') x;
  select coalesce(array_agg((r->>'id')::uuid),array[]::uuid[]) into v_photo_ids
- from jsonb_array_elements(v_media_plan->'paths') x cross join lateral jsonb_array_elements(x->'photo_refs') r;
- if exists(select 1 from public.photo_uploads p where p.site_id=p_site_id and not p.id=any(v_photo_ids))
- or exists(select 1 from public.construction_reports r where r.site_id=p_site_id and r.photo_upload_id is not null and not r.photo_upload_id=any(v_photo_ids))
- or exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids) and (p.organization_id is distinct from v_org or p.batch_id is not null))
+ from jsonb_array_elements(v_media_plan->'paths') x cross join lateral jsonb_array_elements(x->'photo_refs') r
+ where x->>'disposition'='eligible';
+ select coalesce(array_agg((r->>'id')::uuid),array[]::uuid[]) into v_shared_photo_ids
+ from jsonb_array_elements(v_media_plan->'paths') x cross join lateral jsonb_array_elements(x->'photo_refs') r
+ where x->>'disposition'='preserve_shared';
+ if exists(select 1 from public.photo_uploads p where p.site_id=p_site_id and not p.id=any(v_photo_ids||v_shared_photo_ids))
+ or exists(select 1 from public.construction_reports r where r.site_id=p_site_id and r.photo_upload_id is not null and not r.photo_upload_id=any(v_photo_ids||v_shared_photo_ids))
+ or exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids||v_shared_photo_ids) and p.organization_id is distinct from v_org)
+ or exists(select 1 from public.photo_uploads p where p.id=any(v_photo_ids) and p.batch_id is not null and not exists(
+   select 1 from public.line_flow_drafts d where d.id=any(v_submitted_draft_ids) and d.cash_submission_batch_id=p.batch_id
+   and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id and p.source='line' and p.status='linked'))
+ or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and p.batch_id is not null)
+ -- Never detach construction media if another site's report depends on
+ -- its current site-scoped visibility. Financial media uses uploader/manager ACL.
+ or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and p.site_id=p_site_id and
+   (not public.photo_path_is_finance(p.storage_path)
+    or exists(select 1 from public.construction_reports r where r.photo_upload_id=p.id and r.site_id is distinct from p_site_id)))
+ or exists(select 1 from public.photo_uploads p where p.id=any(v_shared_photo_ids) and (
+   exists(select 1 from public.expense_reports e where e.receipt_photo_path=p.storage_path and e.organization_id is distinct from v_org)
+   or exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=p.storage_path and r.organization_id is distinct from v_org)
+   or exists(select 1 from public.employee_advances e where e.receipt_photo_path=p.storage_path and e.organization_id is distinct from v_org)
+   or exists(select 1 from public.construction_reports r where r.photo_upload_id=p.id and r.organization_id is distinct from v_org)))
+ -- Every member of a submitted batch must be accounted for, without
+ -- permitting a legacy reused batch ID or an unregistered primary receipt.
+ or exists(select 1 from public.line_flow_drafts d join public.photo_uploads p on p.batch_id=d.cash_submission_batch_id
+   where d.id=any(v_submitted_draft_ids) and
+    (p.organization_id is distinct from v_org or p.uploaded_by is distinct from d.profile_id or not p.id=any(v_photo_ids)))
  or exists(select 1 from pg_constraint c where c.contype='f' and c.confrelid='public.photo_uploads'::regclass
   and not (c.conrelid='public.construction_reports'::regclass and cardinality(c.conkey)=1 and cardinality(c.confkey)=1
    and c.conkey[1]=(select attnum from pg_attribute where attrelid=c.conrelid and attname='photo_upload_id' and not attisdropped)
@@ -856,7 +904,8 @@ begin
  -- Storage API is called inside SQL and no file is removed before commit.
  insert into private.site_purge_media_cleanup(site_id,organization_id,actor_id,storage_path,object_id,object_version)
  select p_site_id,v_org,v_actor,x->>'path',(x->'catalog_rows'->0->>'id')::uuid,x->'catalog_rows'->0->>'version'
- from jsonb_array_elements(v_media_plan->'paths') x;
+ from jsonb_array_elements(v_media_plan->'paths') x where x->>'disposition'='eligible';
+ get diagnostics v_cleanup_count=row_count;
  -- Exact protected-row authorization exists only inside this transaction.
  insert into private.site_finance_purge_context(transaction_id,actor_id,organization_id,site_id,relation_name,row_id)
  select txid_current(),v_actor,v_org,p_site_id,x.relation_name,x.id from (
@@ -922,6 +971,8 @@ begin
  delete from public.location_checkins where organization_id=v_org and site_id=p_site_id;
  delete from public.construction_reports where organization_id=v_org and site_id=p_site_id;
  delete from public.photo_uploads where organization_id=v_org and id=any(v_photo_ids);
+ update public.photo_uploads set site_id=null where organization_id=v_org and id=any(v_shared_photo_ids) and site_id=p_site_id;
+ delete from public.line_flow_drafts where organization_id=v_org and id=any(v_submitted_draft_ids);
  delete from public.daily_log_versions v using public.daily_logs l where v.daily_log_id=l.id and l.organization_id=v_org and l.site_id=p_site_id and v.organization_id=v_org;
  delete from public.daily_logs where organization_id=v_org and site_id=p_site_id;
  delete from public.site_defects where organization_id=v_org and site_id=p_site_id;
@@ -931,7 +982,7 @@ begin
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
  (v_current||jsonb_build_object('deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
- 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'storage_cleanup_pending',cardinality(v_photo_ids)))::text,'ok');
+ 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'preserved_shared_photo_ids',v_shared_photo_ids,'deleted_submitted_line_draft_ids',v_submitted_draft_ids,'storage_cleanup_pending',v_cleanup_count))::text,'ok');
  return p_site_id;
 end $purge$;
 revoke all on function private.purge_site_field_only_atomic(uuid,text,jsonb) from public,anon,authenticated,service_role;

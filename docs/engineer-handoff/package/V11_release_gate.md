@@ -187,3 +187,10 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 - 新增僅管理員同組織可查及確認已提交的附件清除 RPC；Storage SELECT/DELETE restrictive policy 僅對該精確未確認物件允許，保留一般照片防護。永久保留已清除路徑識別，阻止 authenticated Storage 重新上傳及所有 metadata writer 重新註冊；service_role 本身繞過 Storage RLS，所有既有上傳採 UUID 路徑，仍須驗證服務端路徑及實際 Storage API。無背景工作、無自動補送/重試。
 - Repository 增加 confirmSiteMediaCleanup：明確線上呼叫、只刪 server 回傳路徑、再核對完成、斷線或部分失敗人工確認。未接入網站，也未公開內部整案 purge；尚需可恢復的 UI 入口及實際 Storage 驗收。
 - 合成 SQL 測試：DB-first 保留實體目錄、未移除不可確認、權限、路徑重用、確認與重複操作；CI 目錄移除僅為隔離測試模擬，非 Storage 實機。新增 repository 成功、部分失敗、斷網、人工再確認測試。最新 CI 待驗。尚缺共用附件及 LINE 批次整合、完整財務與日薪更正、實機驗證。不修改正式環境，不合併 main。
+
+## 第 125 筆：已提交 LINE 批次及共用財務附件
+第 124 筆 Build #329、DB #239、LINE #169 全數通過。擴充未部署第 33 筆 migration。
+- 附件計畫使用精確 kind + 業務 ID 匹配已完成 purchase 草稿，包含次要照片及無批次的已完成提交，並納入草稿內容指紋。內部交易只清除完全專屬、同組織、同上傳者且可確認的已提交批次及草稿；保留原稽核。其他批次、活動草稿、混用批次及異常附件仍阻擋交易。
+- 共用財務附件保留原 metadata 與實體檔案，僅解除本案 site_id，禁止列入 Storage 清除紀錄；僅接受單一註冊與 catalog、無批次且已確認無跨組織引用的範圍。不猜測施工照片其他工地可見權限，涉及跨工地施工回報仍待處理。
+- 新增管理員唯讀 list_pending_site_purge_cleanups RPC，只回傳工地 ID、待處理數量與時間，供後續人工入口使用，沒有背景執行或自動補送。
+- 新增真實 submit_line_cash_atomic 合成 fixture 驗證兩張 LINE 收據、提交草稿、共用財務附件與待清除列表權限。最新 CI 待驗。未開放整案 public purge 或接入 UI；未完成活動草稿、共用施工附件、日薪/更正、代墊核銷/收款連結完整測試、實機 Storage。未修改正式環境或合併 main。

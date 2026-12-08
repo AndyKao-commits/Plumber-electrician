@@ -357,3 +357,52 @@ begin
  if public.confirm_site_purge_cleanup(sid)<>0 then raise exception 'duplicate cleanup confirmed twice'; end if;
 end $cleanup_test$;
 rollback;
+
+-- Completed LINE batch and shared financial evidence, isolated CI only.
+begin;
+insert into public.organizations(id,name) values('a2280000-0000-4000-8000-000000000001','CI line purge');
+insert into public.profiles(id,organization_id,name,role,access_template,line_user_id) values
+ ('b2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001','CI manager','boss','owner','UCI-purge-manager'),
+ ('b2280000-0000-4000-8000-000000000002','a2280000-0000-4000-8000-000000000001','CI worker','employee','member','UCI-purge-worker');
+insert into public.sites(id,organization_id,name) values
+ ('c2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001','CI LINE target'),
+ ('c2280000-0000-4000-8000-000000000002','a2280000-0000-4000-8000-000000000001','CI shared keep');
+insert into storage.objects(bucket_id,name) values
+ ('site-photos','a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/primary.jpg'),
+ ('site-photos','a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/second.jpg'),
+ ('site-photos','a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/receipt-shared.jpg');
+insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_path,source,status,batch_id) values
+ ('d2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001','b2280000-0000-4000-8000-000000000002','c2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/primary.jpg','line','pending','e2280000-0000-4000-8000-000000000001'),
+ ('d2280000-0000-4000-8000-000000000002','a2280000-0000-4000-8000-000000000001','b2280000-0000-4000-8000-000000000002','c2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/second.jpg','line','pending','e2280000-0000-4000-8000-000000000001'),
+ ('d2280000-0000-4000-8000-000000000003','a2280000-0000-4000-8000-000000000001','b2280000-0000-4000-8000-000000000002','c2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/receipt-shared.jpg','app-receipt','linked',null);
+insert into public.line_flow_drafts(id,organization_id,profile_id,line_user_id,flow_type,flow_status,current_step,draft_payload)
+values('f2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001','b2280000-0000-4000-8000-000000000002','UCI-purge-worker','purchase','collecting','confirm',
+'{"kind":"expense","amount":100,"item":"CI materials","siteId":"c2280000-0000-4000-8000-000000000001","batchId":"e2280000-0000-4000-8000-000000000001","receiptPaths":["a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/primary.jpg","a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/second.jpg"]}');
+set local role service_role;
+select public.submit_line_cash_atomic('f2280000-0000-4000-8000-000000000001','a2280000-0000-4000-8000-000000000001','b2280000-0000-4000-8000-000000000002','UCI-purge-worker');
+reset role;
+select set_config('request.jwt.claim.sub','b2280000-0000-4000-8000-000000000001',true);
+insert into public.expense_reports(id,organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name,receipt_photo_path) values
+ ('a2290000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2280000-0000-4000-8000-000000000002','CI shared keep','CI shared',200,'pending_review',auth.uid(),'CI manager','a2280000-0000-4000-8000-000000000001/b2280000-0000-4000-8000-000000000002/receipt-shared.jpg');
+do $batch_test$
+declare sid uuid:='c2280000-0000-4000-8000-000000000001'; p jsonb;
+begin
+ p:=public.get_site_purge_inventory(sid);
+ if p->'known_attachment_inventory'->>'submitted_line_batches' is distinct from '1'
+ or p->'known_attachment_inventory'->>'eligible_paths' is distinct from '2'
+ or p->'known_attachment_inventory'->>'shared_or_conflicting' is distinct from '1'
+ then raise exception 'batch/shared inventory mismatch: %',p->'known_attachment_inventory'; end if;
+ if private.purge_site_field_only_atomic(sid,'CI LINE target',p) is distinct from sid then raise exception 'batch purge failed'; end if;
+ if exists(select 1 from public.line_flow_drafts where id='f2280000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.photo_uploads where id in ('d2280000-0000-4000-8000-000000000001','d2280000-0000-4000-8000-000000000002'))
+ or exists(select 1 from public.expense_reports where site_id=sid)
+ or not exists(select 1 from public.photo_uploads where id='d2280000-0000-4000-8000-000000000003' and site_id is null)
+ or not exists(select 1 from public.expense_reports where id='a2290000-0000-4000-8000-000000000001' and amount=200)
+ or (select count(*) from private.site_purge_media_cleanup where site_id=sid)<>2
+ or exists(select 1 from private.site_purge_media_cleanup where site_id=sid and storage_path like '%receipt-shared.jpg')
+ or jsonb_array_length(public.list_pending_site_purge_cleanups())<>1
+ then raise exception 'batch or shared preservation failed'; end if;
+ perform set_config('request.jwt.claim.sub','b2280000-0000-4000-8000-000000000002',true);
+ begin perform public.list_pending_site_purge_cleanups(); raise exception 'worker cleanup inventory exposed'; exception when insufficient_privilege then null; end;
+end $batch_test$;
+rollback;
