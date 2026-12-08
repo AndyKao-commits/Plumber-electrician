@@ -32,7 +32,7 @@ npm run dev
 專案：`https://rhpzvqvkmllbdtkpouwn.supabase.co`
 
 1. 在 Cursor Secrets 填入 `SUPABASE_ANON_KEY`（或本機 `.env.local` 的 `VITE_SUPABASE_ANON_KEY`）
-2. **正式環境不得重跑 `supabase/apply.sql`、`schema.sql` 或 `seed.sql`。** 依實際 migration ledger 審核並依序套用尚未部署的 V1.1 候選；不得重播舊版 migration。
+2. **舊版 apply/schema/seed 安裝入口已移除。** 正式環境僅依實際 migration ledger 審核並依序套用尚未部署的 V1.1 候選；不得重播舊版 migration。
 3. 既有帳號保留；新增成員一律由網站管理員後台開通
 4. 重啟 `npm run dev` → 登入頁改為 Email／密碼
 

@@ -4,16 +4,27 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${PGHOST:-}" == 127.0.0.1 && "${PGDATABASE:-}" == postgres && "${PGPORT:-}" == 5432 ]] || { echo "Only the ephemeral CI database is allowed"; exit 1; }
 unset PGSERVICE PGSERVICEFILE PGHOSTADDR DATABASE_URL
 cd "$(dirname "$0")/../.."
+# Old installation scripts are intentionally absent from the current tree.
+# Only the ephemeral CI upgrade test reads the pinned historical SQL.
+baseline=0a4bb2267c48339e1182a2e0e579d29a1da1daf4
+fixture_dir="$(mktemp -d)"
+trap 'rm -rf "$fixture_dir"' EXIT
+git cat-file -e "$baseline^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$baseline"
+git show "$baseline:supabase/schema.sql" > "$fixture_dir/schema.sql"
+git show "$baseline:supabase/apply.sql" > "$fixture_dir/apply.sql"
+for retired in supabase/schema.sql supabase/apply.sql supabase/seed.sql; do
+  [[ ! -e "$retired" ]] || { echo "Retired installer still exists: $retired"; exit 1; }
+done
 run() { echo "::group::$1"; psql -X -v ON_ERROR_STOP=1 -f "$1"; echo "::endgroup::"; }
 # The combined installer contains the core schema and a number of historical patches.
 # The legacy installer references quotation_items before its formal-security patch.
 # Build core tables, install the helper functions, then run the quotation dependencies.
-run supabase/schema.sql
+run "$fixture_dir/schema.sql"
 # The combined installer creates a login_id index before its later ALTER patches.
 run supabase/migrations/20261112_login_id_auth.sql
 # Extract only the existing helper definitions, not the later trigger loop.
-awk '/^create or replace function public.current_user_org_id\(\)/{emit=1} /^create or replace function public.protect_profile_privileged_columns\(\)/{emit=0} emit' supabase/apply.sql > /tmp/engineering-ci-helpers.sql
-run /tmp/engineering-ci-helpers.sql
+awk '/^create or replace function public.current_user_org_id\(\)/{emit=1} /^create or replace function public.protect_profile_privileged_columns\(\)/{emit=0} emit' "$fixture_dir/apply.sql" > "$fixture_dir/helpers.sql"
+run "$fixture_dir/helpers.sql"
 run supabase/migrations/20261111_quotation_items.sql
 run supabase/migrations/20261111_quote_case_export.sql
 # The postgres image alone does not run Storage API service migrations.
@@ -42,7 +53,7 @@ drop table public.petty_cash_top_up_requests;
 drop table public.petty_cash_accounts;
 SQL
 run supabase/migrations/20261111_petty_cash.sql
-run supabase/apply.sql
+run "$fixture_dir/apply.sql"
 # Explicit ordering for remaining historical dependencies; do not replay old patches blindly.
 for name in \
   20261110_attendance_corrections \

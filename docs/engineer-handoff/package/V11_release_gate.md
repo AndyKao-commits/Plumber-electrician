@@ -251,3 +251,6 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 ## 第 136 筆：阻止舊安裝入口重新建立已移除 ERP
 第 135 筆 Build #340、LINE #180 通過；DB #250 已通過 migration replay（25 表不存在、兩種舊報價保留及寫入拒絕）與核心工地 purge，查核當下並行測試仍執行中。依 Owner 最新指示 LINE 本身未改動，不另安排 LINE 專項實機驗收/重複開發，維持既有自動化 CI；現行 LINE 功能不改動。
 發現 README、Supabase 接線及舊部署文件仍指示重跑 legacy apply/schema/seed。於未部署的第 33 筆候選加入私有 schema retirement marker（不是 ERP 業務資料），撤銷 client/service-role 存取；三支歷史安裝/seed 腳本起始以 marker 拒絕重新安裝，保留歷史 replay 基線，更新部署指示。新增 marker 權限與存在性 CI 測試；尚須驗證實際拒絕重跑、殘留本機 demo/Domain、雙 PR/正式 schema 與核心建立刪除矩陣。不改 LINE、不部署、不合併 main。
+
+## 第 137 筆：直接移除舊安裝入口
+Owner 指示：怕舊版被重裝就移除舊安裝功能，不再增加防護。從現行 tree 刪除 supabase/apply.sql、schema.sql、seed.sql，以及已無適用對象的兩份 ERP 唯讀測試。撤回第 136 筆尚未部署的 ERP marker 表及其測試，不增加 schema 標記。保留既有 CI 的隔離升級驗證：replay-isolated.sh 在 GitHub Actions localhost 限制內從固定 Git commit 0a4bb2267c48339e1182a2e0e579d29a1da1daf4 讀出歷史 schema/apply 到暫存目錄，測試後移除，無現行安裝入口；Build Check 及 replay 皆確認舊檔不存在。既有歷史 migration 及 Git 紀錄不改寫，正式部署只按 ledger 使用未套用候選。README/接線/部署說明更新。第 136 筆 Build #341、LINE #181 通過，DB #251 查核時執行中；第 137 筆待 CI。未修改 LINE、正式環境或合併 main。

@@ -1,4 +1,4 @@
-> **V1.1 最新規範優先：** 下方為歷史接線文件，不是正式部署指令。禁止在正式環境重新執行舊版 apply/schema/seed 或重播舊 migration。依最新發布驗收文件及實際 ledger 套用未部署候選。ERP 移除後，舊版安裝腳本會拒絕執行；不得移除防護。帳號只能由網站管理員後台開通。LINE 維持既有行為，不因 ERP 移除重新部署圖文選單。
+> **V1.1 最新規範優先：** 下方為歷史接線文件，不是正式部署指令。禁止在正式環境重新執行舊版 apply/schema/seed 或重播舊 migration。依最新發布驗收文件及實際 ledger 套用未部署候選。舊版安裝腳本已移除；不可重新引入。帳號只能由網站管理員後台開通。LINE 維持既有行為，不因 ERP 移除重新部署圖文選單。
 
 # Supabase 接線說明
 
@@ -9,37 +9,9 @@
 應用讀取 `SUPABASE_ANON_KEY`（Cursor Secrets）或本機 `VITE_SUPABASE_ANON_KEY`。  
 **不要**把 service_role key 放進前端。
 
-## 2. 套用資料庫（重要順序）
+## 2. 套用資料庫（V1.1）
 
-在 Supabase Dashboard → **SQL Editor**：
-
-### 建議（一次完成）
-
-貼上並執行整份：
-
-`supabase/apply.sql`
-
-（內含 schema + seed，可重跑；會先建 `organizations` 等表再寫入示範資料。）
-
-### 或分兩步
-
-1. 先跑 `supabase/schema.sql`（建表／RLS）
-2. 再跑 `supabase/seed.sql`（示範資料）
-
-### Phase 1／3／4 增量 migration（正式環境已上線後）
-
-依序執行：
-
-1. `supabase/migrations/20261110_formal_persistence_security.sql`
-2. `supabase/migrations/20261110_phase3_line_notify.sql`
-3. 驗證：`supabase/verify_rls_one_shot.sql`  
-   期望：`rls_enabled=11`、`org_triggers=9`、`line_bind_grant=true`、notice/line RPCs 皆 true
-
-若只跑 seed 會出現：
-
-`relation "public.organizations" does not exist`
-
-這代表表還沒建好，請改跑 `apply.sql` 或先跑 `schema.sql`。
+舊版 apply.sql、schema.sql、seed.sql 已從現行分支移除，不提供重新安裝或示範資料寫入入口。正式環境只依最新發布驗收文件、實際 migration ledger 及授權依序部署尚未套用的候選，不重播已套用版本。CI 使用固定 Git 歷史基線驗證升級，不是部署方式。
 
 ## 3. 建立登入帳號
 

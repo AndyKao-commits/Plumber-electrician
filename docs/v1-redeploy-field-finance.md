@@ -13,7 +13,7 @@ Run in order if not already applied:
 3. `supabase/migrations/20261111_site_members_profile.sql`  
    - `site_members` + boss profile update policy
 
-Or apply the concatenated `supabase/apply.sql` on a fresh project.
+The legacy combined installer is removed in V1.1; use only the approved migration sequence for the deployed database.
 
 ## Redeploy
 

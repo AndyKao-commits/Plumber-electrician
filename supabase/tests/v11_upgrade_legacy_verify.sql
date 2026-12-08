@@ -37,10 +37,3 @@ do $$ begin
 end $$;
 rollback;
 
-do $marker$
-begin
- if to_regclass('private.v11_retired_erp_marker') is null then raise exception 'ERP retirement marker missing'; end if;
- if has_table_privilege('authenticated','private.v11_retired_erp_marker','INSERT')
- or has_table_privilege('service_role','private.v11_retired_erp_marker','DELETE')
- or has_table_privilege('anon','private.v11_retired_erp_marker','SELECT') then raise exception 'retirement marker exposed'; end if;
-end $marker$;
