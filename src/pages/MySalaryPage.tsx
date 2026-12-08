@@ -266,6 +266,7 @@ export function MySalaryPage() {
         {statements.statements.map(s=><div className="site-link stack" key={s.id}>
           <strong>V{s.version} · 已發放</strong>
           <p>發放日期：{s.released_at?.slice(0,10)}</p>
+          {s.site_purged_at ? <p>已移除工地明細；其他明細及原付款保留。</p> : null}
           <div className="grid-2">
             <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}>下載 CSV</button>
             <button type="button" className="btn btn-ghost" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}>下載 PDF</button>

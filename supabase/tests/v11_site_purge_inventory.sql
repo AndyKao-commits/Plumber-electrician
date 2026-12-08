@@ -130,12 +130,19 @@ begin
  p:=public.get_site_purge_inventory(sid);
  update public.expense_reports set amount=101 where id='d2220000-0000-4000-8000-000000000001';
  begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'changed finance accepted'; exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
- -- A cross-site visit must block the whole transaction, not silently erase time.
- insert into public.location_checkins(id,organization_id,user_id,site_id,source,attendance_id) values
- ('d2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','c2200000-0000-4000-8000-000000000002','attendance_site','a2250000-0000-4000-8000-000000000001');
- p:=public.get_site_purge_inventory(sid);
- begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'shared attendance deleted'; exception when raise_exception then if sqlerrm not like '%共用出勤或薪資%' then raise; end if; end;
- delete from public.location_checkins where id='d2250000-0000-4000-8000-000000000001';
+ -- Record a real same-day visit while the shift is open, then clock out.
+ insert into public.attendance(id,organization_id,user_id,site_id,clock_in_at,status,job_type) values
+ ('a2250000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002',sid,now(),'clocked_in','project');
+ insert into public.location_checkins(id,organization_id,user_id,site_id,source,attendance_id,recorded_at) values
+ ('d2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','c2200000-0000-4000-8000-000000000002','attendance_site','a2250000-0000-4000-8000-000000000002',now()),
+ ('d2250000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002',sid,'attendance_site','a2250000-0000-4000-8000-000000000002',now());
+ update public.attendance set status='clocked_out',clock_out_at=now() where id='a2250000-0000-4000-8000-000000000002';
+ -- New version includes another site's entry and a real employee-level payment.
+ insert into public.salary_entries(id,organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,site_id,created_by) values
+ ('c2250000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI worker',2026,12,'2026-12-02','case_bonus',300,'CI other salary','confirmed','c2200000-0000-4000-8000-000000000002',auth.uid());
+ insert into public.salary_payments(id,organization_id,employee_id,employee_name,settlement_year,settlement_month,amount,paid_on,created_by) values
+ ('e2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI worker',2026,12,250,'2026-12-02',auth.uid());
+ perform public.confirm_salary_statement('b2200000-0000-4000-8000-000000000002',2026,12);
  p:=public.get_site_purge_inventory(sid);
  if private.purge_site_field_only_atomic(sid,'CI target',p) is distinct from sid then raise exception 'field purge did not return site'; end if;
  if exists(select 1 from public.sites where id=sid)
@@ -153,7 +160,16 @@ begin
  if exists(select 1 from public.attendance where id='a2250000-0000-4000-8000-000000000001')
  or exists(select 1 from public.attendance_corrections where id='b2250000-0000-4000-8000-000000000001')
  or exists(select 1 from public.salary_entries where id='c2250000-0000-4000-8000-000000000001')
- or exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002') then raise exception 'exclusive attendance or salary survived'; end if;
+ or exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002' and version=1) then raise exception 'exclusive attendance or salary survived'; end if;
+ if not exists(select 1 from public.attendance where id='a2250000-0000-4000-8000-000000000002' and site_id is null and clock_out_at=clock_in_at and status='clocked_out')
+ or not exists(select 1 from public.location_checkins where id='d2250000-0000-4000-8000-000000000001' and attendance_id='a2250000-0000-4000-8000-000000000002')
+ or exists(select 1 from public.location_checkins where id='d2250000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.salary_entries where id='c2250000-0000-4000-8000-000000000002' and amount=300)
+ or not exists(select 1 from public.salary_payments where id='e2250000-0000-4000-8000-000000000001' and amount=250)
+ or not exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002' and version=2 and site_purged_at is not null
+  and jsonb_array_length(entries)=1 and entries->0->>'id'='c2250000-0000-4000-8000-000000000002'
+  and (entries->0->>'amount')::numeric=300 and jsonb_array_length(payments)=1 and (payments->0->>'amount')::numeric=250)
+ then raise exception 'shared attendance or salary changed incorrectly'; end if;
  if not exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.quotations where id='d2210000-0000-4000-8000-000000000002') then raise exception 'unrelated finance lost'; end if;
  begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'duplicate delete accepted'; exception when insufficient_privilege then null; end;

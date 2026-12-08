@@ -1,3 +1,6 @@
+-- Salary snapshots altered by an authorized site purge must be visibly distinguished.
+alter table public.salary_statements add column if not exists site_purged_at timestamptz;
+
 -- Read-only dependency inventory. Not a delete plan or permission to purge.
 -- Keep the legacy destructive RPCs revoked and existing deletion behavior intact.
 create or replace function public.get_site_purge_inventory(p_site_id uuid)
@@ -488,6 +491,12 @@ declare
  v_payment_ids uuid[];
  v_customer_advance_ids uuid[];
  v_attendance_ids uuid[];
+ v_shared_attendance_ids uuid[];
+ v_deleted_attendance_ids uuid[];
+ v_shared_correction_ids uuid[];
+ v_deleted_correction_ids uuid[];
+ v_deleted_statement_ids uuid[];
+ v_adjusted_statement_ids uuid[];
  v_correction_ids uuid[];
  v_salary_ids uuid[];
  v_statement_ids uuid[];
@@ -527,6 +536,22 @@ begin
  select coalesce(array_agg(id),array[]::uuid[]) into v_attendance_ids from public.attendance where site_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_correction_ids from public.attendance_corrections c where
   c.attendance_id=any(v_attendance_ids) or c.proposed_site_id=p_site_id or c.original_site_id=p_site_id or c.effective_site_id=p_site_id;
+ -- Preserve the full clock interval for a shared shift. Never assign it to
+ -- another site by guessing from the most recent visit.
+ select coalesce(array_agg(a.id),array[]::uuid[]) into v_shared_attendance_ids from public.attendance a
+ where a.id=any(v_attendance_ids) and (
+  exists(select 1 from public.location_checkins l where l.attendance_id=a.id and l.site_id is distinct from p_site_id)
+  or exists(select 1 from public.attendance_corrections c where c.attendance_id=a.id and
+   ((c.proposed_site_id is not null and c.proposed_site_id<>p_site_id)
+    or (c.original_site_id is not null and c.original_site_id<>p_site_id)
+    or (c.effective_site_id is not null and c.effective_site_id<>p_site_id))));
+ select coalesce(array_agg(id),array[]::uuid[]) into v_deleted_attendance_ids from unnest(v_attendance_ids) as ids(id) where not id=any(v_shared_attendance_ids);
+ select coalesce(array_agg(c.id),array[]::uuid[]) into v_shared_correction_ids from public.attendance_corrections c where c.id=any(v_correction_ids) and
+  ((c.attendance_id is not null and not c.attendance_id=any(v_deleted_attendance_ids))
+   or (c.proposed_site_id is not null and c.proposed_site_id<>p_site_id)
+   or (c.original_site_id is not null and c.original_site_id<>p_site_id)
+   or (c.effective_site_id is not null and c.effective_site_id<>p_site_id));
+ select coalesce(array_agg(id),array[]::uuid[]) into v_deleted_correction_ids from unnest(v_correction_ids) as ids(id) where not id=any(v_shared_correction_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_salary_ids from public.salary_entries where site_id=p_site_id;
  select coalesce(array_agg(s.id),array[]::uuid[]) into v_statement_ids from public.salary_statements s
  where exists(select 1 from jsonb_array_elements(s.entries) x join public.salary_entries e on e.id::text=x->>'id' where e.id=any(v_salary_ids));
@@ -582,22 +607,19 @@ begin
    where (b.id=any(v_bill_ids)) is distinct from (s.quotation_id=any(v_quote_ids)))
  or (v_current->>'cross_site_finance_links')::bigint>0
  then raise exception '案件有待確認保留或共用帳務，未執行任何刪除'; end if;
- -- Delete only exclusive site attendance and salary entries; never erase
- -- another site's time records or employee-level payment totals.
- if (v_current->'attendance_salary_inventory'->>'shared_attendance')::bigint>0
- or (v_current->>'shared_or_unresolved_salary_statements')::bigint>0
- or (v_current->'attendance_salary_inventory'->>'salary_payments_in_affected_periods')::bigint>0
- or exists(select 1 from public.attendance_corrections c where c.id=any(v_correction_ids) and
-   (c.organization_id is distinct from v_org or (c.attendance_id is not null and not c.attendance_id=any(v_attendance_ids))
-    or (c.proposed_site_id is not null and c.proposed_site_id<>p_site_id)
-    or (c.original_site_id is not null and c.original_site_id<>p_site_id)
-    or (c.effective_site_id is not null and c.effective_site_id<>p_site_id)))
+ -- Shared reviewed corrections can keep their non-target references.
+ -- An unresolved pending change of site or derived daily-wage allocation
+ -- must be resolved explicitly; changing it silently could alter pay.
+ if exists(select 1 from public.attendance_corrections c where c.id=any(v_correction_ids) and c.organization_id is distinct from v_org)
+ or exists(select 1 from public.attendance_corrections c where c.id=any(v_shared_correction_ids) and c.status='pending' and c.proposed_site_id=p_site_id)
  or exists(select 1 from public.salary_statements s where s.id=any(v_statement_ids) and
-   (s.organization_id is distinct from v_org or jsonb_array_length(s.payments)>0 or exists(select 1 from jsonb_array_elements(s.entries) x where not exists(select 1 from public.salary_entries e where e.id=any(v_salary_ids) and e.id::text=x->>'id'))))
+   (s.organization_id is distinct from v_org or exists(select 1 from jsonb_array_elements(s.entries) x
+    join public.salary_entries e on e.id::text=x->>'id'
+    where e.id=any(v_salary_ids) and (e.organization_id is distinct from s.organization_id or e.user_id is distinct from s.employee_id or e.period_year is distinct from s.period_year or e.period_month is distinct from s.period_month))))
  or exists(select 1 from public.salary_entries e join public.attendance a
    on a.organization_id=e.organization_id and a.user_id=e.user_id and (a.clock_in_at at time zone 'Asia/Taipei')::date=e.attendance_date
-   where e.source='attendance_daily' and ((a.id=any(v_attendance_ids) and not e.id=any(v_salary_ids)) or (e.id=any(v_salary_ids) and not a.id=any(v_attendance_ids))))
- then raise exception '案件含共用出勤或薪資關聯，未執行任何刪除'; end if;
+   where e.source='attendance_daily' and ((a.id=any(v_deleted_attendance_ids) and not e.id=any(v_salary_ids)) or (e.id=any(v_salary_ids) and not a.id=any(v_deleted_attendance_ids))))
+ then raise exception '案件含尚待確認的共用出勤或日薪關聯，未執行任何刪除'; end if;
  if exists(select 1 from jsonb_array_elements(v_current->'fk_paths') x
    where (x->>'count')::bigint>0 and x->>'path' not in (
     'quotations.project_id',
@@ -679,13 +701,32 @@ begin
  -- salary snapshot or entry. The salary writers use the same lock key.
  if exists(select 1 from (select distinct hashtextextended(e.organization_id::text||':'||e.user_id::text||':'||e.period_year::text||':'||e.period_month::text,0) as k from public.salary_entries e where e.id=any(v_salary_ids)) keys
   where not pg_try_advisory_xact_lock(keys.k)) then raise exception '此成員薪資結算處理中，請稍後再操作' using errcode='55P03'; end if;
- delete from public.salary_statements where organization_id=v_org and id=any(v_statement_ids);
+ -- Preserve other snapshot rows byte-for-byte and all actual payments.
+ -- An empty statement with no payments is exclusive; otherwise redact just
+ -- target entry IDs, retaining original release metadata and marking the edit.
+ select coalesce(array_agg(s.id),array[]::uuid[]) into v_deleted_statement_ids from public.salary_statements s
+ where s.id=any(v_statement_ids) and s.organization_id=v_org and jsonb_array_length(s.payments)=0
+ and not exists(select 1 from jsonb_array_elements(s.entries) x where not exists(select 1 from public.salary_entries e where e.id=any(v_salary_ids) and e.id::text=x->>'id'));
+ select coalesce(array_agg(id),array[]::uuid[]) into v_adjusted_statement_ids from unnest(v_statement_ids) as ids(id) where not id=any(v_deleted_statement_ids);
+ update public.salary_statements s set entries=(
+  select coalesce(jsonb_agg(x.value order by x.ordinality),'[]'::jsonb)
+  from jsonb_array_elements(s.entries) with ordinality as x(value,ordinality)
+  where not exists(select 1 from public.salary_entries e where e.id=any(v_salary_ids) and e.id::text=x.value->>'id')
+ ),site_purged_at=now()
+ where s.organization_id=v_org and s.id=any(v_adjusted_statement_ids);
+ delete from public.salary_statements where organization_id=v_org and id=any(v_deleted_statement_ids);
  delete from public.salary_entry_corrections where organization_id=v_org and salary_entry_id=any(v_salary_ids);
  delete from public.salary_entries where organization_id=v_org and id=any(v_salary_ids);
- delete from public.attendance_corrections where organization_id=v_org and id=any(v_correction_ids);
- -- Remove exclusive visit rows before their attendance parent.
+ update public.attendance_corrections c set
+  proposed_site_id=case when c.proposed_site_id=p_site_id then null else c.proposed_site_id end,
+  original_site_id=case when c.original_site_id=p_site_id then null else c.original_site_id end,
+  effective_site_id=case when c.effective_site_id=p_site_id then null else c.effective_site_id end
+ where c.organization_id=v_org and c.id=any(v_shared_correction_ids);
+ delete from public.attendance_corrections where organization_id=v_org and id=any(v_deleted_correction_ids);
+ -- Remove only target visits. Preserve other visits and original shared times.
  delete from public.location_checkins where organization_id=v_org and attendance_id=any(v_attendance_ids) and site_id=p_site_id;
- delete from public.attendance where organization_id=v_org and id=any(v_attendance_ids);
+ update public.attendance set site_id=null where organization_id=v_org and id=any(v_shared_attendance_ids);
+ delete from public.attendance where organization_id=v_org and id=any(v_deleted_attendance_ids);
  -- Keep shared attendance, user accounts and company settings intact.
  delete from public.notices where organization_id=v_org and href='/sites/'||p_site_id::text;
  delete from public.location_checkins where organization_id=v_org and site_id=p_site_id;
@@ -699,7 +740,7 @@ begin
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
  (v_current||jsonb_build_object('deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
- 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_attendance_ids,'deleted_attendance_correction_ids',v_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_statement_ids))::text,'ok');
+ 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids))::text,'ok');
  return p_site_id;
 end $purge$;
 revoke all on function private.purge_site_field_only_atomic(uuid,text,jsonb) from public,anon,authenticated,service_role;

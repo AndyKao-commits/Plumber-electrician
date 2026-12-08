@@ -312,6 +312,7 @@ export function SalaryAdminPage() {
               {statements.statements.map((s,index) => <div className="site-link stack" key={s.id}>
                 <strong>V{s.version} · {s.status === 'released' ? '已發放' : '已確認'}</strong>
                 <p>{s.confirmed_at.slice(0,10)} 確認</p>
+                {s.site_purged_at ? <p>已移除工地明細；其他明細及原付款保留。</p> : null}
                 {index === 0 && s.status === 'confirmed' ? <button type="button" className="btn btn-steel" disabled={batchExporting || statements.busy || isSaving} onClick={()=>{if(window.confirm('發放此版本薪資單？不會執行付款。')) void statements.release(s.id).catch(()=>undefined)}}>發放薪資單</button> : null}
                 <div className="grid-2">
                   <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${s.employee_name}_${year}-${month}_V${s.version}`)}>CSV</button>
