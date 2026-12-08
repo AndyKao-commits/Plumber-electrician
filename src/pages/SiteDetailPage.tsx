@@ -36,6 +36,7 @@ import {
 import { mapsNavigationUrl } from '@/lib/mapsNav'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { taipeiDateString } from '@/lib/time'
+import { SitePurgePanel } from '@/components/SitePurgePanel'
 export function SiteDetailPage() {
   const { siteId } = useParams()
   const navigate = useNavigate()
@@ -426,7 +427,12 @@ export function SiteDetailPage() {
             </div>
           </div>
         ) : null}
-        {canDeleteSite ? (
+        {canDeleteSite && formal && isBoss && user ? (
+          <SitePurgePanel key={site.id} actor={user} siteId={site.id} onDeleted={message => {
+            void queryClient.invalidateQueries()
+            navigate('/sites', { replace: true, state: { purgeMessage: message } })
+          }} />
+        ) : canDeleteSite ? (
           <button
             type="button"
             className="btn btn-danger"

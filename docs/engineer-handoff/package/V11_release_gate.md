@@ -205,3 +205,10 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 - 沿用 LINE 私聊既有 line_event_leases，工地交易以 NOWAIT 鎖住 lease table 並拒絕本組織任何未到期的已提交事件 lease（含選工地前）。避免刪除期間新事件取得 lease，並保護事件進行中 Storage 上傳與 metadata 寫入；不新增背景工作、不搶占 lease。新增 active purchase/photo_upload 草稿 JSON 工地存在性檢查，拒絕刪除後舊 siteId 被重新寫入。保守限制可能暫時阻擋同組織其他 LINE 操作；需後續驗證 lease 過期與 Edge 實際執行時間。
 - 共用非財務施工照片若能核對唯一同組織存續施工回報工地，保留 metadata、Storage、原上傳者並改關聯至該工地；不擴大為全組織可見。多工地/跨組織/財務混合或未知批次仍保護，不猜測。附件指紋納入精確 report IDs、組織及 site IDs。
 - 新增合成回歸：已提交 LINE lease 拒絕、跨連線 lease 釋放後重新預覽、刪除後舊草稿拒絕、共用施工照片唯一存續工地關聯與多工地拒絕。尚未驗證最新 CI；需核對真實照片可見性、舊資料異常、並行 claim 反向測試、剩餘財務/日薪更正及 Storage 實機。整案公開 RPC 和網站 UI 尚未接入。未修改正式環境或合併 main。
+
+## 第 128 筆：完整工地刪除候選 RPC、網站預覽與人工附件入口
+第 127 筆 Build #332、DB #242、LINE #172 全通過。維持未部署第 33 筆 migration。
+- 新增 authenticated-only delete_site_permanently(uuid,text,jsonb) 候選 RPC，管理員/同等管理員且 site_delete feature，委派既有 private 原子交易，核對名稱及完整後端預覽，回傳工地 ID 與待清除附件數量。保留 legacy delete_site_atomic 的既有個別授權有限流程，未重新授權舊 purge RPC；尚需檢查舊入口繞過完整確認的相容性。
+- 正式模式管理員工地詳情改用後端完整預覽，逐關聯路徑顯示數量（不可加總），共用、附件、出勤薪資與通知計數、輸入完整名稱二次確認、單一操作 ref 防重複、runOnlineOperation 同一連線 guard。DB 已確認提交才接續 Storage 清除；如部分失敗，顯示 DB 已刪、附件待核對並導向工地列表。不得自動補送，不回退舊 RPC。
+- 附件清除紀錄加入工地名稱；工地列表管理員專屬「待清除附件」唯讀查詢與明確人工確認，保留既有 ACL。非管理員個別授權及本機舊流程維持相容。
+- 新增 authenticated endpoint 角色、跨組織、錯誤名稱、偽造預覽、重複操作及委派管理員測試；repository 預覽原樣、拒絕錯誤確認/斷線、無回退及查詢待清除測試。CI 尚待；仍須補實體 Storage/網頁驗收、完整日薪/更正/代墊/收款回歸及未支援關聯處理，不認定整案完成。未修改正式環境、未合併 main。

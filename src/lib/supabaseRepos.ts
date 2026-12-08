@@ -32,6 +32,7 @@ import {
 import {
   buildSiteDeleteImpact,
 } from '@/domain/siteDeleteImpact'
+import { parseSitePurgePreview, parsePendingSiteCleanups, type SitePurgePreview } from '@/domain/sitePurgePreview'
 import {
   templateToAccessFields,
   withNormalizedFeatures,
@@ -1313,6 +1314,46 @@ export const supabaseRepos = {
       quoteCount: quotes.length,
       defectCount,
     })
+  },
+
+  async getSitePurgePreview(actor: AppUser, siteId: string, assertConnected: () => void) {
+    assertFeature(actor, 'site_delete')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可查閱完整案件刪除預覽')
+    const id = requireUuid(siteId, '工地')
+    assertConnected()
+    const { data, error } = await sb().rpc('get_site_purge_inventory', { p_site_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法取得刪除預覽'))
+    assertConnected()
+    return parseSitePurgePreview(data, id)
+  },
+
+  async deleteSitePermanently(actor: AppUser, siteId: string, name: string, preview: SitePurgePreview, assertConnected: () => void) {
+    assertFeature(actor, 'site_delete')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可永久刪除整個案件')
+    const id = requireUuid(siteId, '工地')
+    parseSitePurgePreview(preview, id)
+    if (name !== preview.site_name) throw new AppError('工地名稱確認不符')
+    assertConnected()
+    const { data, error } = await sb().rpc('delete_site_permanently', {
+      p_site_id: id, p_confirm_name: name, p_expected_inventory: preview,
+    })
+    if (error) throw new AppError(toUserMessage(error, '案件刪除未確認，請重新整理並人工核對'))
+    // A received successful DB result is authoritative even if the network
+    // went offline before Storage cleanup. Do not claim both stages succeeded.
+    if (!data || data.site_id !== id || !Number.isSafeInteger(data.storage_pending) || data.storage_pending < 0) {
+      throw new AppError('案件刪除結果未確認，請重新整理並人工核對')
+    }
+    return { siteId: id, storagePending: data.storage_pending as number }
+  },
+
+  async listPendingSitePurgeCleanups(actor: AppUser, assertConnected: () => void) {
+    assertFeature(actor, 'site_delete')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可查閱待清除附件')
+    assertConnected()
+    const { data, error } = await sb().rpc('list_pending_site_purge_cleanups')
+    if (error) throw new AppError(toUserMessage(error, '無法取得待清除附件'))
+    assertConnected()
+    return parsePendingSiteCleanups(data)
   },
 
   async deleteSite(actor: AppUser, siteId: string): Promise<void> {

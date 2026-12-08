@@ -536,6 +536,7 @@ revoke all on function public.protect_accepted_change_order_items() from public,
 -- have been deleted. No FK to sites: the site is removed atomically.
 create table private.site_purge_media_cleanup (
  site_id uuid not null,
+ site_name text not null,
  organization_id uuid not null,
  actor_id uuid not null,
  storage_path text primary key,
@@ -662,7 +663,7 @@ begin
  or not coalesce(public.current_user_feature_enabled('site_delete'),false)
  then raise exception '無權查閱待清除附件' using errcode='42501'; end if;
  select coalesce(jsonb_agg(to_jsonb(x) order by x.requested_at,x.site_id),'[]'::jsonb) into v_result
- from (select c.site_id,min(c.requested_at) as requested_at,count(*) as pending_count
+ from (select c.site_id,min(c.site_name) as site_name,min(c.requested_at) as requested_at,count(*) as pending_count
  from private.site_purge_media_cleanup c where c.organization_id=v_org and c.confirmed_at is null group by c.site_id) x;
  return v_result;
 end $pending$;
@@ -974,8 +975,8 @@ begin
  then raise exception '案件含尚未整合的關聯，未執行任何刪除'; end if;
  -- Commit the exact cleanup receipt with the business transaction. No
  -- Storage API is called inside SQL and no file is removed before commit.
- insert into private.site_purge_media_cleanup(site_id,organization_id,actor_id,storage_path,object_id,object_version)
- select p_site_id,v_org,v_actor,x->>'path',(x->'catalog_rows'->0->>'id')::uuid,x->'catalog_rows'->0->>'version'
+ insert into private.site_purge_media_cleanup(site_id,site_name,organization_id,actor_id,storage_path,object_id,object_version)
+ select p_site_id,v_name,v_org,v_actor,x->>'path',(x->'catalog_rows'->0->>'id')::uuid,x->'catalog_rows'->0->>'version'
  from jsonb_array_elements(v_media_plan->'paths') x where x->>'disposition'='eligible';
  get diagnostics v_cleanup_count=row_count;
  -- Exact protected-row authorization exists only inside this transaction.
@@ -1064,3 +1065,27 @@ begin
  return p_site_id;
 end $purge$;
 revoke all on function private.purge_site_field_only_atomic(uuid,text,jsonb) from public,anon,authenticated,service_role;
+
+-- V1.1 confirmed full-purge endpoint. The helper rechecks identity, role,
+-- explicit feature, account, organization, name and complete current inventory
+-- under transaction locks. No service-role grant and no legacy bypass.
+create function public.delete_site_permanently(p_site_id uuid,p_confirm_name text,p_expected_inventory jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $full_purge$
+declare v_org uuid:=public.current_user_org_id(); v_id uuid; v_pending bigint;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
+ or not coalesce(public.current_user_feature_enabled('site_delete'),false)
+ then raise exception '無權永久刪除案件' using errcode='42501'; end if;
+ if p_confirm_name is null or p_expected_inventory is null or jsonb_typeof(p_expected_inventory)<>'object'
+ or p_expected_inventory->>'site_id' is distinct from p_site_id::text then
+  raise exception '請先取得完整案件預覽並確認名稱';
+ end if;
+ v_id:=private.purge_site_field_only_atomic(p_site_id,p_confirm_name,p_expected_inventory);
+ if v_id is distinct from p_site_id then raise exception '案件未確認刪除'; end if;
+ select count(*) into v_pending from private.site_purge_media_cleanup c
+ where c.organization_id=v_org and c.site_id=v_id and c.confirmed_at is null;
+ return jsonb_build_object('site_id',v_id,'storage_pending',v_pending);
+end $full_purge$;
+revoke all on function public.delete_site_permanently(uuid,text,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.delete_site_permanently(uuid,text,jsonb) to authenticated;
+notify pgrst,'reload schema';

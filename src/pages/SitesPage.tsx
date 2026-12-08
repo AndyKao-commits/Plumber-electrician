@@ -1,5 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { useUser } from '@/hooks/useUser'
+import { isBossLike } from '@/domain/roleGroups'
+import { hasFeature } from '@/domain/featureAccess'
+import { isFormalMode } from '@/lib/dataMode'
+import { PendingSiteCleanupPanel } from '@/components/PendingSiteCleanupPanel'
 import { SITE_STATUS_LABELS, isOpenSiteStatus } from '@/domain/siteStatus'
 import type { ProjectKind } from '@/domain/types'
 import { useSites } from '@/hooks/useSites'
@@ -8,6 +13,9 @@ type ListTab = 'open' | 'closed'
 
 export function SitesPage() {
   const { sites, createSite, isCreating, isLoading } = useSites()
+  const { user } = useUser()
+  const location = useLocation()
+  const purgeMessage = (location.state as { purgeMessage?: unknown } | null)?.purgeMessage
   const [name, setName] = useState('')
   const [kind, setKind] = useState<ProjectKind>('formal')
   const [address, setAddress] = useState('')
@@ -39,6 +47,8 @@ export function SitesPage() {
 
   return (
     <div className="stack fade-up">
+      {typeof purgeMessage === 'string' ? <div className="panel" role="status">{purgeMessage}</div> : null}
+      {isFormalMode() && user && isBossLike(user) && hasFeature(user, 'site_delete') ? <PendingSiteCleanupPanel key={user.id} actor={user} /> : null}
       <section className="panel stack">
         <div className="row between">
           <div>

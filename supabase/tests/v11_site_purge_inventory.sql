@@ -492,3 +492,50 @@ begin
  then raise exception 'shared report photo lost'; end if;
 end $shared_report$;
 rollback;
+
+-- Public full purge endpoint: actual authenticated role, not database owner.
+begin;
+insert into public.organizations(id,name) values
+ ('a2320000-0000-4000-8000-000000000001','CI endpoint'),
+ ('a2320000-0000-4000-8000-000000000002','CI other org');
+insert into public.profiles(id,organization_id,name,role,access_template) values
+ ('b2320000-0000-4000-8000-000000000001','a2320000-0000-4000-8000-000000000001','CI manager','boss','owner'),
+ ('b2320000-0000-4000-8000-000000000002','a2320000-0000-4000-8000-000000000001','CI delegated manager','employee','owner'),
+ ('b2320000-0000-4000-8000-000000000003','a2320000-0000-4000-8000-000000000001','CI worker','employee','member'),
+ ('b2320000-0000-4000-8000-000000000004','a2320000-0000-4000-8000-000000000002','CI outside','boss','owner');
+insert into public.sites(id,organization_id,name) values
+ ('c2320000-0000-4000-8000-000000000001','a2320000-0000-4000-8000-000000000001','CI full purge'),
+ ('c2320000-0000-4000-8000-000000000002','a2320000-0000-4000-8000-000000000001','CI delegate purge'),
+ ('c2320000-0000-4000-8000-000000000003','a2320000-0000-4000-8000-000000000002','CI outside keep');
+do $$ begin
+ if has_function_privilege('anon','public.delete_site_permanently(uuid,text,jsonb)','execute')
+ or has_function_privilege('service_role','public.delete_site_permanently(uuid,text,jsonb)','execute') then raise exception 'full purge grants leaked'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2320000-0000-4000-8000-000000000003',true);
+do $$ begin
+ begin perform public.delete_site_permanently('c2320000-0000-4000-8000-000000000001','CI full purge','{}'); raise exception 'worker full purge allowed'; exception when insufficient_privilege then null; end;
+end $$;
+select set_config('request.jwt.claim.sub','b2320000-0000-4000-8000-000000000001',true);
+do $endpoint$
+declare sid uuid:='c2320000-0000-4000-8000-000000000001'; p jsonb; result jsonb;
+begin
+ p:=public.get_site_purge_inventory(sid);
+ begin perform public.delete_site_permanently(sid,'wrong',p); raise exception 'wrong name allowed'; exception when raise_exception then if sqlerrm not like '%名稱確認不符%' then raise; end if; end;
+ begin perform public.delete_site_permanently(sid,'CI full purge',p||'{"field_scope_fingerprint":"forged"}'); raise exception 'forged preview allowed'; exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
+ begin perform public.delete_site_permanently('c2320000-0000-4000-8000-000000000003','CI outside keep',p||'{"site_id":"c2320000-0000-4000-8000-000000000003"}'); raise exception 'cross-org full purge allowed'; exception when insufficient_privilege then null; end;
+ result:=public.delete_site_permanently(sid,'CI full purge',p);
+ if result->>'site_id' is distinct from sid::text or result->>'storage_pending' is distinct from '0' then raise exception 'incorrect endpoint result'; end if;
+ begin perform public.delete_site_permanently(sid,'CI full purge',p); raise exception 'duplicate full purge accepted'; exception when insufficient_privilege then null; end;
+end $endpoint$;
+select set_config('request.jwt.claim.sub','b2320000-0000-4000-8000-000000000002',true);
+do $$ declare sid uuid:='c2320000-0000-4000-8000-000000000002'; begin
+ if public.delete_site_permanently(sid,'CI delegate purge',public.get_site_purge_inventory(sid))->>'site_id' is distinct from sid::text then raise exception 'delegated manager full purge rejected'; end if;
+end $$;
+reset role;
+do $$ begin
+ if not exists(select 1 from public.sites where id='c2320000-0000-4000-8000-000000000003')
+ or exists(select 1 from public.sites where id in ('c2320000-0000-4000-8000-000000000001','c2320000-0000-4000-8000-000000000002'))
+ then raise exception 'public endpoint deletion scope wrong'; end if;
+end $$;
+rollback;
