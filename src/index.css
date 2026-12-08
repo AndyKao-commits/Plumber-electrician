@@ -1135,3 +1135,27 @@ button {
   max-height: 62dvh;
   object-fit: contain;
 }
+
+/* Native date controls must not expand their grid track on iOS. */
+.field input[type='date'] {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.field input[type='date']::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: left;
+}
+.quote-item-actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.quote-item-actions .btn {
+  min-width: 44px;
+  min-height: 48px;
+  padding: 8px;
+  border-radius: 8px;
+}
+@media (max-width: 360px) {
+  .quote-item-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
