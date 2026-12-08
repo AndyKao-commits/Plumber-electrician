@@ -288,9 +288,19 @@ begin
  r as (select * from public.repair_cases where site_id=p_site_id),
  z as (select * from public.temporary_locations where merged_into_site_id=p_site_id),
  w as (select * from public.warranties where site_id=p_site_id or repair_case_id in (select id from r)),
+ u as (select * from public.material_usages where site_id=p_site_id or repair_case_id in(select id from r)),
+ sl as (select * from public.stock_locations where site_id=p_site_id),
  rows as (
   select 'purchase' as kind,id,to_jsonb(p) as payload from p
   union all select 'purchase_limit',e.id,to_jsonb(e) from public.emergency_limit_events e join p on p.id=e.purchase_id
+  union all select 'material_usage',id,to_jsonb(u) from u
+  union all select 'stock_location',id,to_jsonb(sl) from sl
+  union all select 'stock_balance',b.id,to_jsonb(b) from public.stock_balances b where b.location_id in(select id from sl)
+  union all select 'stock_reservation',b.id,to_jsonb(b) from public.stock_reservations b where b.location_id in(select id from sl)
+  union all select 'stock_movement',b.id,to_jsonb(b) from public.stock_movements b where b.from_location_id in(select id from sl) or b.to_location_id in(select id from sl)
+  union all select 'material_serial',b.id,to_jsonb(b) from public.material_serials b where b.location_id in(select id from sl)
+  union all select 'inbound_material',a.id,to_jsonb(a) from public.materials a where a.id in(select inbound_material_id from p)
+  union all select 'usage_material',a.id,to_jsonb(a) from public.materials a where a.id in(select material_id from u)
   union all select 'repair',id,to_jsonb(r) from r
   union all select 'repair_assignment',a.id,to_jsonb(a) from public.repair_assignments a join r on r.id=a.repair_case_id
   union all select 'repair_visit',v.id,to_jsonb(v) from public.repair_visits v join r on r.id=v.repair_case_id
@@ -760,6 +770,8 @@ declare
  v_salary_ids uuid[];
  v_statement_ids uuid[];
  v_purchase_ids uuid[];
+ v_usage_ids uuid[];
+ v_stock_location_ids uuid[];
  v_repair_ids uuid[];
  v_warranty_ids uuid[];
  v_complaint_ids uuid[];
@@ -803,10 +815,14 @@ begin
   public.salary_entries,public.salary_entry_corrections,public.salary_statements,public.salary_payments in share row exclusive mode nowait;
  lock table public.purchases,public.emergency_limit_events,public.repair_cases,
   public.repair_assignments,public.repair_visits,public.customer_site_links,public.temporary_locations,
-  public.warranties,public.warranty_assessments,public.complaints,public.related_repair_cases
+  public.warranties,public.warranty_assessments,public.complaints,public.related_repair_cases,
+  public.materials,public.material_usages,public.stock_locations,public.stock_balances,
+  public.stock_reservations,public.stock_movements,public.material_serials
   in share row exclusive mode nowait;
  select coalesce(array_agg(id),array[]::uuid[]) into v_purchase_ids from public.purchases where site_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_repair_ids from public.repair_cases where site_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_usage_ids from public.material_usages where site_id=p_site_id or repair_case_id=any(v_repair_ids);
+ select coalesce(array_agg(id),array[]::uuid[]) into v_stock_location_ids from public.stock_locations where site_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_warranty_ids from public.warranties where site_id=p_site_id or repair_case_id=any(v_repair_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_complaint_ids from public.complaints where site_id=p_site_id or repair_case_id=any(v_repair_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_temp_ids from public.temporary_locations where merged_into_site_id=p_site_id;
@@ -884,7 +900,7 @@ begin
   join pg_attribute ca on ca.attrelid=c.conrelid and ca.attnum=c.conkey[1]
   join pg_attribute pa on pa.attrelid=c.confrelid and pa.attnum=c.confkey[1]
   where c.contype='f' and pn.nspname='public'
-  and p.relname in ('purchases','emergency_limit_events','repair_cases','repair_assignments','repair_visits','customer_site_links','temporary_locations','warranties','warranty_assessments','complaints','related_repair_cases')
+  and p.relname in ('purchases','emergency_limit_events','repair_cases','repair_assignments','repair_visits','customer_site_links','temporary_locations','warranties','warranty_assessments','complaints','related_repair_cases','material_usages','stock_locations','stock_balances')
   and (cn.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1 or pa.attname<>'id'
    or (p.relname||':'||ch.relname||'.'||ca.attname) not in (
     'purchases:emergency_limit_events.purchase_id','repair_cases:quotations.repair_case_id',
@@ -893,7 +909,8 @@ begin
     'repair_cases:complaints.repair_case_id','repair_cases:related_repair_cases.from_repair_case_id',
     'repair_cases:related_repair_cases.to_repair_case_id','repair_cases:material_usages.repair_case_id',
     'temporary_locations:expense_reports.temporary_location_id','temporary_locations:cash_receipt_reports.temporary_location_id',
-    'temporary_locations:employee_advances.temporary_location_id','warranties:warranty_assessments.warranty_id')))
+    'temporary_locations:employee_advances.temporary_location_id','warranties:warranty_assessments.warranty_id',
+    'stock_locations:stock_balances.location_id','stock_locations:stock_reservations.location_id','stock_locations:stock_movements.from_location_id','stock_locations:stock_movements.to_location_id','stock_locations:material_serials.location_id')))
  then raise exception '存在尚未支援的歷史資料關聯，請人工核對'; end if;
  v_current:=public.get_site_purge_inventory(p_site_id);
  if p_expected_inventory is null or p_expected_inventory is distinct from v_current then raise exception '案件關聯已變更，請重新預覽'; end if;
@@ -970,12 +987,31 @@ begin
  then raise exception '案件附件含尚未支援的關聯，未執行任何刪除'; end if;
  -- Owner policy: no extra statutory-retention workflow in this personal tool.
  -- Status alone is not a deletion veto. Still reject shared/ambiguous links.
- -- Historical purchases without inventory inbound can be removed along
- -- with their purchase-specific limit events. Never silently reverse stock.
+ -- A historical inbound or usage record does not imply a physical return.
+ -- The retired ERP writers stay disabled. Only remove site-owned business
+ -- records with valid same-org material references; never change inventory.
  if exists(select 1 from public.purchases p where p.id=any(v_purchase_ids)
-  and (p.organization_id is distinct from v_org or p.inbound_material_id is not null or p.inbound_at is not null or coalesce(p.inbound_qty,0)<>0))
+  and (p.organization_id is distinct from v_org or not (
+   (p.inbound_material_id is null and p.inbound_at is null and coalesce(p.inbound_qty,0)=0)
+   or (p.inbound_material_id is not null and p.inbound_at is not null and coalesce(p.inbound_qty,0)>0
+    and exists(select 1 from public.materials a where a.id=p.inbound_material_id and a.organization_id=v_org)))))
  or exists(select 1 from public.emergency_limit_events e where e.purchase_id=any(v_purchase_ids) and e.organization_id is distinct from v_org)
- then raise exception '案件含已入庫採購或異常採購關聯，請先核對庫存'; end if;
+ then raise exception '案件含異常入庫採購關聯，請先核對庫存'; end if;
+ if exists(select 1 from public.material_usages u where u.id=any(v_usage_ids) and
+  (u.organization_id is distinct from v_org or (u.site_id is not null and u.site_id<>p_site_id)
+   or (u.repair_case_id is not null and not u.repair_case_id=any(v_repair_ids))
+   or not exists(select 1 from public.materials a where a.id=u.material_id and a.organization_id=v_org)))
+ then raise exception '案件含共用或異常材料使用關聯，請人工核對'; end if;
+ -- Empty site-only location: zero balance rows may be removed, but
+ -- reservations, serials and any actual ledger entries remain untouched.
+ if exists(select 1 from public.stock_locations l where l.id=any(v_stock_location_ids) and
+  (l.organization_id is distinct from v_org or l.kind<>'site' or l.is_default))
+ or exists(select 1 from public.stock_balances b where b.location_id=any(v_stock_location_ids)
+  and (b.organization_id is distinct from v_org or b.qty<>0 or not exists(select 1 from public.materials a where a.id=b.material_id and a.organization_id=v_org)))
+ or exists(select 1 from public.stock_reservations b where b.location_id=any(v_stock_location_ids))
+ or exists(select 1 from public.stock_movements b where b.from_location_id=any(v_stock_location_ids) or b.to_location_id=any(v_stock_location_ids))
+ or exists(select 1 from public.material_serials b where b.location_id=any(v_stock_location_ids))
+ then raise exception '案件庫位尚有庫存、預留、序號或流水，請先人工核對庫存'; end if;
  if exists(select 1 from public.repair_cases r where r.id=any(v_repair_ids) and r.organization_id is distinct from v_org)
  or exists(select 1 from public.repair_assignments a where a.repair_case_id=any(v_repair_ids) and a.organization_id is distinct from v_org)
  or exists(select 1 from public.repair_visits a where a.repair_case_id=any(v_repair_ids) and a.organization_id is distinct from v_org)
@@ -1066,6 +1102,10 @@ begin
     'attendance_corrections.proposed_site_id',
     'salary_entries.site_id',
     'salary_entries.site_id -> salary_entry_corrections.salary_entry_id',
+    'material_usages.site_id',
+    'repair_cases.site_id -> material_usages.repair_case_id',
+    'stock_locations.site_id',
+    'stock_locations.site_id -> stock_balances.location_id',
     'purchases.site_id',
     'purchases.site_id -> emergency_limit_events.purchase_id',
     'repair_cases.site_id',
@@ -1158,6 +1198,9 @@ begin
  delete from public.warranties where organization_id=v_org and id=any(v_warranty_ids);
  delete from public.complaints where organization_id=v_org and id=any(v_complaint_ids);
  delete from public.related_repair_cases where organization_id=v_org and (from_repair_case_id=any(v_repair_ids) or to_repair_case_id=any(v_repair_ids));
+ delete from public.material_usages where organization_id=v_org and id=any(v_usage_ids);
+ delete from public.stock_balances where organization_id=v_org and location_id=any(v_stock_location_ids) and qty=0;
+ delete from public.stock_locations where organization_id=v_org and id=any(v_stock_location_ids);
  delete from public.repair_cases where organization_id=v_org and id=any(v_repair_ids);
  delete from public.customer_site_links where organization_id=v_org and site_id=p_site_id;
  -- Merged temporary locations are inactive aliases. Delete unreferenced
@@ -1224,7 +1267,7 @@ begin
  if not found then raise exception '案件未確認刪除'; end if;
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
- (v_current||jsonb_build_object('deleted_purchase_ids',v_purchase_ids,'deleted_repair_ids',v_repair_ids,'deleted_warranty_ids',v_warranty_ids,'deleted_complaint_ids',v_complaint_ids,'deleted_merged_location_ids',v_deleted_temp_ids,'preserved_merged_location_ids',v_preserved_temp_ids,'deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
+ (v_current||jsonb_build_object('deleted_purchase_ids',v_purchase_ids,'deleted_material_usage_ids',v_usage_ids,'deleted_empty_stock_location_ids',v_stock_location_ids,'deleted_repair_ids',v_repair_ids,'deleted_warranty_ids',v_warranty_ids,'deleted_complaint_ids',v_complaint_ids,'deleted_merged_location_ids',v_deleted_temp_ids,'preserved_merged_location_ids',v_preserved_temp_ids,'deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
  'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_deleted_attendance_ids,'preserved_shared_attendance_ids',v_shared_attendance_ids,'deleted_attendance_correction_ids',v_deleted_correction_ids,'adjusted_attendance_correction_ids',v_shared_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_deleted_statement_ids,'adjusted_salary_statement_ids',v_adjusted_statement_ids,'deleted_photo_ids',v_photo_ids,'preserved_shared_photo_ids',v_shared_photo_ids,'deleted_submitted_line_draft_ids',v_submitted_draft_ids,'deleted_active_line_draft_ids',v_active_draft_ids,'storage_cleanup_pending',v_cleanup_count))::text,'ok');
  return p_site_id;
 end $purge$;

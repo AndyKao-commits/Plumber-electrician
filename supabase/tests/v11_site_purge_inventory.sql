@@ -598,9 +598,25 @@ insert into public.emergency_limit_events(organization_id,employee_id,business_d
  (public.current_user_org_id(),auth.uid(),'2026-12-01','RESERVE',100,'a2340000-0000-4000-8000-000000000001',auth.uid());
 insert into public.materials(id,organization_id,name,unit,qty,unit_cost) values
  ('b2340000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI material','個',10,5);
+insert into public.material_usages(id,organization_id,material_id,material_name,qty,unit_cost,total_cost,repair_case_id,site_id,client_operation_id,created_by) values
+ ('a2360000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2340000-0000-4000-8000-000000000001','CI material',2,5,10,'e2330000-0000-4000-8000-000000000001',null,'CI-purge-usage',auth.uid()),
+ ('a2360000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2340000-0000-4000-8000-000000000001','CI material',1,5,5,'e2330000-0000-4000-8000-000000000002',null,'CI-keep-usage',auth.uid());
+insert into public.stock_locations(id,organization_id,kind,name,site_id) values
+ ('b2360000-0000-4000-8000-000000000001',public.current_user_org_id(),'site','CI empty site stock','c2330000-0000-4000-8000-000000000001'),
+ ('b2360000-0000-4000-8000-000000000002',public.current_user_org_id(),'warehouse','CI warehouse',null);
+insert into public.stock_balances(id,organization_id,material_id,location_id,qty) values
+ ('c2360000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2340000-0000-4000-8000-000000000001','b2360000-0000-4000-8000-000000000001',0),
+ ('c2360000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2340000-0000-4000-8000-000000000001','b2360000-0000-4000-8000-000000000002',10);
+insert into public.stock_movements(id,organization_id,movement_type,material_id,material_name,qty,unit_cost,from_location_id,client_operation_id,created_by) values
+ ('d2360000-0000-4000-8000-000000000001',public.current_user_org_id(),'usage','b2340000-0000-4000-8000-000000000001','CI material',2,5,'b2360000-0000-4000-8000-000000000002','CI-purge-usage',auth.uid());
 insert into public.temporary_locations(id,organization_id,name,normalized_name,is_active,merged_into_site_id,created_by) values
  ('c2340000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI merged target','ci merged target',false,'c2330000-0000-4000-8000-000000000001',auth.uid()),
  ('c2340000-0000-4000-8000-000000000002',public.current_user_org_id(),'CI merged keep','ci merged keep',false,'c2330000-0000-4000-8000-000000000002',auth.uid());
+insert into public.temporary_locations(id,organization_id,name,normalized_name,is_active,created_by) values
+ ('c2340000-0000-4000-8000-000000000003',public.current_user_org_id(),'CI shared alias','ci shared alias',true,auth.uid());
+insert into public.expense_reports(id,organization_id,item,amount,status,reported_by,reported_by_name,temporary_location_id) values
+ ('e2360000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI surviving alias expense',123,'pending_review',auth.uid(),'CI manager','c2340000-0000-4000-8000-000000000003');
+update public.temporary_locations set merged_into_site_id='c2330000-0000-4000-8000-000000000001',is_active=false where id='c2340000-0000-4000-8000-000000000003';
 do $legacy_purge$
 declare sid uuid:='c2330000-0000-4000-8000-000000000001'; p jsonb;
 begin
@@ -609,12 +625,23 @@ begin
  update public.purchases set title='CI changed purchase' where id='a2340000-0000-4000-8000-000000000001';
  begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'stale legacy preview accepted';
  exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
- update public.purchases set inbound_material_id='b2340000-0000-4000-8000-000000000001',inbound_qty=2,inbound_at=now() where id='a2340000-0000-4000-8000-000000000001';
+ update public.purchases set inbound_material_id='b2340000-0000-4000-8000-000000000001',inbound_qty=2,inbound_at=null where id='a2340000-0000-4000-8000-000000000001';
  p:=public.get_site_purge_inventory(sid);
- begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'inbound purchase deleted';
+ begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'malformed inbound purchase deleted';
  exception when raise_exception then if sqlerrm not like '%入庫%' then raise; end if; end;
- -- Only this isolated synthetic fixture: reset simulated inbound fields.
- update public.purchases set inbound_material_id=null,inbound_qty=null,inbound_at=null where id='a2340000-0000-4000-8000-000000000001';
+ -- Complete the isolated synthetic inbound tuple. Purge may remove the
+ -- business record but must not reverse the existing inventory.
+ update public.purchases set inbound_at=now() where id='a2340000-0000-4000-8000-000000000001';
+ update public.stock_balances set qty=1 where id='c2360000-0000-4000-8000-000000000001';
+ p:=public.get_site_purge_inventory(sid);
+ begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'nonempty stock location deleted';
+ exception when raise_exception then if sqlerrm not like '%庫位%' then raise; end if; end;
+ update public.stock_balances set qty=0 where id='c2360000-0000-4000-8000-000000000001';
+ update public.material_usages set site_id='c2330000-0000-4000-8000-000000000002' where id='a2360000-0000-4000-8000-000000000001';
+ p:=public.get_site_purge_inventory(sid);
+ begin perform public.delete_site_permanently(sid,'CI historical target',p); raise exception 'shared material usage deleted';
+ exception when raise_exception then if sqlerrm not like '%材料使用%' then raise; end if; end;
+ update public.material_usages set site_id=null where id='a2360000-0000-4000-8000-000000000001';
  p:=public.get_site_purge_inventory(sid);
  if public.delete_site_permanently(sid,'CI historical target',p)->>'site_id' is distinct from sid::text then raise exception 'legacy site purge failed'; end if;
  if exists(select 1 from public.purchases where id='a2340000-0000-4000-8000-000000000001')
@@ -631,12 +658,20 @@ begin
  or not exists(select 1 from public.quotations where id='f2330000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.warranties where id='d2340000-0000-4000-8000-000000000002')
  or exists(select 1 from public.temporary_locations where id='c2340000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.temporary_locations where id='c2340000-0000-4000-8000-000000000003' and merged_into_site_id is null and not is_active)
+ or not exists(select 1 from public.expense_reports where id='e2360000-0000-4000-8000-000000000001' and amount=123 and temporary_location_id='c2340000-0000-4000-8000-000000000003' and site_id is null)
  or exists(select 1 from public.customer_site_links where site_id=sid)
  or not exists(select 1 from public.customer_site_links where site_id='c2330000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.customers where id='d2330000-0000-4000-8000-000000000001')
  or not exists(select 1 from public.repair_cases where id='e2330000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.purchases where id='a2340000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.temporary_locations where id='c2340000-0000-4000-8000-000000000002')
+ or exists(select 1 from public.material_usages where id='a2360000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.material_usages where id='a2360000-0000-4000-8000-000000000002' and total_cost=5)
+ or exists(select 1 from public.stock_locations where id='b2360000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.stock_balances where id='c2360000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.stock_balances where id='c2360000-0000-4000-8000-000000000002' and qty=10)
+ or not exists(select 1 from public.stock_movements where id='d2360000-0000-4000-8000-000000000001' and qty=2)
  or not exists(select 1 from public.materials where id='b2340000-0000-4000-8000-000000000001' and qty=10)
  then raise exception 'legacy purge scope inconsistent'; end if;
 end $legacy_purge$;

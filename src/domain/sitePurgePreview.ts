@@ -67,7 +67,8 @@ const labels: Record<string, string> = {
   repair_cases:'維修案件', repair_assignments:'維修指派', repair_visits:'維修到訪',
   customer_site_links:'客戶工地關聯', emergency_limit_events:'採購額度紀錄', temporary_locations:'暫存地點',
   warranties:'保固', warranty_assessments:'保固評估', complaints:'客訴', related_repair_cases:'相關維修案件',
-  material_usages:'材料使用', stock_locations:'庫存地點',
+  material_usages:'材料使用', stock_locations:'庫存地點', stock_balances:'庫存餘量',
+  stock_reservations:'庫存預留', stock_movements:'庫存流水', material_serials:'材料序號',
 }
 export function sitePurgeImpactLines(preview: SitePurgePreview) {
   const known = preview.fk_paths.filter(row => row.count > 0)
