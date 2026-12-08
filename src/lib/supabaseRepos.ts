@@ -170,6 +170,14 @@ import { AppError, toUserMessage } from '@/lib/errors'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
 
+export type ConstructionReportDeletePreview = {
+  id: string
+  siteId: string
+  photoUploadId: string | null
+  photoPreserved: boolean
+  revision: string
+}
+
 function sb() {
   if (!supabase) throw new AppError('尚未設定 Supabase，無法使用正式模式')
   return supabase
@@ -4648,14 +4656,14 @@ export const supabaseRepos = {
     })
   },
 
-  async getConstructionReportDeletePreview(reportId: string, assertConnected: () => void) {
+  async getConstructionReportDeletePreview(reportId: string, assertConnected: () => void): Promise<ConstructionReportDeletePreview> {
     const id = requireUuid(reportId, '施工回報')
     assertConnected()
     const { data, error } = await sb().rpc('get_construction_report_delete_preview', { p_report_id: id })
     if (error) throw new AppError(toUserMessage(error, '無法確認施工回報刪除範圍'))
-    const preview = data as { id: string; siteId: string; photoUploadId: string | null; photoPreserved: boolean; revision: string } | null
-    if (!preview || preview.id !== id || !isUuid(preview.siteId)
-      || (preview.photoUploadId !== null && !isUuid(preview.photoUploadId))
+    const preview = data as ConstructionReportDeletePreview | null
+    if (!preview || preview.id !== id || (typeof preview.siteId !== 'string' || !isUuid(preview.siteId))
+      || (preview.photoUploadId !== null && (typeof preview.photoUploadId !== 'string' || !isUuid(preview.photoUploadId)))
       || preview.photoPreserved !== (preview.photoUploadId !== null)
       || typeof preview.revision !== 'string' || !/^[0-9a-f]{32}$/.test(preview.revision)) {
       throw new AppError('施工回報刪除範圍未確認，請重新整理')
@@ -4665,7 +4673,7 @@ export const supabaseRepos = {
 
   async deleteConstructionReportConfirmed(
     reportId: string,
-    preview: Awaited<ReturnType<typeof supabaseRepos.getConstructionReportDeletePreview>>,
+    preview: ConstructionReportDeletePreview,
     assertConnected: () => void,
   ): Promise<void> {
     const id = requireUuid(reportId, '施工回報')
