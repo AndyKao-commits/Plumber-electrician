@@ -76,4 +76,31 @@ do $$ begin
  if (select site_id from public.attendance where id='d1600000-0000-4000-8000-000000000001') is distinct from 'c1600000-0000-4000-8000-000000000002'::uuid then raise exception 'LINE assignment failed'; end if;
  if (select count(*) from public.location_checkins where attendance_id='d1600000-0000-4000-8000-000000000001')<>2 then raise exception 'LINE visit missing'; end if;
 end $$;
+-- Deleting an individual visit leaves the actual attendance and other visits intact.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000002',true);
+do $location_test$
+declare v_id uuid; v_preview jsonb;
+begin
+ select id into strict v_id from public.location_checkins where attendance_id='d1600000-0000-4000-8000-000000000001' and site_id='c1600000-0000-4000-8000-000000000001';
+ v_preview:=public.get_location_checkin_delete_preview(v_id);
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000004',true);
+ begin perform public.delete_location_checkin_confirmed(v_id,v_preview); raise exception 'worker deleted visit'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000003',true);
+ begin perform public.get_location_checkin_delete_preview(v_id); raise exception 'supervisor obtained preview'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000002',true);
+ begin
+  perform public.delete_location_checkin_confirmed(v_id,v_preview||'{"revision":"stale"}'::jsonb);
+  raise exception 'stale location preview accepted';
+ exception when raise_exception then if sqlerrm <> '地點紀錄已變更，請重新確認' then raise; end if; end;
+ perform public.delete_location_checkin_confirmed(v_id,v_preview);
+ begin perform public.delete_location_checkin_confirmed(v_id,v_preview); raise exception 'duplicate location deletion accepted'; exception when insufficient_privilege then null; end;
+end $location_test$;
+reset role;
+do $location_test$
+begin
+ if (select count(*) from public.location_checkins where attendance_id='d1600000-0000-4000-8000-000000000001')<>1 then raise exception 'unrelated location lost'; end if;
+ if not exists(select 1 from public.attendance where id='d1600000-0000-4000-8000-000000000001' and status='clocked_in' and clock_in_at=now() and clock_out_at is null and site_id='c1600000-0000-4000-8000-000000000002') then raise exception 'attendance changed'; end if;
+ if (select count(*) from public.audit_logs where action='location_checkin.delete' and organization_id='a1600000-0000-4000-8000-000000000001')<>1 then raise exception 'location deletion audit missing or duplicated'; end if;
+end $location_test$;
 rollback;
