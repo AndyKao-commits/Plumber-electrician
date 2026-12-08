@@ -23,7 +23,7 @@ insert into public.photo_uploads(id,organization_id,uploaded_by,site_id,storage_
 insert into storage.objects(bucket_id,name) values ('site-photos','a2190000-0000-4000-8000-000000000001/b2190000-0000-4000-8000-000000000003/photo.jpg');
 -- The other site uses the same path as a financial attachment.
 update public.expense_reports set receipt_photo_path='a2190000-0000-4000-8000-000000000001/b2190000-0000-4000-8000-000000000003/photo.jpg' where id='d2190000-0000-4000-8000-000000000002';
-do $ begin
+do $$ begin
  if has_function_privilege('anon','public.get_site_purge_inventory(uuid)','execute') or has_function_privilege('service_role','public.get_site_purge_inventory(uuid)','execute') then raise exception 'inventory grant leak'; end if;
 end $$;
 set local role authenticated;
@@ -75,7 +75,43 @@ insert into public.notices(id,organization_id,user_id,kind,title,detail,status,u
  ('e2200000-0000-4000-8000-000000000002','a2200000-0000-4000-8000-000000000001','b2200000-0000-4000-8000-000000000002','todo','CI keep','','open',true,'/sites/c2200000-0000-4000-8000-000000000002');
 insert into public.site_defects(id,organization_id,site_id,reported_by,title,status) values
  ('f2200000-0000-4000-8000-000000000001','a2200000-0000-4000-8000-000000000001','c2200000-0000-4000-8000-000000000001','b2200000-0000-4000-8000-000000000002','CI defect','closed');
+
 select set_config('request.jwt.claim.sub','b2200000-0000-4000-8000-000000000001',true);
+insert into public.quotations(id,organization_id,project_id,title,tax_mode,workflow_status,quote_number,created_by) values
+ ('d2210000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000001','CI draft','zero','editing','CI-PURGE-DRAFT',auth.uid()),
+ ('d2210000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000002','CI other','zero','editing','CI-PURGE-KEEP',auth.uid());
+insert into public.quotation_items(organization_id,quotation_id,line_no,description) values(public.current_user_org_id(),'d2210000-0000-4000-8000-000000000001',1,'CI item');
+insert into public.billing_milestones(id,organization_id,quotation_id,code,title,planned_amount,status,created_by) values
+ ('e2210000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2210000-0000-4000-8000-000000000001','CI-DRAFT','CI milestone',100,'planned',auth.uid());
+insert into public.billing_documents(id,organization_id,quotation_id,milestone_id,document_number,title,status,tax_mode,created_by) values
+ ('f2210000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2210000-0000-4000-8000-000000000001','e2210000-0000-4000-8000-000000000001','CI-PURGE-DOC','CI draft document','draft','zero',auth.uid());
+insert into public.billing_document_items(organization_id,billing_document_id,line_no,description,amount) values(public.current_user_org_id(),'f2210000-0000-4000-8000-000000000001',1,'CI draft item',100);
+insert into public.expense_reports(id,organization_id,site_id,site_name,item,amount,status,reported_by,reported_by_name) values
+ ('d2220000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000001','CI target','CI expense',100,'pending_review',auth.uid(),'CI boss'),
+ ('d2220000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000002','CI keep','CI expense',200,'pending_review',auth.uid(),'CI boss');
+insert into public.cash_receipt_reports(id,organization_id,site_id,site_name,amount,status,reported_by,reported_by_name,quotation_id) values
+ ('e2220000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2200000-0000-4000-8000-000000000001','CI target',100,'pending_confirm',auth.uid(),'CI boss','d2210000-0000-4000-8000-000000000001');
+insert into public.employee_advances(id,organization_id,employee_id,employee_name,site_id,item,amount,status) values
+ ('f2220000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'CI boss','c2200000-0000-4000-8000-000000000001','CI advance',100,'open');
+
+-- Force a late site-delete failure after all children were deleted, then
+-- verify the subtransaction restores both finance and field data.
+create function pg_temp.ci_reject_site_purge() returns trigger language plpgsql as $fail$
+begin raise exception 'CI late site deletion failure'; end $fail$;
+create trigger ci_reject_site_purge before delete on public.sites for each row execute function pg_temp.ci_reject_site_purge();
+do $test$
+declare p jsonb;
+begin
+ p:=public.get_site_purge_inventory('c2200000-0000-4000-8000-000000000001');
+ begin perform private.purge_site_field_only_atomic('c2200000-0000-4000-8000-000000000001','CI target',p); raise exception 'late failure not raised';
+ exception when raise_exception then if sqlerrm<>'CI late site deletion failure' then raise; end if; end;
+ if not exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.billing_documents where id='f2210000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.construction_reports where id='d2200000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.audit_logs where action='site.delete' and target_id='c2200000-0000-4000-8000-000000000001')
+ then raise exception 'late finance purge rollback failed'; end if;
+end $test$;
+drop trigger ci_reject_site_purge on public.sites;
 do $test$
 declare p jsonb; sid uuid:='c2200000-0000-4000-8000-000000000001';
 begin
@@ -86,12 +122,27 @@ begin
  ('a2200000-0000-4000-8000-000000000001','b2200000-0000-4000-8000-000000000002','todo','CI new','','open',true,'/sites/c2200000-0000-4000-8000-000000000001');
  begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'stale plan accepted'; exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
  p:=public.get_site_purge_inventory(sid);
+ update public.expense_reports set amount=101 where id='d2220000-0000-4000-8000-000000000001';
+ begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'changed finance accepted'; exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
+ p:=public.get_site_purge_inventory(sid);
  if private.purge_site_field_only_atomic(sid,'CI target',p) is distinct from sid then raise exception 'field purge did not return site'; end if;
  if exists(select 1 from public.sites where id=sid)
  or exists(select 1 from public.construction_reports where site_id=sid)
  or exists(select 1 from public.site_members where site_id=sid)
  or exists(select 1 from public.site_defects where site_id=sid)
  or exists(select 1 from public.notices where href='/sites/'||sid::text) then raise exception 'field rows survived'; end if;
+ if exists(select 1 from public.quotations where id='d2210000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.quotation_items where quotation_id='d2210000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.billing_documents where id='f2210000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.billing_document_items where billing_document_id='f2210000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.billing_milestones where id='e2210000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.cash_receipt_reports where id='e2220000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.employee_advances where id='f2220000-0000-4000-8000-000000000001')
+ then raise exception 'draft finance rows survived'; end if;
+ if not exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.quotations where id='d2210000-0000-4000-8000-000000000002') then raise exception 'unrelated finance lost'; end if;
+ begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'duplicate delete accepted'; exception when insufficient_privilege then null; end;
  if not exists(select 1 from public.sites where id='c2200000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.construction_reports where id='d2200000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.notices where id='e2200000-0000-4000-8000-000000000002')
