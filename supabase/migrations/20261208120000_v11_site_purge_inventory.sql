@@ -21,6 +21,8 @@ declare
  v_field_fingerprint text;
  v_finance_fingerprint text;
  v_finance_review jsonb;
+ v_attendance_salary jsonb;
+ v_attendance_salary_fingerprint text;
 begin
  -- Counts may include sensitive finance and salary information. An individual
  -- site_delete grant alone does not authorize disclosure of those counts.
@@ -264,7 +266,38 @@ begin
   'reviewed_receipts',(select count(*) from public.cash_receipt_reports r where (r.site_id=p_site_id or exists(select 1 from public.quotations q where q.id=r.quotation_id and q.project_id=p_site_id)) and (r.status<>'pending_confirm' or r.site_sequence_no is not null or r.confirmed_at is not null or r.confirmed_by is not null)),
   'settlement_advances',(select count(*) from public.employee_advances where site_id=p_site_id and (status<>'open' or expense_report_id is not null or settled_at is not null or settled_by is not null))
  ) into v_finance_review;
+ -- Attendance assignments are mutable; linked location and correction
+ -- histories can expose another site. Never infer ownership from a label.
+ with a as (select * from public.attendance where site_id=p_site_id),
+ c as (select * from public.attendance_corrections c where c.attendance_id in (select id from a)
+  or c.proposed_site_id=p_site_id or c.original_site_id=p_site_id or c.effective_site_id=p_site_id),
+ e as (select * from public.salary_entries where site_id=p_site_id),
+ s as (select * from public.salary_statements s where exists(select 1 from jsonb_array_elements(s.entries) x join e on e.id::text=x->>'id')),
+ rows as (
+  select 'attendance' as kind,id,to_jsonb(a) as payload from a
+  union all select 'correction',id,to_jsonb(c) from c
+  union all select 'location',l.id,to_jsonb(l) from public.location_checkins l where l.site_id=p_site_id or l.attendance_id in(select id from a)
+  union all select 'salary_entry',id,to_jsonb(e) from e
+  union all select 'salary_correction',r.id,to_jsonb(r) from public.salary_entry_corrections r where r.salary_entry_id in(select id from e)
+  union all select 'salary_statement',id,to_jsonb(s) from s
+  union all select 'salary_payment',p.id,to_jsonb(p) from public.salary_payments p where exists(select 1 from e where e.user_id=p.employee_id and e.organization_id=p.organization_id and e.period_year=p.settlement_year and e.period_month=p.settlement_month)
+ )
+ select md5(coalesce(jsonb_agg(to_jsonb(rows) order by kind,id),'[]'::jsonb)::text) into v_attendance_salary_fingerprint from rows;
+ if exists(select 1 from public.attendance_corrections c where (c.original_site_id=p_site_id or c.effective_site_id=p_site_id) and c.organization_id is distinct from v_org) then
+  raise exception '案件關聯資料組織不一致，請人工核對' using errcode='42501';
+ end if;
+ select jsonb_build_object(
+  'attendance',(select count(*) from public.attendance where site_id=p_site_id),
+  'corrections',(select count(*) from public.attendance_corrections c where c.proposed_site_id=p_site_id or c.original_site_id=p_site_id or c.effective_site_id=p_site_id or exists(select 1 from public.attendance a where a.id=c.attendance_id and a.site_id=p_site_id)),
+  'shared_attendance',(select count(*) from public.attendance a where a.site_id=p_site_id and
+   (exists(select 1 from public.location_checkins l where l.attendance_id=a.id and l.site_id is distinct from p_site_id)
+   or exists(select 1 from public.attendance_corrections c where c.attendance_id=a.id and
+     ((c.proposed_site_id is not null and c.proposed_site_id<>p_site_id) or (c.original_site_id is not null and c.original_site_id<>p_site_id) or (c.effective_site_id is not null and c.effective_site_id<>p_site_id))))),
+  'salary_entries',(select count(*) from public.salary_entries where site_id=p_site_id),
+  'salary_payments_in_affected_periods',(select count(*) from public.salary_payments p where exists(select 1 from public.salary_entries e where e.site_id=p_site_id and e.organization_id=p.organization_id and e.user_id=p.employee_id and e.period_year=p.settlement_year and e.period_month=p.settlement_month))
+ ) into v_attendance_salary;
  return jsonb_build_object('site_id',p_site_id,'site_name',v_name,
+  'attendance_salary_inventory',v_attendance_salary,'attendance_salary_fingerprint',v_attendance_salary_fingerprint,
   'finance_scope_fingerprint',v_finance_fingerprint,'finance_retention_review_counts',v_finance_review,
   'known_attachment_inventory',v_media,'cross_site_finance_links',v_cross_finance,
   'shared_or_unresolved_salary_statements',v_shared_statements,
@@ -454,6 +487,10 @@ declare
  v_advance_ids uuid[];
  v_payment_ids uuid[];
  v_customer_advance_ids uuid[];
+ v_attendance_ids uuid[];
+ v_correction_ids uuid[];
+ v_salary_ids uuid[];
+ v_statement_ids uuid[];
 begin
  if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
    or not coalesce(public.current_user_feature_enabled('site_delete'),false) then
@@ -477,6 +514,8 @@ begin
   public.customer_credit_notes,public.customer_refunds,public.case_operating_costs,
   public.expense_reports,public.cash_receipt_reports,public.employee_advances,
   public.receipt_payment_links in share row exclusive mode nowait;
+ lock table public.attendance,public.attendance_corrections,public.location_checkins,
+  public.salary_entries,public.salary_entry_corrections,public.salary_statements,public.salary_payments in share row exclusive mode nowait;
  select coalesce(array_agg(id),array[]::uuid[]) into v_quote_ids from public.quotations where project_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_bill_ids from public.billing_documents where quotation_id=any(v_quote_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_change_ids from public.change_orders where quotation_id=any(v_quote_ids);
@@ -485,6 +524,12 @@ begin
  select coalesce(array_agg(id),array[]::uuid[]) into v_advance_ids from public.employee_advances where site_id=p_site_id;
  select coalesce(array_agg(id),array[]::uuid[]) into v_payment_ids from public.customer_payments where quotation_id=any(v_quote_ids);
  select coalesce(array_agg(id),array[]::uuid[]) into v_customer_advance_ids from public.customer_advances where quotation_id=any(v_quote_ids);
+ select coalesce(array_agg(id),array[]::uuid[]) into v_attendance_ids from public.attendance where site_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_correction_ids from public.attendance_corrections c where
+  c.attendance_id=any(v_attendance_ids) or c.proposed_site_id=p_site_id or c.original_site_id=p_site_id or c.effective_site_id=p_site_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_salary_ids from public.salary_entries where site_id=p_site_id;
+ select coalesce(array_agg(s.id),array[]::uuid[]) into v_statement_ids from public.salary_statements s
+ where exists(select 1 from jsonb_array_elements(s.entries) x join public.salary_entries e on e.id::text=x->>'id' where e.id=any(v_salary_ids));
  perform 1 from public.site_members where site_id=p_site_id order by user_id for update;
  perform 1 from public.site_defects where site_id=p_site_id order by id for update;
  perform 1 from public.daily_logs where site_id=p_site_id order by id for update;
@@ -510,6 +555,17 @@ begin
    and (cn.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1 or pca.attname<>'id'
     or (pa.relname||':'||ch.relname||'.'||ca.attname) not in ('quotations:quotation_items.quotation_id','quotations:quotation_versions.quotation_id','quotations:billing_milestones.quotation_id','quotations:billing_documents.quotation_id','quotations:change_orders.quotation_id','quotations:customer_payments.quotation_id','quotations:customer_advances.quotation_id','quotations:customer_credit_notes.quotation_id','quotations:customer_refunds.quotation_id','quotations:case_operating_costs.quotation_id','quotations:cash_receipt_reports.quotation_id','billing_milestones:billing_documents.milestone_id','billing_documents:billing_document_items.billing_document_id','billing_documents:payment_allocations.billing_document_id','billing_documents:advance_applications.billing_document_id','billing_documents:customer_credit_notes.billing_document_id','change_orders:change_order_items.change_order_id','customer_payments:payment_allocations.payment_id','customer_payments:customer_refunds.payment_id','customer_payments:receipt_payment_links.payment_id','customer_advances:advance_applications.advance_id','cash_receipt_reports:receipt_payment_links.receipt_id','expense_reports:employee_advances.expense_report_id')))
  then raise exception '存在尚未支援的財務資料關聯，請人工核對'; end if;
+ -- Validate every inbound edge to an attendance/salary row, including
+ -- nonstandard installations, before any cascade can run.
+ if exists(select 1 from pg_constraint c
+  join pg_class p on p.oid=c.confrelid join pg_namespace pn on pn.oid=p.relnamespace
+  join pg_class ch on ch.oid=c.conrelid join pg_namespace cn on cn.oid=ch.relnamespace
+  join pg_attribute ca on ca.attrelid=c.conrelid and ca.attnum=c.conkey[1]
+  join pg_attribute pa on pa.attrelid=c.confrelid and pa.attnum=c.confkey[1]
+  where c.contype='f' and pn.nspname='public' and p.relname in ('attendance','attendance_corrections','salary_entries','salary_entry_corrections','salary_statements')
+   and (cn.nspname<>'public' or cardinality(c.conkey)<>1 or cardinality(c.confkey)<>1 or pa.attname<>'id'
+    or (p.relname||':'||ch.relname||'.'||ca.attname) not in ('attendance:attendance_corrections.attendance_id','attendance:location_checkins.attendance_id','salary_entries:salary_entry_corrections.salary_entry_id')))
+ then raise exception '存在尚未支援的出勤薪資關聯，請人工核對'; end if;
  v_current:=public.get_site_purge_inventory(p_site_id);
  if p_expected_inventory is null or p_expected_inventory is distinct from v_current then raise exception '案件關聯已變更，請重新預覽'; end if;
  -- Owner policy: no extra statutory-retention workflow in this personal tool.
@@ -526,6 +582,22 @@ begin
    where (b.id=any(v_bill_ids)) is distinct from (s.quotation_id=any(v_quote_ids)))
  or (v_current->>'cross_site_finance_links')::bigint>0
  then raise exception '案件有待確認保留或共用帳務，未執行任何刪除'; end if;
+ -- Delete only exclusive site attendance and salary entries; never erase
+ -- another site's time records or employee-level payment totals.
+ if (v_current->'attendance_salary_inventory'->>'shared_attendance')::bigint>0
+ or (v_current->>'shared_or_unresolved_salary_statements')::bigint>0
+ or (v_current->'attendance_salary_inventory'->>'salary_payments_in_affected_periods')::bigint>0
+ or exists(select 1 from public.attendance_corrections c where c.id=any(v_correction_ids) and
+   (c.organization_id is distinct from v_org or (c.attendance_id is not null and not c.attendance_id=any(v_attendance_ids))
+    or (c.proposed_site_id is not null and c.proposed_site_id<>p_site_id)
+    or (c.original_site_id is not null and c.original_site_id<>p_site_id)
+    or (c.effective_site_id is not null and c.effective_site_id<>p_site_id)))
+ or exists(select 1 from public.salary_statements s where s.id=any(v_statement_ids) and
+   (s.organization_id is distinct from v_org or jsonb_array_length(s.payments)>0 or exists(select 1 from jsonb_array_elements(s.entries) x where not exists(select 1 from public.salary_entries e where e.id=any(v_salary_ids) and e.id::text=x->>'id'))))
+ or exists(select 1 from public.salary_entries e join public.attendance a
+   on a.organization_id=e.organization_id and a.user_id=e.user_id and (a.clock_in_at at time zone 'Asia/Taipei')::date=e.attendance_date
+   where e.source='attendance_daily' and ((a.id=any(v_attendance_ids) and not e.id=any(v_salary_ids)) or (e.id=any(v_salary_ids) and not a.id=any(v_attendance_ids))))
+ then raise exception '案件含共用出勤或薪資關聯，未執行任何刪除'; end if;
  if exists(select 1 from jsonb_array_elements(v_current->'fk_paths') x
    where (x->>'count')::bigint>0 and x->>'path' not in (
     'quotations.project_id',
@@ -561,7 +633,13 @@ begin
     'daily_logs.site_id',
     'daily_logs.site_id -> daily_log_versions.daily_log_id',
     'construction_reports.site_id',
-    'location_checkins.site_id'))
+    'location_checkins.site_id',
+    'attendance.site_id',
+    'attendance.site_id -> attendance_corrections.attendance_id',
+    'attendance.site_id -> location_checkins.attendance_id',
+    'attendance_corrections.proposed_site_id',
+    'salary_entries.site_id',
+    'salary_entries.site_id -> salary_entry_corrections.salary_entry_id'))
   or (v_current->'known_attachment_inventory'->>'known_distinct_paths')::bigint>0
   or (v_current->>'known_site_line_drafts')::bigint>0
   or (v_current->>'other_site_href_notices')::bigint>0
@@ -597,6 +675,17 @@ begin
  delete from public.expense_reports where organization_id=v_org and id=any(v_expense_ids);
  delete from public.quotations where organization_id=v_org and id=any(v_quote_ids);
  delete from private.site_finance_purge_context where transaction_id=txid_current() and actor_id=v_actor and site_id=p_site_id;
+ -- Acquire the existing employee-period advisory locks before touching any
+ -- salary snapshot or entry. The salary writers use the same lock key.
+ if exists(select 1 from (select distinct hashtextextended(e.organization_id::text||':'||e.user_id::text||':'||e.period_year::text||':'||e.period_month::text,0) as k from public.salary_entries e where e.id=any(v_salary_ids)) keys
+  where not pg_try_advisory_xact_lock(keys.k)) then raise exception '此成員薪資結算處理中，請稍後再操作' using errcode='55P03'; end if;
+ delete from public.salary_statements where organization_id=v_org and id=any(v_statement_ids);
+ delete from public.salary_entry_corrections where organization_id=v_org and salary_entry_id=any(v_salary_ids);
+ delete from public.salary_entries where organization_id=v_org and id=any(v_salary_ids);
+ delete from public.attendance_corrections where organization_id=v_org and id=any(v_correction_ids);
+ -- Remove exclusive visit rows before their attendance parent.
+ delete from public.location_checkins where organization_id=v_org and attendance_id=any(v_attendance_ids) and site_id=p_site_id;
+ delete from public.attendance where organization_id=v_org and id=any(v_attendance_ids);
  -- Keep shared attendance, user accounts and company settings intact.
  delete from public.notices where organization_id=v_org and href='/sites/'||p_site_id::text;
  delete from public.location_checkins where organization_id=v_org and site_id=p_site_id;
@@ -610,7 +699,7 @@ begin
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  values(v_org,'site.delete',v_actor,v_actor_name,'site',p_site_id::text,
  (v_current||jsonb_build_object('deleted_quote_ids',v_quote_ids,'deleted_billing_ids',v_bill_ids,'deleted_change_order_ids',v_change_ids,
- 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids))::text,'ok');
+ 'deleted_expense_ids',v_expense_ids,'deleted_receipt_ids',v_receipt_ids,'deleted_advance_ids',v_advance_ids,'deleted_payment_ids',v_payment_ids,'deleted_customer_advance_ids',v_customer_advance_ids,'deleted_attendance_ids',v_attendance_ids,'deleted_attendance_correction_ids',v_correction_ids,'deleted_salary_entry_ids',v_salary_ids,'deleted_salary_statement_ids',v_statement_ids))::text,'ok');
  return p_site_id;
 end $purge$;
 revoke all on function private.purge_site_field_only_atomic(uuid,text,jsonb) from public,anon,authenticated,service_role;

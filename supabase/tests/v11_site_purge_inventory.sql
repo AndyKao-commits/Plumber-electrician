@@ -89,6 +89,14 @@ insert into public.cash_receipt_reports(id,organization_id,site_id,site_name,amo
 insert into public.employee_advances(id,organization_id,employee_id,employee_name,site_id,item,amount,status) values
  ('f2220000-0000-4000-8000-000000000001',public.current_user_org_id(),auth.uid(),'CI boss','c2200000-0000-4000-8000-000000000001','CI advance',100,'open');
 
+insert into public.attendance(id,organization_id,user_id,site_id,clock_in_at,clock_out_at,status,job_type) values
+ ('a2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','c2200000-0000-4000-8000-000000000001','2026-12-01 08:00+08','2026-12-01 17:00+08','clocked_out','project');
+insert into public.attendance_corrections(id,organization_id,user_id,attendance_id,proposed_clock_in_at,proposed_clock_out_at,proposed_site_id,reason) values
+ ('b2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','a2250000-0000-4000-8000-000000000001','2026-12-01 08:00+08','2026-12-01 17:00+08','c2200000-0000-4000-8000-000000000001','CI correction');
+insert into public.salary_entries(id,organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,site_id,created_by) values
+ ('c2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI worker',2026,12,'2026-12-01','case_bonus',100,'CI site salary','confirmed','c2200000-0000-4000-8000-000000000001',auth.uid());
+select public.confirm_salary_statement('b2200000-0000-4000-8000-000000000002',2026,12);
+
 -- Force a late site-delete failure after all children were deleted, then
 -- verify the subtransaction restores both finance and field data.
 create function pg_temp.ci_reject_site_purge() returns trigger language plpgsql as $fail$
@@ -103,6 +111,9 @@ begin
  if not exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000001')
  or not exists(select 1 from public.quotation_items where quotation_id='d2210000-0000-4000-8000-000000000001')
  or not exists(select 1 from public.construction_reports where id='d2200000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.attendance where id='a2250000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.salary_entries where id='c2250000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002')
  or exists(select 1 from public.audit_logs where action='site.delete' and target_id='c2200000-0000-4000-8000-000000000001')
  then raise exception 'late finance purge rollback failed'; end if;
 end $test$;
@@ -119,6 +130,12 @@ begin
  p:=public.get_site_purge_inventory(sid);
  update public.expense_reports set amount=101 where id='d2220000-0000-4000-8000-000000000001';
  begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'changed finance accepted'; exception when raise_exception then if sqlerrm not like '%重新預覽%' then raise; end if; end;
+ -- A cross-site visit must block the whole transaction, not silently erase time.
+ insert into public.location_checkins(id,organization_id,user_id,site_id,source,attendance_id) values
+ ('d2250000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','c2200000-0000-4000-8000-000000000002','attendance_site','a2250000-0000-4000-8000-000000000001');
+ p:=public.get_site_purge_inventory(sid);
+ begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'shared attendance deleted'; exception when raise_exception then if sqlerrm not like '%共用出勤或薪資%' then raise; end if; end;
+ delete from public.location_checkins where id='d2250000-0000-4000-8000-000000000001';
  p:=public.get_site_purge_inventory(sid);
  if private.purge_site_field_only_atomic(sid,'CI target',p) is distinct from sid then raise exception 'field purge did not return site'; end if;
  if exists(select 1 from public.sites where id=sid)
@@ -133,6 +150,10 @@ begin
  or exists(select 1 from public.cash_receipt_reports where id='e2220000-0000-4000-8000-000000000001')
  or exists(select 1 from public.employee_advances where id='f2220000-0000-4000-8000-000000000001')
  then raise exception 'draft finance rows survived'; end if;
+ if exists(select 1 from public.attendance where id='a2250000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.attendance_corrections where id='b2250000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.salary_entries where id='c2250000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.salary_statements where employee_id='b2200000-0000-4000-8000-000000000002') then raise exception 'exclusive attendance or salary survived'; end if;
  if not exists(select 1 from public.expense_reports where id='d2220000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.quotations where id='d2210000-0000-4000-8000-000000000002') then raise exception 'unrelated finance lost'; end if;
  begin perform private.purge_site_field_only_atomic(sid,'CI target',p); raise exception 'duplicate delete accepted'; exception when insufficient_privilege then null; end;
@@ -173,6 +194,14 @@ insert into public.customer_payments(id,organization_id,quotation_id,payment_num
  ('b2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','CI-FORMAL-PAY',100,'cash','confirmed',auth.uid());
 insert into public.payment_allocations(id,organization_id,payment_id,billing_document_id,amount,created_by) values
  ('c2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2240000-0000-4000-8000-000000000001','a2240000-0000-4000-8000-000000000001',50,auth.uid());
+insert into public.customer_advances(id,organization_id,quotation_id,advance_number,amount,remaining_amount,created_by) values
+ ('e2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','CI-PURGE-ADV',100,80,auth.uid());
+insert into public.advance_applications(id,organization_id,advance_id,billing_document_id,amount,created_by) values
+ ('e2240000-0000-4000-8000-000000000002',public.current_user_org_id(),'e2240000-0000-4000-8000-000000000001','a2240000-0000-4000-8000-000000000001',20,auth.uid());
+insert into public.customer_refunds(id,organization_id,quotation_id,payment_id,refund_number,amount,method,reason,created_by) values
+ ('e2240000-0000-4000-8000-000000000003',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','b2240000-0000-4000-8000-000000000001','CI-PURGE-REFUND',10,'cash','CI refund',auth.uid());
+insert into public.customer_credit_notes(id,organization_id,quotation_id,billing_document_id,credit_number,amount,reason,created_by) values
+ ('e2240000-0000-4000-8000-000000000004',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000001','a2240000-0000-4000-8000-000000000001','CI-PURGE-CREDIT',5,'CI credit',auth.uid());
 -- A legacy cross-site credit may exist because its two FKs are independent.
 insert into public.customer_credit_notes(id,organization_id,quotation_id,billing_document_id,credit_number,amount,reason,created_by) values
  ('d2240000-0000-4000-8000-000000000001',public.current_user_org_id(),'d2230000-0000-4000-8000-000000000002','a2240000-0000-4000-8000-000000000001','CI-CROSS-CREDIT',10,'CI legacy reference',auth.uid());
@@ -222,6 +251,10 @@ begin
  or exists(select 1 from public.billing_documents where id='a2240000-0000-4000-8000-000000000001')
  or exists(select 1 from public.customer_payments where id='b2240000-0000-4000-8000-000000000001')
  or exists(select 1 from public.payment_allocations where id='c2240000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.customer_advances where id='e2240000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.advance_applications where id='e2240000-0000-4000-8000-000000000002')
+ or exists(select 1 from public.customer_refunds where id='e2240000-0000-4000-8000-000000000003')
+ or exists(select 1 from public.customer_credit_notes where id='e2240000-0000-4000-8000-000000000004')
  or exists(select 1 from private.site_finance_purge_context where transaction_id=txid_current())
  or not exists(select 1 from public.billing_documents where id='a2240000-0000-4000-8000-000000000002')
  or not exists(select 1 from public.audit_logs where action='site.delete' and target_id=sid::text)
