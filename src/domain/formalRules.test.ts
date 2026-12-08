@@ -217,10 +217,6 @@ describe('權限與組織隔離', () => {
     expect(hasPermission('admin', PERMISSIONS.SENSITIVE_PAYROLL_OTHERS)).toBe(false)
     expect(hasPermission('admin', PERMISSIONS.SENSITIVE_BANK)).toBe(false)
   })
-  it('Member 具備盤點調整權限代碼（UI 下一批）', () => {
-    expect(hasPermission('member', PERMISSIONS.INVENTORY_ADJUST)).toBe(true)
-    expect(hasPermission('employee', PERMISSIONS.INVENTORY_INBOUND)).toBe(true)
-  })
   it('self-approve 僅 Owner 可用', () => {
     expect(hasPermission('boss', PERMISSIONS.PURCHASE_SELF_APPROVE)).toBe(true)
     expect(hasPermission('owner', PERMISSIONS.PURCHASE_SELF_APPROVE)).toBe(true)

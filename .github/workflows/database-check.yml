@@ -53,6 +53,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_signup_tenant_isolation.sql
       - name: Retired ERP direct client authorization
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_legacy_erp_read_only.sql
+      - name: Remaining retired ERP direct client authorization
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_remaining_erp_read_only.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking

@@ -73,4 +73,4 @@ for name in \
 done
 # The deployment candidates must all compile and run in order.
 shopt -s nullglob
-for file in supabase/migrations/20261206*.sql supabase/migrations/20261207*.sql; do run "$file"; done
+for file in supabase/migrations/20261206*.sql supabase/migrations/20261207*.sql supabase/migrations/20261208*.sql; do run "$file"; done

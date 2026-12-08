@@ -60,8 +60,6 @@ export const FEATURE_FLAGS = {
   gpsOptionalOnClockIn: true,
   autoDeductBreak: false,
   payrollMonthly: true,
-  simpleInventory: true,
-  hybridInventory: false,
   lineOfficialAccount: true,
   lineGroupConfirmBeforeArchive: true,
   /** 全面停用系統主動 LINE 推播 */
@@ -71,7 +69,6 @@ export const FEATURE_FLAGS = {
   overnightShiftsAllowed: false,
   emailPasswordLoginPrimary: true,
   lineAsEntryOnly: true,
-  movingAverageInventoryCost: false,
   quoteTaxChosenPerDocument: true,
 } as const
 

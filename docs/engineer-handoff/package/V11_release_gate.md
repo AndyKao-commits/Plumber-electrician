@@ -95,3 +95,9 @@
 ## 第 88 筆：localDb 與報價入口精簡
 
 第 87 筆 bd37e21cd7d4956dda875d2ffc3c8400114e0673：Build #292、DB #202、LINE #132 均成功，79 檔／313 測試。移除 68 個 localDb legacy ERP 方法、停用舊 ERP demo seed 寫入（未呼叫 removeItem/clear，不刪任何歷史資料），移除兩個正式維修 Repository 方法及 mapping，報價新建表單僅保留原有正式工程關聯入口。保留歷史 repairCaseId 與 localDb.getRepairCases 唯讀相容 fixture（既有報價、請款、支付、退款、追加減、成本及軟刪除測試依賴），不得清除。移除 10 個專屬 ERP local tests 與五個專屬 Domain 及其測試，不刪核心測試；因退休功能測試被移除，測試數下降不能視為回歸失敗或完整覆蓋證明。權限 PURCHASE_SELF_APPROVE 與出勤更正自審仍有共用引用，不直接移除；其他 domain/types/permissions 及 API/RPC/Edge 待確認。LINE handler 靜態 .from/.rpc 清查未見採購、零用金、庫存或 repair_cases 資料表寫入；purchase 為現行記帳，保留訪客報修、詢價。尚未完整核對後端及所有引用，CI 待驗。14/15，維持 Draft、不部署、不另建環境、不新增備份系統。
+
+## 第 89 筆：剩餘 ERP 直接存取與雙 PR 核對
+
+第 88 筆 c10340804ec3b917dc5cc842f5a9c23b2e821307：Build #293、Database #203、LINE #133 均通過；64 檔／293 tests。候選 migration 擴充 18 個 ERP 專屬表的 client INSERT/UPDATE/DELETE/TRUNCATE 禁止與歷史 active 同組織 SELECT 限制；未安裝的 optional tables 不建立，CI 則要求完整 fixture，保留 FK 與既有 service-role。移除三個庫存 feature flags、三個庫存 permission codes 與退休盤點授權測試；不變更出勤、自審、報價與現行收支審核。其他舊 domain/types 與共用採購命名尚待逐項確認，不宣稱全部清理完成。
+正式 catalog 唯讀：四個 public 函式本體匹配 legacy 表詞彙：get_site_purge_preview、purge_site_with_history、protect_issued_billing_document、protect_quotation_version_immutable。未找到 public/private 一般 view 定義匹配。需保留工程歷史清除及報價保護，不能一律撤銷；尚未完整核對動態 SQL、materialized views、其他 Edge 或所有 SECURITY DEFINER 行為。第 88 筆 LINE handler 靜態清查已確認 purchase 為現行記帳。不得宣稱歷史清除 RPC 不會改動資料，也不新增任何歷史清除操作。
+PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與 #123 相對 main 45 個重疊檔案，migration 檔名重疊 0。首批 6 檔逐 blob 比對：supabaseConfig.ts、lineLogin.ts、salaryWriteGuards.ts、verify-online-only-sw.mjs、vite.config.ts 完全相同；queryClient.ts 在 #123 多 writeBearingQueryOptions（停用 write-bearing query 自動重試、復線重抓等），應保留，不以 #120 覆蓋。其餘 39 檔待核對，未合併。候選 migration 共 29 個（未部署），本筆透過 GitHub 建立，無本機 CLI 驗證，依既有 Database CI 驗證。正式 hosted Auth 與實機驗收待確認。14/15，無新增環境或備份、不部署。

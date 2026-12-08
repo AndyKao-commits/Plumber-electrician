@@ -38,10 +38,6 @@ export const PERMISSIONS = {
    * Ops cash log — not margin/cost sensitive finance.
    */
   PAYMENT_MANAGE: 'payment.manage',
-  INVENTORY_READ: 'inventory.read',
-  INVENTORY_INBOUND: 'inventory.inbound',
-  /** Stocktake / variance posting — Member allowed by policy; UI in next batch. */
-  INVENTORY_ADJUST: 'inventory.adjust',
   NOTICE_OWN: 'notice.own',
   TEAM_SUMMARY: 'team.summary',
   /** Sensitive finance family — NOT implied by Admin purchase/quote ops. */
@@ -78,9 +74,6 @@ const ROLE_PERMISSIONS: Record<SpecRole, readonly PermissionCode[]> = {
     PERMISSIONS.QUOTE_DELETE,
     PERMISSIONS.BILLING_MANAGE,
     PERMISSIONS.PAYMENT_MANAGE,
-    PERMISSIONS.INVENTORY_READ,
-    PERMISSIONS.INVENTORY_INBOUND,
-    PERMISSIONS.INVENTORY_ADJUST,
     PERMISSIONS.NOTICE_OWN,
     PERMISSIONS.TEAM_SUMMARY,
     PERMISSIONS.FINANCE_READ,
@@ -109,9 +102,6 @@ const ROLE_PERMISSIONS: Record<SpecRole, readonly PermissionCode[]> = {
     PERMISSIONS.QUOTE_DELETE,
     PERMISSIONS.BILLING_MANAGE,
     PERMISSIONS.PAYMENT_MANAGE,
-    PERMISSIONS.INVENTORY_READ,
-    PERMISSIONS.INVENTORY_INBOUND,
-    PERMISSIONS.INVENTORY_ADJUST,
     PERMISSIONS.NOTICE_OWN,
     PERMISSIONS.TEAM_SUMMARY,
     // Explicitly NO finance.read / finance.cost.read / finance.write /
@@ -126,9 +116,6 @@ const ROLE_PERMISSIONS: Record<SpecRole, readonly PermissionCode[]> = {
     PERMISSIONS.PURCHASE_CREATE,
     PERMISSIONS.QUOTE_CREATE,
     // NO QUOTE_EXPORT / QUOTE_MARK_ACCEPT / QUOTE_DELETE / BILLING / PAYMENT
-    PERMISSIONS.INVENTORY_READ,
-    PERMISSIONS.INVENTORY_INBOUND,
-    PERMISSIONS.INVENTORY_ADJUST,
     PERMISSIONS.NOTICE_OWN,
     PERMISSIONS.TEAM_SUMMARY,
   ],
