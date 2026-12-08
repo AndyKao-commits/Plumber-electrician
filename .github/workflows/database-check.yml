@@ -59,6 +59,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_billing_lifecycle.sql
       - name: Atomic construction report and photo association
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_construction_report_atomic.sql
+      - name: Site purge dependency preview authorization and counts
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_site_purge_inventory.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking

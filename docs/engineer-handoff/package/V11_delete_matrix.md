@@ -40,3 +40,8 @@ Owner 2026-12-08 確認。第 114 筆基準 1abd89e22508a2aae0f842ed529c1d616118
 
 ## 發布門檻
 依序完成最新三套 CI、完整建立/刪除矩陣及工地清除、雙 PR 相容性、封閉帳號、UI、Online-only/Reply-only、正式 ledger/PG17/Edge/Storage、R01–R16、正式授權與部署。無可用還原點證據；任何可能破壞共用或法定資料的未驗證正式變更均停止。
+
+## 第 116 筆：工地關聯唯讀預覽
+第 115 筆 Build #320、Database #230、LINE #160 全數通過。正式 catalog 唯讀確認 16 個直接 FK：attendance、attendance_corrections、cash_receipt_reports、construction_reports、daily_logs、employee_advances、expense_reports、location_checkins、photo_uploads、purchases、quotations、repair_cases、salary_entries、site_defects、site_members、temporary_locations。另確認 quotations 下報價版本、細項、追加減、成本、請款節點/文件、付款/預收及收款；付款分配、預收應用、附件與薪資更正有間接 FK。正式 catalog 與候選 CI schema 不完全相同。
+新增第 33 筆候選 migration `20261208120000_v11_site_purge_inventory.sql`：管理員及同等權限可查唯讀 FK 路徑及各路徑筆數（public 單欄 FK 最多三層，防循環，不可加總）、精確工地 href 待辦/通知及薪資快照內的明細 ID。拒絕跨組織及一般師傅，個別 site_delete 權限不代表敏感資料預覽授權。只回傳數量與路徑，不回傳其他公司資料或 Storage 路徑。新增隔離 SQL 回歸測試，CI 待驗。
+限制：這不是完整刪除計畫；複合 FK、超過三層、其他 schema、非精確 href、已解除工地 ID 的歷史、共用款項/薪資、Storage 實體及法定留存仍待核對。未接入舊刪除 UI，未實作刪除交易或重新開放舊 purge RPC。現有刪除行為尚不符合 Owner 新規則，仍阻擋發布。未修改正式資料或設定。

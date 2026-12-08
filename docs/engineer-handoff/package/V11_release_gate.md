@@ -129,3 +129,8 @@ PR #120 head 5ba2fe7ce51eb6d3844f3a85d33c66a5a3321deb，184 commits，open；與
 
 ## Owner 2026-12-08 最新刪除規則
 全站可建立業務資料須有刪除機制；工地永久刪除須清除專屬關聯與附件，保護共用、依法保存資料與安全稽核。完成／結案／審核／歷史不是一律禁止刪除理由。以 [V11_delete_matrix.md](./V11_delete_matrix.md) 為新增驗收門檻。其他既有角色、Online-only、Reply-only、封閉註冊及發布停止條件維持。新增功能與 R01–R16 未完成，禁止發布。第 114 筆 DB #229 失敗，修正候選待 CI。
+
+## 第 116 筆：工地關聯唯讀預覽
+第 115 筆 Build #320、Database #230、LINE #160 全數通過。正式 catalog 唯讀確認 16 個直接 FK：attendance、attendance_corrections、cash_receipt_reports、construction_reports、daily_logs、employee_advances、expense_reports、location_checkins、photo_uploads、purchases、quotations、repair_cases、salary_entries、site_defects、site_members、temporary_locations。另確認 quotations 下報價版本、細項、追加減、成本、請款節點/文件、付款/預收及收款；付款分配、預收應用、附件與薪資更正有間接 FK。正式 catalog 與候選 CI schema 不完全相同。
+新增第 33 筆候選 migration `20261208120000_v11_site_purge_inventory.sql`：管理員及同等權限可查唯讀 FK 路徑及各路徑筆數（public 單欄 FK 最多三層，防循環，不可加總）、精確工地 href 待辦/通知及薪資快照內的明細 ID。拒絕跨組織及一般師傅，個別 site_delete 權限不代表敏感資料預覽授權。只回傳數量與路徑，不回傳其他公司資料或 Storage 路徑。新增隔離 SQL 回歸測試，CI 待驗。
+限制：這不是完整刪除計畫；複合 FK、超過三層、其他 schema、非精確 href、已解除工地 ID 的歷史、共用款項/薪資、Storage 實體及法定留存仍待核對。未接入舊刪除 UI，未實作刪除交易或重新開放舊 purge RPC。現有刪除行為尚不符合 Owner 新規則，仍阻擋發布。未修改正式資料或設定。

@@ -73,7 +73,7 @@
 1. **程式整合**：完成其餘 38 個差異檔的功能語意核對，保留 V1.1 的 Online-only、封閉帳號、收款關聯、薪資快照及 PR #120 必要的報價／請款／LINE 行為。每次提交讀回變更檔案並查三套 CI。
 2. **正式唯讀預檢**：確認正式 schema 與候選 SQL 前置條件、22 筆 ledger 的版本和物件內容，檢查既有資料是否違反新增唯一鍵／FK。Owner 於 2026-12-08 回報公開註冊已關閉；目前 Dashboard 仍顯示登入頁，尚無可獨立讀取的設定證據，匿名登入也未獨立核對。候選 `complete_signup` 封鎖與管理員開通流程仍待正式驗收。Owner 已表明不新增備份；須記錄沒有還原點的風險，逐筆審核 migration 對正式資料與 Storage 的影響及前向修復方案。若有可能破壞歷史資料或無法安全修復，停止 schema 發布。
 3. **授權角色驗收**：管理員、主管、師傅、停用帳號、跨組織、未登入；工地 → 報價、收支待處理、薪資發放、照片與 LINE。於手機及桌面核對淺色對比、強光、PWA 更新和斷線後不續送。不得在正式庫製造陌生測試帳號或破壞業務資料。
-4. **資料庫發布**：門檻成立後，按上述 32 筆候選版本逐一套用**仍未套用**且已確認相容的 migration；每筆檢查 schema/權限/資料完整性，失敗即停止。禁止重播 PR #120 或 77 筆歷史 migration、reset 正式庫、刪除歷史資料。
+4. **資料庫發布**：門檻成立後，按上述候選版本（含下方第 33 筆）逐一套用**仍未套用**且已確認相容的 migration；每筆檢查 schema/權限/資料完整性，失敗即停止。禁止重播 PR #120 或 77 筆歷史 migration、reset 正式庫、刪除歷史資料。
 5. **應用發布**：先驗證並部署必要 Edge Function（含 `line-webhook` 與管理員開通帳號功能；不重部署 `line-push`），再以 Production 環境建置 V1.1 網站，核對正式別名、版本 SHA、登入／業務讀寫及回退路徑。Vercel 回退無法撤銷 DB migration；資料庫須預先準備前向修復方案；目前不能假定存在既有還原點。
 
 目前決策：**尚未達正式發布門檻**。本查核不變更正式資料、Auth 設定、LINE 或 Vercel 正式別名。
@@ -87,3 +87,8 @@
 ## Owner 最新刪除政策與第 115 筆
 
 新增 [建立／刪除矩陣](./V11_delete_matrix.md)，取代先前有歷史資料一律禁止刪除的業務規則。工地完整清除仍是發布阻礙；不得重新開放舊 purge RPC 或擅自清除正式資料。第 114 筆 Build #319、LINE #159 成功，DB #229 失敗於既有同工地已歸屬照片首次附用測試。本筆在尚未部署的候選 migration 保留同工地已歸屬照片首次附用、刪除意圖優先及拒絕重複附用，新增回歸。待辦中心補既有個人通知刪除入口與連線、錯誤、提交防護。候選數維持 32；最新 CI 待驗。
+
+## 第 116 筆：工地關聯唯讀預覽
+第 115 筆 Build #320、Database #230、LINE #160 全數通過。正式 catalog 唯讀確認 16 個直接 FK：attendance、attendance_corrections、cash_receipt_reports、construction_reports、daily_logs、employee_advances、expense_reports、location_checkins、photo_uploads、purchases、quotations、repair_cases、salary_entries、site_defects、site_members、temporary_locations。另確認 quotations 下報價版本、細項、追加減、成本、請款節點/文件、付款/預收及收款；付款分配、預收應用、附件與薪資更正有間接 FK。正式 catalog 與候選 CI schema 不完全相同。
+新增第 33 筆候選 migration `20261208120000_v11_site_purge_inventory.sql`：管理員及同等權限可查唯讀 FK 路徑及各路徑筆數（public 單欄 FK 最多三層，防循環，不可加總）、精確工地 href 待辦/通知及薪資快照內的明細 ID。拒絕跨組織及一般師傅，個別 site_delete 權限不代表敏感資料預覽授權。只回傳數量與路徑，不回傳其他公司資料或 Storage 路徑。新增隔離 SQL 回歸測試，CI 待驗。
+限制：這不是完整刪除計畫；複合 FK、超過三層、其他 schema、非精確 href、已解除工地 ID 的歷史、共用款項/薪資、Storage 實體及法定留存仍待核對。未接入舊刪除 UI，未實作刪除交易或重新開放舊 purge RPC。現有刪除行為尚不符合 Owner 新規則，仍阻擋發布。未修改正式資料或設定。
