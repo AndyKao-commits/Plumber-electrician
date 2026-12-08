@@ -58,4 +58,20 @@ describe('confirmed construction report deletion', () => {
     await expect(supabaseRepos.deleteConstructionReportConfirmed(id, preview, () => {})).rejects.toThrow(/重新確認/)
     expect(db.rpc).toHaveBeenCalledTimes(1)
   })
+  it('uses the combined endpoint only for explicit photo deletion', async () => {
+    db.rpc.mockResolvedValue({ data: preview, error: null })
+    await expect(supabaseRepos.deleteConstructionReportConfirmed(id, preview, () => {}, true)).resolves.toBeUndefined()
+    expect(db.rpc).toHaveBeenCalledWith('delete_construction_report_with_photo_confirmed', { p_report_id: id, p_preview: preview })
+    expect(db.storageFrom).not.toHaveBeenCalled()
+  })
+  it('rejects combined deletion without an attached photo before dispatch', async () => {
+    await expect(supabaseRepos.deleteConstructionReportConfirmed(id, { ...preview, photoUploadId: null, photoPreserved: false }, () => {}, true)).rejects.toThrow(/沒有可清除/)
+    expect(db.rpc).not.toHaveBeenCalled()
+  })
+  it('never falls back to report-only deletion when combined endpoint refuses', async () => {
+    db.rpc.mockResolvedValue({ data: null, error: { message: '照片為共用' } })
+    await expect(supabaseRepos.deleteConstructionReportConfirmed(id, preview, () => {}, true)).rejects.toThrow(/共用/)
+    expect(db.rpc).toHaveBeenCalledTimes(1)
+    expect(db.storageFrom).not.toHaveBeenCalled()
+  })
 })
