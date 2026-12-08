@@ -170,6 +170,16 @@ import { AppError, toUserMessage } from '@/lib/errors'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
 
+export type LocationCheckinDeletePreview = {
+  id: string
+  userId: string
+  attendanceId: string | null
+  siteId: string | null
+  recordedAt: string
+  source: string
+  revision: string
+}
+
 export type ConstructionReportDeletePreview = {
   id: string
   siteId: string
@@ -4244,6 +4254,34 @@ export const supabaseRepos = {
     }
 
     return (data ?? []).map((row) => mapLocationCheckin(row, siteNames))
+  },
+
+  async getLocationCheckinDeletePreview(locationId: string, assertConnected: () => void): Promise<LocationCheckinDeletePreview> {
+    const id = requireUuid(locationId, '施工地點')
+    assertConnected()
+    const { data, error } = await sb().rpc('get_location_checkin_delete_preview', { p_location_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法確認地點刪除範圍'))
+    const preview = data as LocationCheckinDeletePreview | null
+    if (!preview || preview.id !== id || typeof preview.userId !== 'string' || !isUuid(preview.userId)
+      || (preview.attendanceId !== null && (typeof preview.attendanceId !== 'string' || !isUuid(preview.attendanceId)))
+      || (preview.siteId !== null && (typeof preview.siteId !== 'string' || !isUuid(preview.siteId)))
+      || typeof preview.recordedAt !== 'string' || !Number.isFinite(Date.parse(preview.recordedAt))
+      || typeof preview.source !== 'string' || !preview.source
+      || typeof preview.revision !== 'string' || !/^[0-9a-f]{32}$/.test(preview.revision)) {
+      throw new AppError('地點刪除範圍未確認，請重新整理')
+    }
+    return preview
+  },
+
+  async deleteLocationCheckinConfirmed(locationId: string, preview: LocationCheckinDeletePreview, assertConnected: () => void): Promise<void> {
+    const id = requireUuid(locationId, '施工地點')
+    if (preview.id !== id) throw new AppError('地點與確認資料不符')
+    assertConnected()
+    const { data, error } = await sb().rpc('delete_location_checkin_confirmed', { p_location_id: id, p_preview: preview })
+    if (error) throw new AppError(toUserMessage(error, '無法刪除地點紀錄'))
+    if (!data || data.id !== id || data.revision !== preview.revision) {
+      throw new AppError('地點刪除結果未確認，請重新整理後人工核對')
+    }
   },
 
   async createLocationCheckin(
