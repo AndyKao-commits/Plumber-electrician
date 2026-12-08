@@ -135,6 +135,8 @@ export function ExpensesPage() {
     setFilterStatus(filter.status)
     setFilterSiteId(filter.siteId)
     setDetailsOpen(true)
+    const id = window.setTimeout(() => document.getElementById('ledger-detail')?.scrollIntoView({ block: 'start' }), 60)
+    return () => window.clearTimeout(id)
   }, [pendingType])
   useEffect(() => {
     if (focus !== 'expense' && focus !== 'receipt') return
