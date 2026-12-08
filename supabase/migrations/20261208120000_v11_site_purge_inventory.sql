@@ -1217,3 +1217,61 @@ end $empty_delete$;
 revoke all on function public.delete_empty_site_confirmed(uuid,text,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.delete_empty_site_confirmed(uuid,text,jsonb) to authenticated;
 notify pgrst,'reload schema';
+
+-- Temporary location and its own field-finance records form one deletion scope.
+create or replace function public.get_temporary_location_delete_preview(p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $temp$
+declare z public.temporary_locations%rowtype; v_rows jsonb; v_org uuid:=public.current_user_org_id();
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '無權刪除暫存地點' using errcode='42501'; end if;
+ select * into z from public.temporary_locations where id=p_id and organization_id=v_org;
+ if not found then raise exception '找不到暫存地點' using errcode='42501'; end if;
+ with rows as (
+ select 'expense' as kind,id,to_jsonb(e) as payload from public.expense_reports e where temporary_location_id=p_id
+ union all select 'receipt',id,to_jsonb(r) from public.cash_receipt_reports r where temporary_location_id=p_id
+ union all select 'advance',id,to_jsonb(a) from public.employee_advances a where temporary_location_id=p_id
+ )
+ select coalesce(jsonb_agg(to_jsonb(rows) order by kind,id),'[]'::jsonb) into v_rows from rows;
+ return jsonb_build_object('id',z.id,'name',z.name,'expenseCount',(select count(*) from public.expense_reports where temporary_location_id=p_id),
+ 'receiptCount',(select count(*) from public.cash_receipt_reports where temporary_location_id=p_id),
+ 'advanceCount',(select count(*) from public.employee_advances where temporary_location_id=p_id),
+ 'revision',md5(to_jsonb(z)::text||v_rows::text));
+end $temp$;
+create or replace function public.delete_temporary_location_confirmed(p_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $temp$
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); v_current jsonb; e uuid[]; r uuid[]; a uuid[];
+begin
+ if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '無權刪除暫存地點' using errcode='42501'; end if;
+ lock table public.expense_reports,public.cash_receipt_reports,public.employee_advances,public.receipt_payment_links,public.temporary_locations in share row exclusive mode nowait;
+ perform 1 from public.temporary_locations where id=p_id and organization_id=v_org for update;
+ if not found then raise exception '找不到暫存地點' using errcode='42501'; end if;
+ v_current:=public.get_temporary_location_delete_preview(p_id);
+ if p_preview is distinct from v_current then raise exception '暫存地點關聯已變更，請重新確認'; end if;
+ select coalesce(array_agg(id),array[]::uuid[]) into e from public.expense_reports where temporary_location_id=p_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into r from public.cash_receipt_reports where temporary_location_id=p_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into a from public.employee_advances where temporary_location_id=p_id;
+ if exists(select 1 from public.expense_reports where id=any(e) and (organization_id is distinct from v_org or site_id is not null))
+ or exists(select 1 from public.cash_receipt_reports where id=any(r) and (organization_id is distinct from v_org or site_id is not null or quotation_id is not null))
+ or exists(select 1 from public.employee_advances where id=any(a) and (organization_id is distinct from v_org or site_id is not null))
+ or exists(select 1 from public.employee_advances x where (x.expense_report_id=any(e) and not x.id=any(a)) or (x.id=any(a) and x.expense_report_id is not null and not x.expense_report_id=any(e)))
+ or exists(select 1 from public.receipt_payment_links where receipt_id=any(r))
+ then raise exception '存在其他案件或帳務共用關聯，未執行刪除'; end if;
+ -- Attachments require the existing Storage cleanup protocol, not SQL object deletion.
+ if exists(select 1 from public.expense_reports where id=any(e) and nullif(receipt_photo_path,'') is not null)
+ or exists(select 1 from public.cash_receipt_reports where id=any(r) and nullif(proof_photo_path,'') is not null)
+ or exists(select 1 from public.employee_advances where id=any(a) and nullif(receipt_photo_path,'') is not null)
+ then raise exception '此地點含附件，須使用完整附件清除流程'; end if;
+ delete from public.employee_advances where id=any(a) and organization_id=v_org;
+ delete from public.expense_reports where id=any(e) and organization_id=v_org;
+ delete from public.cash_receipt_reports where id=any(r) and organization_id=v_org;
+ delete from public.temporary_locations where id=p_id and organization_id=v_org;
+ if not found then raise exception '暫存地點刪除未確認'; end if;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_org,'temporary_location.delete',v_actor,name,'temporary_location',p_id::text,(v_current||jsonb_build_object('expenseIds',e,'receiptIds',r,'advanceIds',a))::text,'ok' from public.profiles where id=v_actor and organization_id=v_org;
+ if not found then raise exception '暫存地點刪除稽核失敗'; end if;
+ return v_current;
+end $temp$;
+revoke all on function public.get_temporary_location_delete_preview(uuid),public.delete_temporary_location_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.get_temporary_location_delete_preview(uuid),public.delete_temporary_location_confirmed(uuid,jsonb) to authenticated;
+create policy v11_temporary_location_no_direct_delete on public.temporary_locations as restrictive for delete to authenticated using(false);
+notify pgrst,'reload schema';
