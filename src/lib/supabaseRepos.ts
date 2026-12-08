@@ -4588,7 +4588,9 @@ export const supabaseRepos = {
     siteId: string
     body?: string
     photoUploadId?: string | null
+    assertConnected?: () => void
   }): Promise<ConstructionReport> {
+    input.assertConnected?.()
     const me = await this.getCurrentUser()
     if (!me) throw new AppError('尚未登入')
 
@@ -4598,6 +4600,8 @@ export const supabaseRepos = {
       throw new AppError('請填寫文字或附上照片')
     }
 
+    // The database links the pending photo in the same transaction as this insert.
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('construction_reports')
       .insert({
@@ -4610,14 +4614,6 @@ export const supabaseRepos = {
       .select('id, organization_id, site_id, author_id, body, photo_upload_id, created_at')
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法建立施工回報'))
-
-    if (photoUploadId) {
-      await sb()
-        .from('photo_uploads')
-        .update({ site_id: requireUuid(input.siteId, '工地'), status: 'linked' })
-        .eq('id', photoUploadId)
-        .eq('status', 'pending')
-    }
 
     return {
       id: String(data.id),

@@ -57,6 +57,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_remaining_erp_read_only.sql
       - name: Billing lifecycle authorization and atomic history
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_billing_lifecycle.sql
+      - name: Atomic construction report and photo association
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_construction_report_atomic.sql
       - name: Concurrent receipt confirmations
         run: bash supabase/tests/v11_receipt_concurrency.sh
       - name: Concurrent field receipt and Payment ID linking

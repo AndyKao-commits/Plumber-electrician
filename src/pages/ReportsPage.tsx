@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { useAttendance } from '@/hooks/useAttendance'
@@ -22,24 +22,28 @@ export function ReportsPage() {
     siteId || undefined,
   )
 
+  const submitting = useRef(false)
   const pendingPhotos = useMemo(
-    () => photos.filter((p) => p.status === 'pending'),
-    [photos],
+    () => photos.filter((p) => p.status === 'pending' && (!p.siteId || p.siteId === siteId)),
+    [photos, siteId],
   )
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
-    if (!siteId) return
+    if (!siteId || submitting.current) return
+    submitting.current = true
     try {
       await createReport({
-      siteId,
-      body,
-      photoUploadId: photoId || null,
-    })
-    setBody('')
-    setPhotoId('')
+        siteId,
+        body,
+        photoUploadId: photoId || null,
+      })
+      setBody('')
+      setPhotoId('')
     } catch {
       // Mutation error is shown below; keep form values on failure.
+    } finally {
+      submitting.current = false
     }
   }
 
@@ -67,7 +71,11 @@ export function ReportsPage() {
             <select
               id="report-site"
               value={siteId}
-              onChange={(e) => setSiteId(e.target.value)}
+              onChange={(e) => {
+                setSiteId(e.target.value)
+                setPhotoId('')
+              }}
+              disabled={isCreating}
               required
             >
               <option value="">選擇工地…</option>
@@ -93,6 +101,7 @@ export function ReportsPage() {
             <select
               id="report-photo"
               value={photoId}
+              disabled={isCreating}
               onChange={(e) => setPhotoId(e.target.value)}
             >
               <option value="">不附照片</option>

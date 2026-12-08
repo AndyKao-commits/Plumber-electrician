@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { isBrowserOnline } from '@/lib/connectivity'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export const reportKeys = {
@@ -26,8 +26,9 @@ export function useReports(siteId?: string) {
       body?: string
       photoUploadId?: string | null
     }) => {
-      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再送出回報')
-      const report = await supabaseRepos.createConstructionReport(input)
+      const report = await runOnlineOperation(assertConnected =>
+        supabaseRepos.createConstructionReport({ ...input, assertConnected }),
+      )
       return { queued: false as const, report }
     },
     onSuccess: () => {
