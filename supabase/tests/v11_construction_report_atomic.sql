@@ -49,4 +49,62 @@ begin
  if (select count(*) from public.construction_reports where organization_id=public.current_user_org_id())<>3 then raise exception 'invalid report persisted'; end if;
 end $test$;
 reset role;
+-- Independent report record deletion must not touch photo metadata or other tenants.
+select set_config('request.jwt.claim.sub','',true);
+insert into public.profiles(id,organization_id,name,role,access_template) values
+ ('b2180000-0000-4000-8000-000000000003','a2180000-0000-4000-8000-000000000001','CI manager','employee','owner'),
+ ('b2180000-0000-4000-8000-000000000004','a2180000-0000-4000-8000-000000000002','CI outsider manager','employee','owner');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2180000-0000-4000-8000-000000000001',true);
+do $delete_test$
+begin
+ begin
+  perform public.get_construction_report_delete_preview('e2180000-0000-4000-8000-000000000001');
+  raise exception 'worker obtained report deletion preview';
+ exception when insufficient_privilege then null; end;
+ begin
+  perform public.delete_construction_report_confirmed('e2180000-0000-4000-8000-000000000001','{}'::jsonb);
+  raise exception 'worker deleted report';
+ exception when insufficient_privilege then null; end;
+end $delete_test$;
+select set_config('request.jwt.claim.sub','b2180000-0000-4000-8000-000000000004',true);
+do $delete_test$
+begin
+ begin
+  perform public.get_construction_report_delete_preview('e2180000-0000-4000-8000-000000000001');
+  raise exception 'cross-tenant preview accepted';
+ exception when insufficient_privilege then null; end;
+ begin
+  perform public.delete_construction_report_confirmed('e2180000-0000-4000-8000-000000000001','{}'::jsonb);
+  raise exception 'cross-tenant delete accepted';
+ exception when insufficient_privilege then null; end;
+end $delete_test$;
+select set_config('request.jwt.claim.sub','b2180000-0000-4000-8000-000000000003',true);
+do $delete_test$
+declare v_preview jsonb; v_text_id uuid;
+begin
+ v_preview:=public.get_construction_report_delete_preview('e2180000-0000-4000-8000-000000000001');
+ if v_preview->>'photoPreserved' is distinct from 'true' then raise exception 'photo preservation not disclosed'; end if;
+ begin
+  perform public.delete_construction_report_confirmed('e2180000-0000-4000-8000-000000000001',v_preview||'{"revision":"stale"}'::jsonb);
+  raise exception 'forged preview accepted';
+ exception when raise_exception then
+  if sqlerrm <> '回報已變更，請重新確認' then raise; end if;
+ end;
+ perform public.delete_construction_report_confirmed('e2180000-0000-4000-8000-000000000001',v_preview);
+ begin
+  perform public.delete_construction_report_confirmed('e2180000-0000-4000-8000-000000000001',v_preview);
+  raise exception 'duplicate report deletion accepted';
+ exception when insufficient_privilege then null; end;
+ select id into strict v_text_id from public.construction_reports where body='CI text only' and organization_id=public.current_user_org_id();
+ perform public.delete_construction_report_confirmed(v_text_id,public.get_construction_report_delete_preview(v_text_id));
+end $delete_test$;
+reset role;
+do $delete_test$
+begin
+ if exists(select 1 from public.construction_reports where id='e2180000-0000-4000-8000-000000000001' or body='CI text only') then raise exception 'report deletion not committed'; end if;
+ if not exists(select 1 from public.photo_uploads where id='d2180000-0000-4000-8000-000000000001' and status='linked') then raise exception 'attached photo lost'; end if;
+ if not exists(select 1 from public.construction_reports where photo_upload_id='d2180000-0000-4000-8000-000000000005') then raise exception 'unrelated report lost'; end if;
+ if (select count(*) from public.audit_logs where action='construction_report.delete' and organization_id='a2180000-0000-4000-8000-000000000001')<>2 then raise exception 'report deletion audit count incorrect'; end if;
+end $delete_test$;
 rollback;
