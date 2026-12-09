@@ -50,6 +50,12 @@ describe('salary repository write boundary (mocked Supabase transport)', () => {
     expect(db.insert).toHaveBeenCalledTimes(1)
   })
 
+  it('does not recreate a deliberately deleted attendance daily wage after a stale read', async () => {
+    db.single.mockResolvedValue({ data: null, error: { code: '23505', message: '此日期日薪已由管理員刪除（deleted_daily_wage_dates_pkey）' } })
+    await expect(supabaseRepos.createSalaryEntry(actor, daily)).rejects.toBeInstanceOf(DailyWageAlreadyExistsError)
+    expect(db.insert).toHaveBeenCalledTimes(1)
+  })
+
   it('propagates unrelated duplicate conflicts without another insert', async () => {
     db.single.mockResolvedValue({ data: null, error: { code: '23505', message: 'duplicate key violates unique constraint "salary_entries_pkey"' } })
     await expect(supabaseRepos.createSalaryEntry(actor, daily)).rejects.toThrow('資料重複')
