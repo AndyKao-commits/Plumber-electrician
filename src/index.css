@@ -1243,3 +1243,42 @@ button {
   .fade-up, .pulse-dot { animation: none; }
   .btn, .site-link, .shortcut-tile { transition: none; }
 }
+
+/* Cash ledger: approved PDF layout, existing business actions unchanged. */
+.finance-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.finance-actions .btn {
+  min-width: 0;
+  padding-inline: 8px;
+}
+.finance-pending.has-pending {
+  border: 2px solid var(--status-pending-line);
+}
+.finance-pending-count {
+  margin: 0;
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.finance-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.finance-summary > div { min-width: 0; }
+.finance-summary p { margin: 0; color: var(--color-ink-muted); }
+.finance-summary h3 {
+  margin: 4px 0 0;
+  font-size: clamp(1rem, 3.8vw, 1.4rem);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.finance-details-toggle {
+  cursor: pointer;
+  min-height: 44px;
+  line-height: 44px;
+  font-weight: 700;
+  color: var(--color-primary);
+}
