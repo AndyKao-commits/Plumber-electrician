@@ -1282,3 +1282,45 @@ button {
   font-weight: 700;
   color: var(--color-primary);
 }
+
+/* Correction history: compact, accessible disclosure and filters. */
+.correction-list-tabs,
+.correction-list-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.correction-list-tabs .btn {
+  min-width: 0;
+  padding: 8px 4px;
+  letter-spacing: 0;
+  font-size: 0.875rem;
+}
+.correction-list-tabs .btn span { display: block; font-variant-numeric: tabular-nums; }
+.correction-list-filters { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.correction-list-item {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.correction-list-summary {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.correction-list-summary > div { flex: 1; overflow-wrap: anywhere; }
+.correction-list-summary .badge { flex-shrink: 0; }
+.correction-list-summary:focus-visible { outline: 2px solid var(--color-link); outline-offset: -3px; }
+.correction-list-detail { border-top: 1px solid var(--line); padding: 12px; gap: 8px; }
+.correction-list-detail p { margin: 0; overflow-wrap: anywhere; }

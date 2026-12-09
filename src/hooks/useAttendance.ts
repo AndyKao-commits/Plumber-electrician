@@ -307,6 +307,8 @@ export function useAttendance(userId: string | undefined) {
     openShift: openQuery.data ?? null,
     history: historyQuery.data ?? [],
     corrections: correctionsQuery.data ?? [],
+    isLoadingCorrections: correctionsQuery.isLoading,
+    correctionsError: correctionsQuery.error,
     pendingCorrections: pendingCorrectionsQuery.data ?? [],
     canApproveCorrections,
     isLoading: openQuery.isLoading,
