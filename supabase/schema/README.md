@@ -23,7 +23,13 @@
 | 06_payroll.sql | 已擷取 5 張表的結構、約束、索引、RLS 政策及觸發器 |
 | 07_notifications.sql | 已擷取 3 張表的結構、約束、索引、RLS 政策及觸發器 |
 | 08_line.sql | 已擷取 3 張表的結構、約束、索引、RLS 政策及觸發器 |
-| 09_security.sql | 待擷取：函式完整定義、ACL、跨 schema 政策、依賴與建立順序 |
+| 09_private.sql | 已擷取 6 張 private 交易輔助表 |
+| 09_types_storage.sql | 已擷取 12 個 Enum、8 條 Storage RLS 政策 |
+| 10–14_routines_*.sql | 已擷取 151 個函式／程序完整定義（18 private、133 public） |
+| routine_inventory.json | 函式簽章、所有權、ACL、長度與來源 MD5 |
+| security_inventory.json | 53 張表及欄位 ACL、schema ACL、預設 ACL、擴充功能及 Storage 政策 |
+| platform_inventory.json | Storage bucket 設定、跨 schema app 觸發器、publication 與排程中繼資料、舊型別依賴清查 |
+| 建立順序與等價驗證 | 待完成：由隔離 CI 驗證獨立安裝、授權及功能一致性 |
 
 基準點：2026-12-09，正式 Migration 20261209202600_v11_retire_sync_and_push_outbox。
 
@@ -33,4 +39,17 @@
 
 ## 第二階段核對
 
-8 個分類檔案已包含全部 47 張 public 資料表，沒有重複。共 2096 行、297 條約束、127 條 public 表政策及 90 個表觸發器。跨 schema 政策、完整函式、ACL、所有權及建立順序仍待擷取及驗證。此為現行結構參考，尚不可當作可執行的 baseline。
+8 個分類檔案已包含全部 47 張 public 資料表，沒有重複。共 2096 行、297 條約束、127 條 public 表政策及 90 個表觸發器。跨 schema 政策、完整函式及 ACL 已接續擷取；建立順序、ACL 還原及等價性仍待驗證。此為現行結構參考，尚不可當作可執行的 baseline。
+
+## 第三階段核對
+
+共 151 個完整函式定義，來源簽章與 MD5 清單逐一配對；5 個函式 SQL 共 5,429 行。所有 47 張 public 表與 6 張 private 輔助表皆已分類擷取。現有 Storage bucket site-photos 為私有，大小上限及允許 MIME 類型已記錄；保留每日台北時間午夜自動下班排程。排程只記錄中繼資料，不擷取可能帶有憑證的命令。
+
+另外發現舊 ERP 型別 purchase_mode、purchase_status、emergency_limit_event_type 在目前檢查範圍內均無欄位使用、外部型別依賴或函式文字引用。仍須查核程式碼及完整依賴；若確認可移除，以獨立 Migration 處理，不能從參考檔案直接刪掉並宣稱已清除正式資料庫。
+
+## 下一階段：等價驗證
+
+1. 補齊型別 ACL、必要物件屬性及資料庫物件依賴；確認完整參考檔與現行資料庫一致。
+2. 建立僅限既有隔離 CI 的安裝順序及授權還原腳本：型別、表、主鍵與唯一約束、函式、外鍵、索引、觸發器、政策、ACL、Storage 配置及排程。
+3. 對照歷史 Migration 在隔離 CI 的最終結果，執行完整結構及權限比較，再以現行基準獨立初始化、執行既有業務回歸。不得在正式環境重播歷史或初始化。
+4. 未通過前，分類檔維持參考用途，不納入自動 Migration；保留既有正式部署方式。
