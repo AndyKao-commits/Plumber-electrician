@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { understandWorkText, type ManagedSemanticRule, type SemanticResult } from '@/domain/nlpEngine'
+import { beginSemanticDraft, continueSemanticDraft, type SemanticDraft } from '@/domain/nlpConversation'
+// from '@/domain/nlpEngine'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
 
@@ -25,6 +27,9 @@ export function NlpTestPage() {
   const { user } = useUser()
   const [input, setInput] = useState('')
   const [result, setResult] = useState<SemanticResult | null>(null)
+  const [draft, setDraft] = useState<SemanticDraft | null>(null)
+  const [followup, setFollowup] = useState('')
+  const [draftNotice, setDraftNotice] = useState('')
   const [rules, setRules] = useState<ManagedSemanticRule[]>([])
   const [ruleError, setRuleError] = useState(false)
   const [rulesLoading, setRulesLoading] = useState(true)
@@ -60,12 +65,25 @@ export function NlpTestPage() {
           value={input}
           maxLength={500}
           rows={4}
-          onChange={event => { setInput(event.target.value); setResult(null) }}
+          onChange={event => { setInput(event.target.value); setResult(null); setDraft(null); setDraftNotice('') }}
           placeholder="例如：今天錦州街買水管花了八百塊，我先墊的"
           style={{ width: '100%', minHeight: 100 }}
         />
-        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading || ruleError} onClick={() => setResult(understandWorkText(input, new Date(), rules))}>測試判斷</button>
+        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading || ruleError} onClick={() => { const now = new Date(); const next = understandWorkText(input, now, rules); setResult(next); setDraft(next.actions.length === 1 && next.actions[0].missing.length ? beginSemanticDraft(next.actions[0], now) : null); setDraftNotice('') }}>測試判斷</button>
       </section>
+      {draft && <section className="panel stack">
+        <h2>多輪草稿測試</h2>
+        <p className="muted">草稿僅在此頁記憶體中；未查詢案件 ID，也不會執行業務操作。</p>
+        <label htmlFor="nlp-followup">補充資料、繼續或取消</label>
+        <input id="nlp-followup" maxLength={500} value={followup} onChange={event => setFollowup(event.target.value)} style={{ minHeight: 48 }} />
+        <button type="button" disabled={!followup.trim()} onClick={() => {
+          const turn = continueSemanticDraft(draft, followup, new Date(), rules)
+          setDraft(turn.draft); setDraftNotice(turn.message); setFollowup('')
+        }} style={{ minHeight: 48 }}>測試下一輪</button>
+        <p>已擷取：{JSON.stringify(draft.action.slots)}</p>
+        <p>仍需確認：{draft.action.missing.map(key => SLOT_LABELS[key] ?? key).join('、') || '待後端驗證'}</p>
+      </section>}
+      {draftNotice && <p role="status">{draftNotice}</p>}
       {result && (
         <section className="panel stack" aria-live="polite">
           <h2>判斷結果</h2>
