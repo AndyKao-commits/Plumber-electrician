@@ -97,7 +97,32 @@ insert into public.quotations(id,organization_id,project_id,title,tax_mode,workf
 values('d1930000-0000-4000-8000-000000000002',public.current_user_org_id(),'c1930000-0000-4000-8000-000000000001','CI unrelated quote','zero','editing','CI-UNRELATED',auth.uid());
 insert into public.cash_receipt_reports(id,organization_id,site_id,quotation_id,amount,status,reported_by,reported_by_name)
 values('a1950000-0000-4000-8000-000000000002',public.current_user_org_id(),'c1930000-0000-4000-8000-000000000001','d1930000-0000-4000-8000-000000000001',150,'confirmed',auth.uid(),'CI boss');
+insert into public.quotation_versions(id,organization_id,quotation_id,version_no,quote_number,snapshot,exported_by) values
+ ('e1950000-0000-4000-8000-000000000001',public.current_user_org_id(),'d1930000-0000-4000-8000-000000000001',1,'CI-BILLING-LIFE','{"original":100}'::jsonb,auth.uid()),
+ ('e1950000-0000-4000-8000-000000000002',public.current_user_org_id(),'d1930000-0000-4000-8000-000000000001',2,'CI-BILLING-LIFE','{"original":200}'::jsonb,auth.uid());
 set local role authenticated;
+do $version_delete$
+declare v uuid:='e1950000-0000-4000-8000-000000000001'; keep uuid:='e1950000-0000-4000-8000-000000000002'; q uuid:='d1930000-0000-4000-8000-000000000001'; p jsonb; original_quote jsonb; original_version jsonb; i int;
+begin
+ select to_jsonb(t) into original_quote from public.quotations t where id=q;
+ select to_jsonb(t) into original_version from public.quotation_versions t where id=keep;
+ p:=public.get_quote_version_delete_preview(v);
+ if p->>'version' is distinct from '1' or p->>'quotationId' is distinct from q::text then raise exception 'wrong quote version preview'; end if;
+ for i in 2..5 loop
+  if i=3 then continue; end if;
+  perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-00000000000'||i,true);
+  begin perform public.delete_quote_version_confirmed(v,p); raise exception 'unauthorized version deletion'; exception when insufficient_privilege then null; end;
+ end loop;
+ perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000003',true);
+ begin perform public.delete_quote_version_confirmed(v,p||'{"version":2}'); raise exception 'altered version preview accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ perform public.delete_quote_version_confirmed(v,p);
+ if exists(select 1 from public.quotation_versions where id=v)
+ or (select to_jsonb(t) from public.quotation_versions t where id=keep) is distinct from original_version
+ or (select to_jsonb(t) from public.quotations t where id=q) is distinct from original_quote
+ then raise exception 'independent version deletion scope incorrect'; end if;
+ begin perform public.delete_quote_version_confirmed(v,p); raise exception 'duplicate version deletion accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000001',true);
+end $version_delete$;
 do $permanent_billing$
 declare q uuid:='d1930000-0000-4000-8000-000000000001'; d uuid:='f1930000-0000-4000-8000-000000000003'; m uuid:='e1930000-0000-4000-8000-000000000004'; p jsonb; i int; rid uuid:='a1950000-0000-4000-8000-000000000002'; linked uuid;
 begin
@@ -130,6 +155,7 @@ begin
  if not (p->'receiptIds' @> jsonb_build_array(rid)) or not (p->'paymentIds' @> jsonb_build_array(linked)) then raise exception 'quote preview missing receipt'; end if;
  perform public.delete_quote_confirmed(q,p);
  if exists(select 1 from public.quotations where id=q)
+ or exists(select 1 from public.quotation_versions where quotation_id=q)
  or exists(select 1 from public.customer_payments where id=linked)
  or exists(select 1 from public.receipt_payment_links where receipt_id=rid)
  or not exists(select 1 from public.cash_receipt_reports where id=rid and quotation_id is null and amount=150 and status='confirmed')
