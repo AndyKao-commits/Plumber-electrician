@@ -15,6 +15,7 @@ import {
   summarizeDayShifts,
 } from '@/domain/attendanceTimeline'
 import { selectOpenSites } from '@/domain/siteStatus'
+import { AttendanceDeleteButton } from '@/components/AttendanceDeleteButton'
 import { LocationDeleteButton } from '@/components/LocationDeleteButton'
 import { useAttendance } from '@/hooks/useAttendance'
 import { useSites } from '@/hooks/useSites'
@@ -652,6 +653,7 @@ export function AttendancePage() {
                     >
                       申請更正
                     </button>
+                    <AttendanceDeleteButton attendanceId={seg.id} />
                   </div>
                 ))}
 
