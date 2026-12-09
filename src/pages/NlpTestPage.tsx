@@ -1,0 +1,66 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { isBossLike } from '@/domain/roleGroups'
+import { understandWorkText, type SemanticResult } from '@/domain/nlpEngine'
+import { useUser } from '@/hooks/useUser'
+
+const INTENT_LABELS: Record<string, string> = {
+  'attendance.clock_in': '上班',
+  'attendance.clock_out': '下班',
+  'expense.create': '新增支出',
+  'expense.advance': '新增代墊支出',
+  'receipt.create': '新增收款',
+  'todo.create': '新增待辦',
+  'todo.query': '查詢待辦',
+  'site.query': '查詢工程',
+  'quote.query': '查詢報價',
+}
+const SLOT_LABELS: Record<string, string> = {
+  amount: '金額', date: '日期', siteHint: '案件線索', siteId: '已驗證案件 ID',
+  item: '品項', task: '待辦內容',
+}
+
+export function NlpTestPage() {
+  const { user } = useUser()
+  const [input, setInput] = useState('')
+  const [result, setResult] = useState<SemanticResult | null>(null)
+  if (!isBossLike(user)) {
+    return <section className="panel stack" role="alert"><h1>權限不足</h1><p>此功能僅供管理者使用。</p><Link to="/more">返回更多</Link></section>
+  }
+  return (
+    <div className="stack fade-up">
+      <section className="panel stack">
+        <h1>語意測試</h1>
+        <p className="muted">第一階段測試功能。只在目前頁面判斷文字，不會保存語句或變更工程資料。</p>
+        <label htmlFor="nlp-text">輸入工作用語</label>
+        <textarea
+          id="nlp-text"
+          value={input}
+          maxLength={500}
+          rows={4}
+          onChange={event => { setInput(event.target.value); setResult(null) }}
+          placeholder="例如：今天錦州街買水管花了八百塊，我先墊的"
+          style={{ width: '100%', minHeight: 100 }}
+        />
+        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim()} onClick={() => setResult(understandWorkText(input))}>測試判斷</button>
+      </section>
+      {result && (
+        <section className="panel stack" aria-live="polite">
+          <h2>判斷結果</h2>
+          <p>{result.status === 'unknown' ? '目前無法辨識' : result.status === 'needs_clarification' ? '需要補充或確認資料' : '已辨識，尚未執行'}</p>
+          {result.reason && <p>{result.reason}</p>}
+          {result.actions.map((action, index) => (
+            <div key={index} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
+              <strong>{INTENT_LABELS[action.intent] ?? action.intent}</strong>
+              <p>命中詞：{action.matchedRules.join('、')} · 規則分數：{action.score}（不是正確機率）</p>
+              {Object.entries(action.slots).map(([key, value]) => <p key={key}>{SLOT_LABELS[key] ?? key}：{value}</p>)}
+              {action.missing.length > 0 && <p>尚需確認：{action.missing.map(key => SLOT_LABELS[key] ?? key).join('、')}</p>}
+              {action.ambiguities.map((value, n) => <p key={n} role="alert">{value}</p>)}
+              <p className="muted">預計功能：{action.intent}；此頁不會執行操作。</p>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  )
+}
