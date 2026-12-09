@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { AttendanceDeleteButton } from '@/components/AttendanceDeleteButton'
 import { LocationDeleteButton } from '@/components/LocationDeleteButton'
 import { locationPlaceLabel } from '@/domain/attendanceTimeline'
 import { isBossLike } from '@/domain/roleGroups'
@@ -13,11 +14,27 @@ export function TeamPage() {
   const { user, isFormalMode } = useUser()
   const canManageLocations = isFormalMode && isBossLike(user)
   const [selectedUserId, setSelectedUserId] = useState('')
-  const day = taipeiDateString()
+  const [day, setDay] = useState(taipeiDateString)
+  const directory = useQuery({
+    queryKey: ['user','directory','attendance-management',user?.organizationId],
+    enabled: Boolean(canManageLocations && user),
+    queryFn: () => user ? supabaseRepos.listOrgProfiles(user) : Promise.resolve([]),
+  })
   const locationQuery = useQuery({
     queryKey: ['attendance-timeline', selectedUserId, day, 'team'],
-    enabled: canManageLocations && Boolean(selectedUserId),
+    enabled: canManageLocations && Boolean(selectedUserId && day),
     queryFn: () => supabaseRepos.listLocationCheckins({ userId: selectedUserId, day }),
+  })
+  const attendanceQuery = useQuery({
+    queryKey: ['attendance','management',selectedUserId,day],
+    enabled: Boolean(canManageLocations && user && selectedUserId && day),
+    queryFn: async () => {
+      if (!user) return []
+      const records = await supabaseRepos.listAttendanceForMonth(user, {
+        userId: selectedUserId, year: Number(day.slice(0,4)), month: Number(day.slice(5,7)),
+      })
+      return records.filter(record => taipeiDateString(record.clockInAt) === day)
+    },
   })
 
   return (
@@ -28,6 +45,36 @@ export function TeamPage() {
           今日出勤與最後位置。LINE 綁定請到「個人中心」。
         </p>
       </section>
+
+      {canManageLocations ? <section id="team-attendance-management" className="panel stack">
+        <strong>管理出勤與地點</strong>
+        <div className="field">
+          <label htmlFor="team-history-member">人員</label>
+          <select id="team-history-member" value={selectedUserId} onChange={e => setSelectedUserId(e.target.value)}>
+            <option value="">選擇人員</option>
+            {(directory.data ?? []).map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="team-history-date">日期</label>
+          <input id="team-history-date" type="date" value={day} onChange={e => setDay(e.target.value)} max={taipeiDateString()} />
+        </div>
+        {directory.error ? <p role="alert">無法載入人員，請重新整理。</p> : null}
+        {selectedUserId && day ? <>
+          <strong>班次</strong>
+          {attendanceQuery.isLoading ? <p className="muted">載入中…</p> : attendanceQuery.error ? <p role="alert">無法載入出勤，請重新整理。</p> :
+            attendanceQuery.data?.length ? attendanceQuery.data.map(record => <div key={record.id} className="site-link stack">
+              <span>{formatTaipei(record.clockInAt, 'HH:mm')} → {record.clockOutAt ? formatTaipei(record.clockOutAt, 'HH:mm') : '上班中'}</span>
+              <AttendanceDeleteButton attendanceId={record.id} />
+            </div>) : <p className="muted">當日無出勤紀錄</p>}
+          <strong>地點足跡</strong>
+          {locationQuery.isLoading ? <p className="muted">載入中…</p> : locationQuery.error ? <p role="alert">無法載入地點，請重新整理。</p> :
+            locationQuery.data?.length ? locationQuery.data.map(location => <div key={location.id} className="site-link stack">
+              <span>{formatTaipei(location.recordedAt, 'HH:mm')}　{locationPlaceLabel(location)}</span>
+              <LocationDeleteButton locationId={location.id} />
+            </div>) : <p className="muted">當日無地點紀錄</p>}
+        </> : null}
+      </section> : null}
 
       <section className="stack">
         {isLoading ? <div className="empty">載入中…</div> : null}
@@ -85,26 +132,11 @@ export function TeamPage() {
                 </p>
               </>
             )}
-            {canManageLocations ? (
-              <>
-                <button type="button" className="btn btn-ghost" onClick={() => setSelectedUserId(selectedUserId === member.userId ? '' : member.userId)}>
-                  {selectedUserId === member.userId ? '收起地點紀錄' : '管理今日地點紀錄'}
-                </button>
-                {selectedUserId === member.userId ? (
-                  <div className="stack">
-                    {locationQuery.isLoading ? <p className="muted">載入中…</p> : null}
-                    {locationQuery.error ? <p role="alert" className="error">無法載入地點紀錄，請重新整理。</p> : null}
-                    {!locationQuery.isLoading && !locationQuery.error && !locationQuery.data?.length ? <p className="muted">尚無地點紀錄</p> : null}
-                    {locationQuery.data?.map(location => (
-                      <div key={location.id} className="stack">
-                        <span>{formatTaipei(location.recordedAt, 'HH:mm')}　{locationPlaceLabel(location)}</span>
-                        <LocationDeleteButton locationId={location.id} />
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </>
-            ) : null}
+            {canManageLocations ? <button type="button" className="btn btn-ghost" onClick={() => {
+              setSelectedUserId(member.userId)
+              setDay(taipeiDateString())
+              document.getElementById('team-attendance-management')?.scrollIntoView({ block: 'start' })
+            }}>管理出勤與地點</button> : null}
           </div>
         ))}
       </section>
