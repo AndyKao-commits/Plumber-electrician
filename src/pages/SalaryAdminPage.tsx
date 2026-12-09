@@ -31,6 +31,7 @@ import {
   downloadReleasedSalaryZip,
 } from '@/lib/salarySlipExport'
 import { supabaseRepos } from '@/lib/supabaseRepos'
+import { supabase } from '@/lib/supabase'
 import { taipeiDateString } from '@/lib/time'
 
 export function SalaryAdminPage() {
@@ -710,6 +711,17 @@ function SalaryEntryCard(props: {
   onCorrect: (amount: number, reason: string) => void
 }) {
   const { entry: e, busy } = props
+  const [showCorrections, setShowCorrections] = useState(false)
+  const corrections = useQuery({
+    queryKey: ['salary', 'corrections', e.id],
+    enabled: showCorrections && isFormalMode(),
+    queryFn: async () => {
+      if (!supabase) throw new Error('尚未設定資料服務')
+      const { data, error } = await supabase.from('salary_entry_corrections').select('id,reason').eq('salary_entry_id', e.id).order('id')
+      if (error) throw new Error('無法載入更正紀錄')
+      return data ?? []
+    },
+  })
   const [correcting, setCorrecting] = useState(false)
   const [amt, setAmt] = useState(String(e.amount))
   const [reason, setReason] = useState('')
@@ -773,6 +785,16 @@ function SalaryEntryCard(props: {
         ) : null}
       </div>
       <SalaryDeleteButton kind="entry" recordId={e.id} disabled={busy} />
+      {isFormalMode() ? <button type="button" className="btn btn-ghost" onClick={() => setShowCorrections(v => !v)} aria-expanded={showCorrections}>
+        {showCorrections ? '收起更正紀錄' : '查看更正紀錄'}
+      </button> : null}
+      {showCorrections ? <div className="stack">
+        {corrections.isLoading ? <p className="muted">載入中…</p> : corrections.error ? <p role="alert">無法載入更正紀錄</p> :
+          corrections.data?.length ? corrections.data.map(row => <div key={row.id} className="site-link stack">
+            <span>{row.reason}</span>
+            <SalaryDeleteButton kind="correction" recordId={row.id} disabled={busy} />
+          </div>) : <p className="muted">尚無更正紀錄</p>}
+      </div> : null}
       {correcting ? (
         <div className="stack">
           <input
