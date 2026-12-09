@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { understandWorkText, type ManagedSemanticRule, type SemanticResult } from '@/domain/nlpEngine'
 import { beginSemanticDraft, continueSemanticDraft, type SemanticDraft } from '@/domain/nlpConversation'
-// from '@/domain/nlpEngine'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
 
