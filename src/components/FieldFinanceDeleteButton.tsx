@@ -36,17 +36,19 @@ export function FieldFinanceDeleteButton({ kind, recordId, disabled = false }: {
         if (!p || p.id !== id || p.kind !== kind || typeof p.description !== 'string' ||
           typeof p.amount !== 'number' || !Number.isFinite(p.amount) ||
           typeof p.revision !== 'string' || !/^[a-f0-9]{32}$/.test(p.revision) ||
-          !['expenseIds', 'advanceIds', 'receiptIds'].every(k => Array.isArray(p[k])) ||
-          !['attachmentCount', 'sharedAttachmentCount'].every(k => typeof p[k] === 'number' && Number.isSafeInteger(p[k]) && Number(p[k]) >= 0))
+          !['expenseIds', 'advanceIds', 'receiptIds', 'paymentIds'].every(k => Array.isArray(p[k])) ||
+          !['attachmentCount', 'sharedAttachmentCount', 'allocationCount', 'refundCount'].every(k => typeof p[k] === 'number' && Number.isSafeInteger(p[k]) && Number(p[k]) >= 0))
           throw new Error('刪除範圍未確認，請重新整理')
         const e = p.expenseIds as string[]
         const a = p.advanceIds as string[]
         const r = p.receiptIds as string[]
-        if (![...e, ...a, ...r].every(value => typeof value === 'string' && requireUuid(value, '帳務') === value) ||
+        const payments = p.paymentIds as string[]
+        if (![...e, ...a, ...r, ...payments].every(value => typeof value === 'string' && requireUuid(value, '帳務') === value) ||
             !({ expense: e, advance: a, receipt: r }[kind]).includes(id)) throw new Error('刪除關聯未確認')
+        const paymentImpact = payments.length > 0 ? '\n正式付款 ' + payments.length + ' 筆、請款分配 ' + p.allocationCount + ' 筆、退款紀錄 ' + p.refundCount + ' 筆將一併永久刪除。原報價、請款單及其他付款保留。' : ''
         assertConnected()
         if (!window.confirm('永久刪除' + labels[kind] + '「' + p.description + '」NT$' + p.amount.toLocaleString() +
-          '？\n支出 ' + e.length + ' 筆、收款 ' + r.length + ' 筆、代墊 ' + a.length + ' 筆。\n專屬附件 ' + p.attachmentCount +
+          '？\n支出 ' + e.length + ' 筆、收款 ' + r.length + ' 筆、代墊 ' + a.length + ' 筆。' + paymentImpact + '\n專屬附件 ' + p.attachmentCount +
           ' 個將清除；共用附件 ' + p.sharedAttachmentCount + ' 個保留。\n此操作不執行實際退款，且無法復原。')) return
         assertConnected()
         const result = await sb.rpc('delete_field_finance_confirmed', { p_kind: kind, p_id: id, p_preview: p })
