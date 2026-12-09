@@ -1,0 +1,738 @@
+{
+  "enums": [
+    {
+      "name": "attendance_status",
+      "schema": "public",
+      "values": [
+        "clocked_in",
+        "clocked_out"
+      ]
+    },
+    {
+      "name": "emergency_limit_event_type",
+      "schema": "public",
+      "values": [
+        "RESERVE",
+        "RELEASE",
+        "ADJUST"
+      ]
+    },
+    {
+      "name": "job_type",
+      "schema": "public",
+      "values": [
+        "project",
+        "repair",
+        "purchase",
+        "office",
+        "other"
+      ]
+    },
+    {
+      "name": "pay_type",
+      "schema": "public",
+      "values": [
+        "monthly",
+        "daily",
+        "hourly"
+      ]
+    },
+    {
+      "name": "project_kind",
+      "schema": "public",
+      "values": [
+        "formal",
+        "repair"
+      ]
+    },
+    {
+      "name": "project_status",
+      "schema": "public",
+      "values": [
+        "active",
+        "pending_close",
+        "closed",
+        "warranty"
+      ]
+    },
+    {
+      "name": "purchase_mode",
+      "schema": "public",
+      "values": [
+        "normal",
+        "emergency"
+      ]
+    },
+    {
+      "name": "purchase_status",
+      "schema": "public",
+      "values": [
+        "draft",
+        "pending_approval",
+        "approved",
+        "purchased",
+        "rejected",
+        "cancelled"
+      ]
+    },
+    {
+      "name": "quotation_item_kind",
+      "schema": "public",
+      "values": [
+        "material",
+        "labor",
+        "other"
+      ]
+    },
+    {
+      "name": "quote_status",
+      "schema": "public",
+      "values": [
+        "draft",
+        "published",
+        "void"
+      ]
+    },
+    {
+      "name": "tax_mode",
+      "schema": "public",
+      "values": [
+        "inclusive",
+        "exclusive",
+        "zero"
+      ]
+    },
+    {
+      "name": "user_role",
+      "schema": "public",
+      "values": [
+        "boss",
+        "employee"
+      ]
+    }
+  ],
+  "schemas": [
+    {
+      "acl": "{postgres=UC/postgres}",
+      "name": "private",
+      "owner": "postgres"
+    },
+    {
+      "acl": "{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner,postgres=U/pg_database_owner,anon=U/pg_database_owner,authenticated=U/pg_database_owner,service_role=U/pg_database_owner}",
+      "name": "public",
+      "owner": "pg_database_owner"
+    }
+  ],
+  "table_acl": [
+    {
+      "acl": "{postgres=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "deleted_daily_wage_dates",
+      "schema": "private",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "receipt_payment_void_context",
+      "schema": "private",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "site_finance_purge_context",
+      "schema": "private",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "site_purge_context",
+      "schema": "private",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "site_purge_grants",
+      "schema": "private",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "site_purge_media_cleanup",
+      "schema": "private",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "advance_applications",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "attendance",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=ardDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "attendance_corrections",
+      "schema": "public",
+      "column_acl": [
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "status"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "reviewed_by"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "reviewed_at"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "review_note"
+        }
+      ]
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "audit_logs",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "billing_document_items",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "billing_documents",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "billing_milestones",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "case_operating_costs",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=ardDxtm/postgres,authenticated=ardDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "cash_receipt_reports",
+      "schema": "public",
+      "column_acl": [
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "site_id"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "site_name"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "quotation_id"
+        }
+      ]
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "change_order_items",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "change_orders",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "construction_reports",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "customer_advances",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "customer_credit_notes",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "customer_payments",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "customer_refunds",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "daily_log_versions",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "daily_logs",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "employee_advances",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "employee_pay_settings",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "expense_categories",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "expense_reports",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres,authenticated=r/postgres}",
+      "owner": "postgres",
+      "table": "line_bind_codes",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "line_event_leases",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "line_flow_drafts",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "location_checkins",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "notices",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres,authenticated=r/postgres}",
+      "owner": "postgres",
+      "table": "org_announcement_dismissals",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres,authenticated=r/postgres}",
+      "owner": "postgres",
+      "table": "org_announcements",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "org_role_groups",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "org_spend_settings",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "organizations",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "payment_allocations",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "photo_uploads",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=ardDxtm/postgres,authenticated=ardDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "profiles",
+      "schema": "public",
+      "column_acl": [
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "name"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "email"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "phone"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "line_user_id"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "nickname"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "birth_date"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "job_title"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "hired_at"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "account_status"
+        },
+        {
+          "acl": "{authenticated=w/postgres}",
+          "column": "profile_notes"
+        }
+      ]
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "quotation_items",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "quotation_versions",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "quotations",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres,authenticated=r/postgres}",
+      "owner": "postgres",
+      "table": "receipt_payment_links",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "salary_entries",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "salary_entry_corrections",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "salary_payments",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres,authenticated=r/postgres}",
+      "owner": "postgres",
+      "table": "salary_statements",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "site_defects",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=rDxtm/postgres,authenticated=rDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "site_members",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwDxtm/postgres,authenticated=arwDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "sites",
+      "schema": "public",
+      "column_acl": []
+    },
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "owner": "postgres",
+      "table": "temporary_locations",
+      "schema": "public",
+      "column_acl": []
+    }
+  ],
+  "extensions": [
+    {
+      "name": "pg_cron",
+      "schema": "pg_catalog",
+      "version": "1.6.4"
+    },
+    {
+      "name": "pg_stat_statements",
+      "schema": "extensions",
+      "version": "1.11"
+    },
+    {
+      "name": "pgcrypto",
+      "schema": "extensions",
+      "version": "1.3"
+    },
+    {
+      "name": "plpgsql",
+      "schema": "pg_catalog",
+      "version": "1.0"
+    },
+    {
+      "name": "supabase_vault",
+      "schema": "vault",
+      "version": "0.3.1"
+    },
+    {
+      "name": "uuid-ossp",
+      "schema": "extensions",
+      "version": "1.1"
+    }
+  ],
+  "default_acl": [
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "kind": "r",
+      "role": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "kind": "f",
+      "role": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": "{postgres=rwU/postgres,anon=rwU/postgres,authenticated=rwU/postgres,service_role=rwU/postgres}",
+      "kind": "S",
+      "role": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": "{postgres=rwU/supabase_admin,anon=rwU/supabase_admin,authenticated=rwU/supabase_admin,service_role=rwU/supabase_admin}",
+      "kind": "S",
+      "role": "supabase_admin",
+      "schema": "public"
+    },
+    {
+      "acl": "{postgres=arwdDxtm/supabase_admin,anon=arwdDxtm/supabase_admin,authenticated=arwdDxtm/supabase_admin,service_role=arwdDxtm/supabase_admin}",
+      "kind": "r",
+      "role": "supabase_admin",
+      "schema": "public"
+    },
+    {
+      "acl": "{postgres=X/supabase_admin,anon=X/supabase_admin,authenticated=X/supabase_admin,service_role=X/supabase_admin}",
+      "kind": "f",
+      "role": "supabase_admin",
+      "schema": "public"
+    }
+  ],
+  "external_policies": [
+    {
+      "cmd": "DELETE",
+      "qual": "((bucket_id <> 'site-photos'::text) OR\nCASE\n    WHEN site_purge_path_reserved(name) THEN site_purge_cleanup_allowed(name)\n    ELSE photo_path_allowed(name, true)\nEND)",
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "RESTRICTIVE",
+      "policyname": "site_photos_delete_guard",
+      "schemaname": "storage",
+      "with_check": null
+    },
+    {
+      "cmd": "DELETE",
+      "qual": "((bucket_id = 'site-photos'::text) AND ((storage.foldername(name))[1] = (current_user_org_id())::text))",
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "PERMISSIVE",
+      "policyname": "site_photos_delete_org",
+      "schemaname": "storage",
+      "with_check": null
+    },
+    {
+      "cmd": "INSERT",
+      "qual": null,
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "PERMISSIVE",
+      "policyname": "site_photos_insert_own",
+      "schemaname": "storage",
+      "with_check": "((bucket_id = 'site-photos'::text) AND ((storage.foldername(name))[1] = (current_user_org_id())::text) AND ((storage.foldername(name))[2] = (auth.uid())::text))"
+    },
+    {
+      "cmd": "SELECT",
+      "qual": "((bucket_id <> 'site-photos'::text) OR\nCASE\n    WHEN site_purge_path_reserved(name) THEN site_purge_cleanup_allowed(name)\n    ELSE photo_path_allowed(name, false)\nEND)",
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "RESTRICTIVE",
+      "policyname": "site_photos_read_guard",
+      "schemaname": "storage",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "qual": "((bucket_id = 'site-photos'::text) AND ((storage.foldername(name))[1] = (current_user_org_id())::text))",
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "PERMISSIVE",
+      "policyname": "site_photos_select_org",
+      "schemaname": "storage",
+      "with_check": null
+    },
+    {
+      "cmd": "UPDATE",
+      "qual": "(bucket_id <> 'site-photos'::text)",
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "RESTRICTIVE",
+      "policyname": "site_photos_update_guard",
+      "schemaname": "storage",
+      "with_check": "(bucket_id <> 'site-photos'::text)"
+    },
+    {
+      "cmd": "DELETE",
+      "qual": "((bucket_id <> 'site-photos'::text) OR\nCASE\n    WHEN site_purge_path_reserved(name) THEN site_purge_cleanup_allowed(name)\n    ELSE construction_photo_remove_allowed(name)\nEND)",
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "RESTRICTIVE",
+      "policyname": "v11_photo_delete_intent",
+      "schemaname": "storage",
+      "with_check": null
+    },
+    {
+      "cmd": "INSERT",
+      "qual": null,
+      "roles": [
+        "authenticated"
+      ],
+      "tablename": "objects",
+      "permissive": "RESTRICTIVE",
+      "policyname": "v11_site_purge_reserved_no_upload",
+      "schemaname": "storage",
+      "with_check": "((bucket_id <> 'site-photos'::text) OR (NOT site_purge_path_reserved(name)))"
+    }
+  ]
+}
