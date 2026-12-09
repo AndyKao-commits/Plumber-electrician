@@ -9,15 +9,6 @@
       ]
     },
     {
-      "name": "emergency_limit_event_type",
-      "schema": "public",
-      "values": [
-        "RESERVE",
-        "RELEASE",
-        "ADJUST"
-      ]
-    },
-    {
       "name": "job_type",
       "schema": "public",
       "values": [
@@ -53,26 +44,6 @@
         "pending_close",
         "closed",
         "warranty"
-      ]
-    },
-    {
-      "name": "purchase_mode",
-      "schema": "public",
-      "values": [
-        "normal",
-        "emergency"
-      ]
-    },
-    {
-      "name": "purchase_status",
-      "schema": "public",
-      "values": [
-        "draft",
-        "pending_approval",
-        "approved",
-        "purchased",
-        "rejected",
-        "cancelled"
       ]
     },
     {
