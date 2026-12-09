@@ -34,6 +34,18 @@ describe('工程管家第一階段語意判斷', () => {
     expect(ambiguous.actions[0].ambiguities).toContain('金額有多個或格式不明')
   })
 
+  it('自訂規則僅以受限字面詞比對，不產生執行指令', () => {
+    const rules = [
+      { kind: 'synonym' as const, intentId: 'attendance.clock_out' as const, term: '打烊', priority: 0, enabled: true },
+      { kind: 'synonym' as const, intentId: 'attendance.clock_in' as const, term: '秘密詞', priority: 0, enabled: false },
+    ]
+    expect(understandWorkText('打烊', now, rules).actions).toMatchObject([{ intent: 'attendance.clock_out', execution: 'none' }])
+    expect(understandWorkText('秘密詞', now, rules).status).toBe('unknown')
+    expect(understandWorkText('買水管花了800元', now, [
+      { kind: 'synonym', intentId: 'expense.create', term: '花了', priority: 0, enabled: true },
+    ]).actions).toHaveLength(1)
+  })
+
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
