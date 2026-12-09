@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { evaluateTrainingCases, type TrainingCase } from '@/domain/nlpEvaluation'
+import type { IntentId, ManagedSemanticRule, SemanticStatus } from '@/domain/nlpEngine'
+import { supabase } from '@/lib/supabase'
+
+const INTENTS: IntentId[] = [
+  'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
+  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query',
+]
+type StoredCase = {
+  id: string; redacted_text: string; expected_intent: IntentId | null
+  expected_status: SemanticStatus; expected_slots: Record<string, string | number>
+  reference_at: string; verified: boolean
+}
+type RuleRow = {
+  kind: ManagedSemanticRule['kind']; intent_id: IntentId
+  payload: { term?: string }; priority: number; enabled: boolean
+}
+
+export function NlpCasePanel({ organizationId, userId, rules }: {
+  organizationId: string; userId: string; rules: RuleRow[]
+}) {
+  const [cases, setCases] = useState<StoredCase[]>([])
+  const [text, setText] = useState('')
+  const [intent, setIntent] = useState<IntentId | ''>('')
+  const [status, setStatus] = useState<SemanticStatus>('unknown')
+  const [amount, setAmount] = useState('')
+  const [date, setDate] = useState('')
+  const [site, setSite] = useState('')
+  const [item, setItem] = useState('')
+  const [task, setTask] = useState('')
+  const [consent, setConsent] = useState(false)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+
+  const reload = useCallback(async () => {
+    if (!supabase) return
+    const { data, error } = await supabase.from('nlp_training_cases')
+      .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified')
+      .eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(500)
+    if (error) setMessage('標註資料載入失敗，請確認資料庫版本及權限。')
+    else { setCases((data ?? []) as StoredCase[]); setLoaded(true) }
+  }, [organizationId])
+  useEffect(() => { void reload() }, [reload])
+
+  const managed = useMemo<ManagedSemanticRule[]>(() => rules
+    .filter(row => typeof row.payload?.term === 'string')
+    .map(row => ({ kind: row.kind, intentId: row.intent_id, term: row.payload.term!,
+      priority: row.priority, enabled: row.enabled })), [rules])
+  const evaluation = useMemo(() => evaluateTrainingCases(
+    cases.map((row): TrainingCase => ({
+      id: row.id, redactedText: row.redacted_text, expectedIntent: row.expected_intent,
+      expectedStatus: row.expected_status, expectedSlots: row.expected_slots,
+      referenceAt: row.reference_at, verified: row.verified,
+    })), managed,
+  ), [cases, managed])
+
+  async function save() {
+    const value = text.normalize('NFKC').trim()
+    if (!supabase || !consent || value.length < 2 || value.length > 500) {
+      setMessage('請確認已移除個資，並輸入 2 至 500 字。'); return
+    }
+    if ((!intent && status !== 'unknown') || (intent && status === 'unknown')) {
+      setMessage('未知狀態不能指定意圖；已辨識狀態需要指定意圖。'); return
+    }
+    const slots: Record<string, string | number> = {}
+    if (amount) {
+      const n = Number(amount)
+      if (!Number.isSafeInteger(n) || n <= 0) { setMessage('金額請輸入正整數。'); return }
+      slots.amount = n
+    }
+    if (date) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { setMessage('日期格式請使用 YYYY-MM-DD。'); return }
+      slots.date = date
+    }
+    if (site.trim()) slots.siteHint = site.trim()
+    if (item.trim()) slots.item = item.trim()
+    if (task.trim()) slots.task = task.trim()
+    setBusy(true)
+    const { error } = await supabase.from('nlp_training_cases').insert({
+      organization_id: organizationId, redacted_text: value, expected_intent: intent || null,
+      expected_status: status, expected_slots: slots, reference_at: new Date().toISOString(),
+      verified: false, created_by: userId,
+    })
+    setBusy(false)
+    if (error) setMessage('儲存標註失敗，請檢查欄位及權限。')
+    else { setText(''); setConsent(false); setMessage('已建立待確認標註。'); await reload() }
+  }
+
+  async function change(id: string, patch: Record<string, unknown>, success: string) {
+    if (!supabase || busy) return
+    setBusy(true)
+    const { error } = await supabase.from('nlp_training_cases').update(patch)
+      .eq('organization_id', organizationId).eq('id', id)
+    setBusy(false)
+    setMessage(error ? '更新失敗，請確認權限及資料狀態。' : success)
+    if (!error) await reload()
+  }
+
+  return <section className="panel stack">
+    <h2>語句標註與回歸測試</h2>
+    <p className="muted">只輸入已移除姓名、電話、地址等個資的範例。參考時間會固定保存，讓「今天」等語句之後仍可重測。</p>
+    <label htmlFor="nlp-case-text">去識別語句</label>
+    <textarea id="nlp-case-text" rows={3} maxLength={500} value={text} onChange={e => setText(e.target.value)} style={{ width: '100%' }} />
+    <label htmlFor="nlp-case-intent">預期意圖</label>
+    <select id="nlp-case-intent" value={intent} onChange={e => {
+      const value = e.target.value as IntentId | ''
+      setIntent(value); setStatus(value ? 'recognized' : 'unknown')
+    }} style={{ minHeight: 48 }}>
+      <option value="">未知，沒有意圖</option>{INTENTS.map(id => <option key={id} value={id}>{id}</option>)}
+    </select>
+    <label htmlFor="nlp-case-status">預期狀態</label>
+    <select id="nlp-case-status" value={status} onChange={e => setStatus(e.target.value as SemanticStatus)} style={{ minHeight: 48 }}>
+      <option value="unknown">未知</option><option value="recognized">已辨識</option>
+      <option value="needs_clarification">需要補充</option>
+    </select>
+    <p className="muted">預期擷取欄位（可留空）</p>
+    <label htmlFor="nlp-case-amount">金額</label><input id="nlp-case-amount" inputMode="numeric" value={amount} onChange={e => setAmount(e.target.value)} />
+    <label htmlFor="nlp-case-date">日期 YYYY-MM-DD</label><input id="nlp-case-date" value={date} onChange={e => setDate(e.target.value)} />
+    <label htmlFor="nlp-case-site">案件線索</label><input id="nlp-case-site" value={site} onChange={e => setSite(e.target.value)} />
+    <label htmlFor="nlp-case-item">品項</label><input id="nlp-case-item" value={item} onChange={e => setItem(e.target.value)} />
+    <label htmlFor="nlp-case-task">待辦內容</label><input id="nlp-case-task" value={task} onChange={e => setTask(e.target.value)} />
+    <label><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /> 我已移除個資，並確認可保存這筆標註</label>
+    <button type="button" disabled={busy || !supabase} onClick={() => void save()} style={{ minHeight: 48 }}>新增待確認標註</button>
+    {message && <p role="status">{message}</p>}
+    {!loaded && <p>載入標註中…</p>}
+    {loaded && cases.length === 0 && <p>尚無標註語句。</p>}
+    {loaded && <p>已載入 {evaluation.total} 筆；通過 {evaluation.passed} 筆。
+      已確認標註 {evaluation.verifiedTotal} 筆，其中判斷相符 {evaluation.verifiedPassed} 筆。
+      {evaluation.verifiedTotal > 0 && ' 此為已標註樣本的比對結果，不代表實際使用正確率。'}
+    </p>}
+    {cases.map(row => {
+      const verdict = evaluation.verdicts.find(v => v.id === row.id)
+      return <div key={row.id} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
+        <strong>{row.redacted_text}</strong>
+        <span>預期：{row.expected_intent ?? '未知'} · {row.expected_status} · {row.verified ? '已確認標註' : '待人工確認'}</span>
+        <span>回歸：{verdict?.passed ? '相符' : '不相符'}{verdict?.differences.length ? '（' + verdict.differences.join('、') + '）' : ''}</span>
+        <div className="row">
+          {!row.verified && <button type="button" disabled={busy} onClick={() => {
+            if (window.confirm('確認此語句及預期欄位的標註正確？')) void change(row.id, { verified: true, verified_by: userId }, '標註已確認。')
+          }}>確認標註</button>}
+          <button type="button" disabled={busy} onClick={() => {
+            if (window.confirm('確定刪除此標註及其測試紀錄？') && supabase) {
+              setBusy(true)
+              void supabase.from('nlp_training_cases').delete().eq('organization_id', organizationId).eq('id', row.id)
+                .then(async ({ error }) => {
+                  setBusy(false); setMessage(error ? '刪除失敗。' : '標註已刪除。')
+                  if (!error) await reload()
+                })
+            }
+          }}>刪除</button>
+        </div>
+      </div>
+    })}
+  </section>
+}
