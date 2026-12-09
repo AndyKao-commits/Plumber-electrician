@@ -53,3 +53,12 @@
 2. 建立僅限既有隔離 CI 的安裝順序及授權還原腳本：型別、表、主鍵與唯一約束、函式、外鍵、索引、觸發器、政策、ACL、Storage 配置及排程。
 3. 對照歷史 Migration 在隔離 CI 的最終結果，執行完整結構及權限比較，再以現行基準獨立初始化、執行既有業務回歸。不得在正式環境重播歷史或初始化。
 4. 未通過前，分類檔維持參考用途，不納入自動 Migration；保留既有正式部署方式。
+
+## 第四階段：組裝候選與版本差異
+
+- object_attributes.json：12 個型別的 ACL／所有權、53 張表的物理屬性、特殊欄位屬性及午夜自動下班排程命令比對結果（不保存命令）。
+- supabase/tests/assemble-schema-baseline.mjs：依序組裝型別、表、函式、約束、索引、外鍵、RLS、觸發器、政策、個別物件 ACL 與 Storage bucket 設定。純檔案讀取，不連接資料庫。
+- node supabase/tests/assemble-schema-baseline.mjs --check：檢查 53 張表、151 個函式的來源 MD5、304 個約束、90 個觸發器、135 條政策及授權解析。
+- --emit-sql 僅輸出候選 SQL；尚非可部署或已驗證的初始化腳本。不得套用至正式資料庫。
+- 正式 PostgreSQL 為 17.11；現行 Database Check 服務映像為 PostgreSQL 15.8。正式 ACL 包含 PG17 MAINTAIN 權限，因此不刪減權限以假裝等價。靜態檢查可先在既有 CI 執行；完整初始化需使用相容的 PostgreSQL 17 既有隔離 CI，並檢查 Supabase 管理 schema、預設 ACL、排程與功能回歸。
+- 3 個無引用的舊 ERP 型別仍留在現行基準中，尚未執行正式刪除。待完成依賴及程式碼清查後使用獨立 Migration 移除，並重新擷取基準。
