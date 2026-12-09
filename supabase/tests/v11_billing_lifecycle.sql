@@ -87,4 +87,55 @@ begin
  then raise exception 'linked payment deletion scope incorrect'; end if;
 end $linked_delete$;
 reset role;
+
+-- Exercise confirmed permanent deletion, not only migration compilation.
+select set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000001',true);
+-- The earlier fixture inserts an application directly; normalize its remaining
+-- balance to match the actual applied amount before testing restoration.
+update public.customer_advances set remaining_amount=50 where id='a1940000-0000-4000-8000-000000000002';
+insert into public.quotations(id,organization_id,project_id,title,tax_mode,workflow_status,quote_number,created_by)
+values('d1930000-0000-4000-8000-000000000002',public.current_user_org_id(),'c1930000-0000-4000-8000-000000000001','CI unrelated quote','zero','editing','CI-UNRELATED',auth.uid());
+insert into public.cash_receipt_reports(id,organization_id,site_id,quotation_id,amount,status,reported_by,reported_by_name)
+values('a1950000-0000-4000-8000-000000000002',public.current_user_org_id(),'c1930000-0000-4000-8000-000000000001','d1930000-0000-4000-8000-000000000001',150,'confirmed',auth.uid(),'CI boss');
+set local role authenticated;
+do $permanent_billing$
+declare q uuid:='d1930000-0000-4000-8000-000000000001'; d uuid:='f1930000-0000-4000-8000-000000000003'; m uuid:='e1930000-0000-4000-8000-000000000004'; p jsonb; i int; rid uuid:='a1950000-0000-4000-8000-000000000002'; linked uuid;
+begin
+ p:=public.get_billing_delete_preview('document',d);
+ if p->>'allocationCount' is distinct from '1' then raise exception 'wrong billing preview'; end if;
+ for i in 2..5 loop
+  if i=3 then continue; end if;
+  perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-00000000000'||i,true);
+  begin perform public.delete_billing_confirmed('document',d,p); raise exception 'unauthorized billing deletion'; exception when insufficient_privilege then null; end;
+ end loop;
+ perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000003',true);
+ begin perform public.delete_billing_confirmed('document',d,p||'{"allocationCount":0}'); raise exception 'altered preview accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ perform public.delete_billing_confirmed('document',d,p);
+ if exists(select 1 from public.billing_documents where id=d)
+ or exists(select 1 from public.payment_allocations where billing_document_id=d)
+ or not exists(select 1 from public.customer_payments where id='a1940000-0000-4000-8000-000000000001' and amount=100)
+ or not exists(select 1 from public.billing_milestones where id='e1930000-0000-4000-8000-000000000003' and status='planned')
+ then raise exception 'document deletion scope incorrect'; end if;
+ perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000001',true);
+ p:=public.get_billing_delete_preview('milestone',m);
+ if p->>'applicationCount' is distinct from '1' then raise exception 'wrong advance preview'; end if;
+ perform public.delete_billing_confirmed('milestone',m,p);
+ if exists(select 1 from public.billing_milestones where id=m)
+ or exists(select 1 from public.billing_documents where milestone_id=m)
+ or not exists(select 1 from public.customer_advances where id='a1940000-0000-4000-8000-000000000002' and remaining_amount=100)
+ or not exists(select 1 from public.billing_documents where id='f1930000-0000-4000-8000-000000000002' and status='void')
+ then raise exception 'milestone deletion scope or balance incorrect'; end if;
+ linked:=(public.link_receipt_payment(rid,null,'cash')).payment_id;
+ p:=public.get_quote_delete_preview(q);
+ if not (p->'receiptIds' @> jsonb_build_array(rid)) or not (p->'paymentIds' @> jsonb_build_array(linked)) then raise exception 'quote preview missing receipt'; end if;
+ perform public.delete_quote_confirmed(q,p);
+ if exists(select 1 from public.quotations where id=q)
+ or exists(select 1 from public.customer_payments where id=linked)
+ or exists(select 1 from public.receipt_payment_links where receipt_id=rid)
+ or not exists(select 1 from public.cash_receipt_reports where id=rid and quotation_id is null and amount=150 and status='confirmed')
+ or not exists(select 1 from public.quotations where id='d1930000-0000-4000-8000-000000000002')
+ or not exists(select 1 from public.sites where id='c1930000-0000-4000-8000-000000000001')
+ then raise exception 'quote deletion did not preserve independent records'; end if;
+end $permanent_billing$;
+reset role;
 rollback;
