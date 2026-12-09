@@ -2039,3 +2039,62 @@ end $preview$;
 revoke all on function public.get_quote_delete_preview(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.get_quote_delete_preview(uuid) to authenticated;
 notify pgrst,'reload schema';
+
+create function public.delete_quote_confirmed(p_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $delete$
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); s jsonb; p jsonb; sid uuid; bills uuid[]; milestones uuid[]; changes uuid[]; payments uuid[]; advances uuid[]; receipts uuid[];
+begin
+ if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) or not coalesce(public.current_user_feature_enabled('quotes'),false) then raise exception '無權永久刪除報價' using errcode='42501'; end if;
+ lock table public.quotations,public.quotation_items,public.quotation_versions,public.billing_milestones,public.billing_documents,public.billing_document_items,public.change_orders,public.change_order_items,public.customer_payments,public.payment_allocations,public.customer_advances,public.advance_applications,public.customer_credit_notes,public.customer_refunds,public.case_operating_costs,public.cash_receipt_reports,public.receipt_payment_links in share row exclusive mode nowait;
+ s:=private.quote_delete_scope(p_id);
+ p:=public.get_quote_delete_preview(p_id);
+ if p is distinct from p_preview then raise exception '報價資料已變更，請重新確認'; end if;
+ sid:=(s->>'siteId')::uuid;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into bills from jsonb_array_elements_text(s->'billIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into milestones from jsonb_array_elements_text(s->'milestoneIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into changes from jsonb_array_elements_text(s->'changeIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into payments from jsonb_array_elements_text(s->'paymentIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into advances from jsonb_array_elements_text(s->'advanceIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into receipts from jsonb_array_elements_text(s->'receiptIds') x;
+ if exists(select 1 from pg_constraint k join pg_class pa on pa.oid=k.confrelid join pg_namespace pn on pn.oid=pa.relnamespace join pg_class ch on ch.oid=k.conrelid join pg_namespace cn on cn.oid=ch.relnamespace
+ left join pg_attribute ca on ca.attrelid=k.conrelid and ca.attnum=k.conkey[1]
+ left join pg_attribute pc on pc.attrelid=k.confrelid and pc.attnum=k.confkey[1]
+ where k.contype='f' and pn.nspname='public' and pa.relname in ('quotations','quotation_items','quotation_versions','billing_milestones','billing_documents','billing_document_items','change_orders','change_order_items','customer_payments','payment_allocations','customer_advances','advance_applications','customer_credit_notes','customer_refunds','case_operating_costs','receipt_payment_links')
+ and (cn.nspname<>'public' or cardinality(k.conkey)<>1 or cardinality(k.confkey)<>1 or pc.attname<>'id' or (pa.relname||':'||ch.relname||'.'||ca.attname) not in (
+ 'quotations:quotation_items.quotation_id','quotations:quotation_versions.quotation_id','quotations:billing_milestones.quotation_id','quotations:billing_documents.quotation_id','quotations:change_orders.quotation_id','quotations:customer_payments.quotation_id','quotations:customer_advances.quotation_id','quotations:customer_credit_notes.quotation_id','quotations:customer_refunds.quotation_id','quotations:case_operating_costs.quotation_id','quotations:cash_receipt_reports.quotation_id','billing_milestones:billing_documents.milestone_id','billing_documents:billing_document_items.billing_document_id','billing_documents:payment_allocations.billing_document_id','billing_documents:advance_applications.billing_document_id','billing_documents:customer_credit_notes.billing_document_id','change_orders:change_order_items.change_order_id','customer_payments:payment_allocations.payment_id','customer_payments:customer_refunds.payment_id','customer_payments:receipt_payment_links.payment_id','customer_advances:advance_applications.advance_id')))
+ then raise exception '存在未確認的報價關聯，未執行刪除'; end if;
+ insert into private.site_finance_purge_context(transaction_id,actor_id,organization_id,site_id,relation_name,row_id)
+ select txid_current(),v_actor,v_org,sid,x.kind,x.id from (
+ select 'quotation_items' kind,id from public.quotation_items where quotation_id=p_id and organization_id=v_org
+ union all select 'quotation_versions',id from public.quotation_versions where quotation_id=p_id and organization_id=v_org
+ union all select 'billing_documents',id from public.billing_documents where id=any(bills) and organization_id=v_org
+ union all select 'billing_document_items',id from public.billing_document_items where billing_document_id=any(bills) and organization_id=v_org
+ union all select 'change_order_items',id from public.change_order_items where change_order_id=any(changes) and organization_id=v_org
+ ) x;
+ delete from public.receipt_payment_links where receipt_id=any(receipts) and payment_id=any(payments) and organization_id=v_org;
+ update public.cash_receipt_reports set quotation_id=null where id=any(receipts) and organization_id=v_org and quotation_id=p_id;
+ delete from public.payment_allocations where payment_id=any(payments) and billing_document_id=any(bills) and organization_id=v_org;
+ delete from public.advance_applications where advance_id=any(advances) and billing_document_id=any(bills) and organization_id=v_org;
+ delete from public.customer_refunds where quotation_id=p_id and organization_id=v_org;
+ delete from public.customer_credit_notes where quotation_id=p_id and organization_id=v_org;
+ delete from public.customer_payments where id=any(payments) and organization_id=v_org;
+ delete from public.customer_advances where id=any(advances) and organization_id=v_org;
+ delete from public.case_operating_costs where quotation_id=p_id and organization_id=v_org;
+ delete from public.billing_document_items where billing_document_id=any(bills) and organization_id=v_org;
+ delete from public.billing_documents where id=any(bills) and organization_id=v_org;
+ delete from public.billing_milestones where id=any(milestones) and organization_id=v_org;
+ delete from public.change_order_items where change_order_id=any(changes) and organization_id=v_org;
+ delete from public.change_orders where id=any(changes) and organization_id=v_org;
+ delete from public.quotation_versions where quotation_id=p_id and organization_id=v_org;
+ delete from public.quotation_items where quotation_id=p_id and organization_id=v_org;
+ delete from public.quotations where id=p_id and organization_id=v_org;
+ if not found then raise exception '報價刪除未確認'; end if;
+ delete from private.site_finance_purge_context where transaction_id=txid_current() and actor_id=v_actor and site_id=sid;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_org,'quotation.delete',v_actor,name,'quotation',p_id::text,s::text,'ok' from public.profiles where id=v_actor and organization_id=v_org;
+ if not found then raise exception '報價刪除稽核失敗'; end if;
+ return p;
+end $delete$;
+revoke all on function public.delete_quote_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.delete_quote_confirmed(uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
