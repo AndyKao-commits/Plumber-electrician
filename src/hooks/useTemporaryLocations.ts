@@ -2,6 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AppUser } from '@/domain/types'
 import { supabase } from '@/lib/supabase'
 import { toUserMessage } from '@/lib/errors'
+import { runOnlineOperation } from '@/lib/onlineOperation'
+import { supabaseRepos } from '@/lib/supabaseRepos'
+import { isBossLike } from '@/domain/roleGroups'
+import { requireUuid } from '@/lib/ids'
 
 export interface TemporaryLocation {
   id: string
@@ -160,7 +164,45 @@ export function useTemporaryLocations(
     },
   })
 
+  async function deleteTemporaryLocation(id: string, confirm: (message: string) => boolean) {
+    if (!user || !isBossLike(user)) throw new Error('無權刪除暫存地點')
+    const locationId = requireUuid(id, '暫存地點')
+    return runOnlineOperation(async assertConnected => {
+      const { data, error } = await sb().rpc('get_temporary_location_delete_preview', { p_id: locationId })
+      if (error) throw new Error(toUserMessage(error, '無法預覽暫存地點關聯'))
+      const preview = data as Record<string, unknown> | null
+      if (!preview || preview.id !== locationId || typeof preview.name !== 'string' ||
+          typeof preview.revision !== 'string' || !/^[a-f0-9]{32}$/.test(preview.revision) ||
+          !['expenseCount','receiptCount','advanceCount','attachmentCount'].every(key => typeof preview[key] === 'number' && Number.isSafeInteger(preview[key]) && Number(preview[key]) >= 0)) {
+        throw new Error('無法確認刪除範圍，請重新整理')
+      }
+      assertConnected()
+      if (!confirm(`永久刪除「${preview.name}」？\n支出 ${preview.expenseCount} 筆、收款 ${preview.receiptCount} 筆、代墊 ${preview.advanceCount} 筆（含核銷關聯）、相關附件 ${preview.attachmentCount} 個。\n專屬資料及附件會一起刪除，共用附件保留。此操作無法復原。`)) return null
+      assertConnected()
+      const result = await sb().rpc('delete_temporary_location_confirmed', { p_id: locationId, p_preview: preview })
+      if (result.error) throw new Error(toUserMessage(result.error, '無法刪除暫存地點'))
+      const deleted = result.data as Record<string, unknown> | null
+      void queryClient.invalidateQueries({ queryKey: keys.all })
+      void queryClient.invalidateQueries({ queryKey: ['field-finance'] })
+      void queryClient.invalidateQueries({ queryKey: ['sites'] })
+      void queryClient.invalidateQueries({ queryKey: ['photos'] })
+      if (!deleted || deleted.id !== locationId || typeof deleted.storage_pending !== 'number' ||
+          !Number.isSafeInteger(deleted.storage_pending) || deleted.storage_pending < 0) {
+        throw new Error('刪除結果尚未確認，請重新整理核對')
+      }
+      if (deleted.storage_pending > 0) {
+        try {
+          await supabaseRepos.confirmSiteMediaCleanup(locationId, assertConnected)
+        } catch {
+          return { storagePending: true }
+        }
+      }
+      return { storagePending: false }
+    })
+  }
+
   return {
+    deleteTemporaryLocation,
     temporaryLocations: query.data ?? [],
     isLoadingTemporaryLocations: query.isLoading,
     temporaryLocationsError: query.error,
