@@ -1440,6 +1440,46 @@ grant execute on function public.get_attendance_delete_preview(uuid),public.dele
 create policy v11_attendance_no_direct_delete on public.attendance as restrictive for delete to authenticated using(false);
 notify pgrst,'reload schema';
 
+-- A deliberate permanent deletion must not recreate the same automatic daily wage.
+-- Store only the employee/date exclusion, never the removed business record.
+create table private.deleted_daily_wage_dates (
+ organization_id uuid not null,
+ user_id uuid not null,
+ attendance_date date not null,
+ primary key(organization_id,user_id,attendance_date)
+);
+revoke all on private.deleted_daily_wage_dates from public,anon,authenticated,service_role;
+alter table private.deleted_daily_wage_dates enable row level security;
+create function public.list_deleted_daily_wage_dates(p_employee uuid,p_year int,p_month int)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog,public,pg_temp as $deleted_dates$
+declare v_org uuid:=public.current_user_org_id(); v_start date; v_result jsonb;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
+ or not exists(select 1 from public.profiles p where p.id=p_employee and p.organization_id=v_org)
+ then raise exception '無權查詢日薪' using errcode='42501'; end if;
+ if p_year is null or p_year not between 2000 and 2100 or p_month is null or p_month not between 1 and 12 then raise exception '薪資月份無效'; end if;
+ v_start:=make_date(p_year,p_month,1);
+ select coalesce(jsonb_agg(d.attendance_date order by d.attendance_date),'[]') into v_result from private.deleted_daily_wage_dates d
+ where d.organization_id=v_org and d.user_id=p_employee and d.attendance_date>=v_start and d.attendance_date<v_start+interval '1 month';
+ return v_result;
+end $deleted_dates$;
+revoke all on function public.list_deleted_daily_wage_dates(uuid,int,int) from public,anon,authenticated,service_role;
+grant execute on function public.list_deleted_daily_wage_dates(uuid,int,int) to authenticated;
+create function private.guard_deleted_daily_wage()
+returns trigger language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $daily_guard$
+begin
+ if new.source='attendance_daily' and new.category='base' and new.attendance_date is not null then
+  if not pg_try_advisory_xact_lock(hashtextextended(new.organization_id::text||':'||new.user_id::text||':'||new.period_year::text||':'||new.period_month::text,0)) then
+   raise exception '此成員薪資結算處理中，請稍後再操作' using errcode='55P03';
+  end if;
+  if exists(select 1 from private.deleted_daily_wage_dates d where d.organization_id=new.organization_id and d.user_id=new.user_id and d.attendance_date=new.attendance_date)
+  then raise exception '此日期日薪已由管理員刪除（deleted_daily_wage_dates_pkey）' using errcode='23505'; end if;
+ end if;
+ return new;
+end $daily_guard$;
+revoke all on function private.guard_deleted_daily_wage() from public,anon,authenticated,service_role;
+create trigger zz_guard_deleted_daily_wage before insert on public.salary_entries for each row execute function private.guard_deleted_daily_wage();
+
 -- Salary entries, payments and statement versions are independently deletable.
 -- Historical statement snapshots are not rewritten as a side effect.
 create function public.get_salary_delete_preview(p_kind text,p_id uuid)
@@ -1502,6 +1542,10 @@ begin
  when 'entry' then
   select to_jsonb(e) into v_row from public.salary_entries e where id=p_id and organization_id=v_org;
   select coalesce(jsonb_agg(to_jsonb(c) order by c.id),'[]') into v_corrections from public.salary_entry_corrections c where salary_entry_id=p_id and organization_id=v_org;
+  if v_row->>'source'='attendance_daily' and v_row->>'category'='base' and v_row->>'attendance_date' is not null then
+   insert into private.deleted_daily_wage_dates(organization_id,user_id,attendance_date)
+   values(v_org,v_employee,(v_row->>'attendance_date')::date) on conflict do nothing;
+  end if;
   delete from public.salary_entry_corrections where salary_entry_id=p_id and organization_id=v_org;
   delete from public.salary_entries where id=p_id and organization_id=v_org;
  when 'payment' then
