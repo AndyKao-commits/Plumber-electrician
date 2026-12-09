@@ -7,6 +7,14 @@
 ![Supabase](https://img.shields.io/badge/Database-Supabase-1F7A74)
 ![Vercel](https://img.shields.io/badge/Deployment-Vercel-17303D)
 
+## 手機操作介面
+
+以下為依正式系統實機畫面重製的手機展示圖；已移除姓名、客戶及工地地址，畫面數字僅供示意。
+
+![工程管家：首頁、工程案件及收支管理](docs/screenshots/daily-work.svg)
+
+![工程管家：核銷、出勤及更多功能](docs/screenshots/team-management.svg)
+
 ## 系統功能
 
 | 功能 | 說明 |
