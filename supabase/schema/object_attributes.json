@@ -1,0 +1,557 @@
+{
+  "type_acl": [
+    {
+      "acl": null,
+      "name": "attendance_status",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "emergency_limit_event_type",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "job_type",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "pay_type",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "project_kind",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "project_status",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "purchase_mode",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "purchase_status",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "quotation_item_kind",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "quote_status",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "tax_mode",
+      "owner": "postgres",
+      "schema": "public"
+    },
+    {
+      "acl": null,
+      "name": "user_role",
+      "owner": "postgres",
+      "schema": "public"
+    }
+  ],
+  "cron_expected": 1,
+  "special_columns": [],
+  "table_attributes": [
+    {
+      "table": "deleted_daily_wage_dates",
+      "schema": "private",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "receipt_payment_void_context",
+      "schema": "private",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "site_finance_purge_context",
+      "schema": "private",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "site_purge_context",
+      "schema": "private",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "site_purge_grants",
+      "schema": "private",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "site_purge_media_cleanup",
+      "schema": "private",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "advance_applications",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "attendance",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "attendance_corrections",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "audit_logs",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "billing_document_items",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "billing_documents",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "billing_milestones",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "case_operating_costs",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "cash_receipt_reports",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "change_order_items",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "change_orders",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "construction_reports",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "customer_advances",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "customer_credit_notes",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "customer_payments",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "customer_refunds",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "daily_log_versions",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "daily_logs",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "employee_advances",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "employee_pay_settings",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "expense_categories",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "expense_reports",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "line_bind_codes",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "line_event_leases",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "line_flow_drafts",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "location_checkins",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "notices",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "org_announcement_dismissals",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "org_announcements",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "org_role_groups",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "org_spend_settings",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "organizations",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "payment_allocations",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "photo_uploads",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "profiles",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "quotation_items",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "quotation_versions",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "quotations",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "receipt_payment_links",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "salary_entries",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "salary_entry_corrections",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "salary_payments",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "salary_statements",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "site_defects",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "site_members",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "sites",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    },
+    {
+      "table": "temporary_locations",
+      "schema": "public",
+      "options": null,
+      "partition": false,
+      "tablespace": "0",
+      "persistence": "p",
+      "replica_identity": "d"
+    }
+  ]
+}
