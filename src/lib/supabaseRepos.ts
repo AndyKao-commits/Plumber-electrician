@@ -802,6 +802,17 @@ function mapAttendanceCorrection(row: Record<string, unknown>): AttendanceCorrec
 }
 
 
+/** Resolve only names for correction rows already visible under attendance RLS. */
+async function attachCorrectionNames(actor: AppUser, records: AttendanceCorrection[]): Promise<AttendanceCorrection[]> {
+  const ids = [...new Set(records.map(record => record.userId).filter(id => id !== actor.id))]
+  const names = new Map<string, string>([[actor.id, actor.name]])
+  if (ids.length > 0) {
+    const { data, error } = await sb().from('profiles').select('id, name').eq('organization_id', actor.organizationId).in('id', ids)
+    if (!error) for (const profile of data ?? []) names.set(String(profile.id), String(profile.name))
+  }
+  return records.map(record => ({ ...record, userName: names.get(record.userId) }))
+}
+
 export const supabaseRepos = {
   async getQuoteOrganizationName(organizationId: string): Promise<string> {
     const user = await this.getCurrentUser()
@@ -2140,7 +2151,7 @@ export const supabaseRepos = {
 
     const { data, error } = await query
     if (error) throw new AppError(toUserMessage(error, '無法載入補打卡申請'))
-    return (data ?? []).map((row) => mapAttendanceCorrection(row))
+    return attachCorrectionNames(actor, (data ?? []).map((row) => mapAttendanceCorrection(row)))
   },
 
   async listPendingAttendanceCorrections(
@@ -2157,13 +2168,14 @@ export const supabaseRepos = {
       .order('created_at', { ascending: true })
       .limit(50)
     if (error) throw new AppError(toUserMessage(error, '無法載入待核准補打卡'))
-    return (data ?? [])
+    const records = (data ?? [])
       .map((row) => mapAttendanceCorrection(row))
       .filter(
         (c) =>
           c.userId !== actor.id ||
           canSelfApprove(permissionRoleOf(actor)),
       )
+    return attachCorrectionNames(actor, records)
   },
 
   async applyAttendanceCorrection(
