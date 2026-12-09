@@ -19,10 +19,11 @@ BEGIN
       WHERE n.nspname IN ('public','private') AND t.typtype='e') THEN
     RAISE EXCEPTION 'Application schema is not empty; refusing initialization';
   END IF;
-  IF to_regclass('auth.users') IS NULL OR to_regclass('storage.objects') IS NULL OR to_regclass('storage.buckets') IS NULL
-     OR to_regprocedure('auth.uid()') IS NULL OR to_regprocedure('storage.foldername(text)') IS NULL THEN
-    RAISE EXCEPTION 'Missing Supabase managed schema prerequisites';
-  END IF;
+  IF to_regclass('auth.users') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: auth.users'; END IF;
+  IF to_regclass('storage.objects') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: storage.objects'; END IF;
+  IF to_regclass('storage.buckets') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: storage.buckets'; END IF;
+  IF to_regprocedure('auth.uid()') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: auth.uid()'; END IF;
+  IF to_regprocedure('storage.foldername(text)') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: storage.foldername(text)'; END IF;
 END $$;
 -- These columns are supplied by the Storage API in hosted Supabase.
 -- Match the existing CI-only service fixture, without copying production rows.
