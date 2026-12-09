@@ -24,16 +24,30 @@ BEGIN
   IF to_regclass('storage.buckets') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: storage.buckets'; END IF;
   IF to_regprocedure('auth.uid()') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: auth.uid()'; END IF;
   IF to_regprocedure('storage.foldername(text)') IS NULL THEN RAISE EXCEPTION 'Missing prerequisite: storage.foldername(text)'; END IF;
-END $$;
--- These columns are supplied by the Storage API in hosted Supabase.
--- Match the existing CI-only service fixture, without copying production rows.
-ALTER TABLE storage.buckets
-  ADD COLUMN IF NOT EXISTS public boolean NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS file_size_limit bigint,
-  ADD COLUMN IF NOT EXISTS allowed_mime_types text[];
-CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+  IF NOT EXISTS (SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pgcrypto' AND n.nspname='extensions') THEN
+    RAISE EXCEPTION 'Missing prerequisite: extensions.pgcrypto';
+  END IF;
+  IF NOT has_schema_privilege('postgres','public','CREATE') OR NOT has_database_privilege('postgres',current_database(),'CREATE') THEN
+    RAISE EXCEPTION 'Application owner lacks schema creation privileges';
+  END IF;
+  IF NOT has_table_privilege('postgres','auth.users','SELECT') THEN RAISE EXCEPTION 'Application owner cannot read auth.users'; END IF;
+  IF NOT has_function_privilege('authenticated','auth.uid()','EXECUTE') THEN RAISE EXCEPTION 'Missing authenticated auth.uid permission'; END IF;
+  IF NOT has_function_privilege('authenticated','storage.foldername(text)','EXECUTE') THEN RAISE EXCEPTION 'Missing authenticated storage.foldername permission'; END IF;
+  IF EXISTS (SELECT required.name FROM (VALUES ('public'),('file_size_limit'),('allowed_mime_types')) required(name)
+    WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='storage' AND c.table_name='buckets' AND c.column_name=required.name)) THEN
+    RAISE EXCEPTION 'Missing Storage bucket configuration columns';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='storage.objects'::regclass) THEN RAISE EXCEPTION 'Storage object RLS must remain enabled'; END IF;
+END $;
 SQL
-node supabase/tests/assemble-schema-baseline.mjs --emit-sql | psql -X -v ON_ERROR_STOP=1
+if [[ "${1:-}" == --preflight ]]; then
+  echo 'PG17 application prerequisites passed'
+  exit 0
+fi
+[[ $# == 0 && "${CI_POSTGRES_CONTAINER:-}" =~ ^[0-9a-f]{64}$ ]] || { echo 'Only the guarded CI service can install the baseline'; exit 1; }
+node supabase/tests/assemble-schema-baseline.mjs --emit-app-sql | psql -X -v ON_ERROR_STOP=1
+# The managed Storage policy owner is not the application postgres role.
+node supabase/tests/assemble-schema-baseline.mjs --emit-storage-sql | docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1
 # Only an isolated runtime regression. Never execute a command captured from production.
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
