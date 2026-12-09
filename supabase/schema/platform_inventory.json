@@ -1,0 +1,46 @@
+{
+  "bucket_config": [
+    {
+      "id": "site-photos",
+      "public": false,
+      "file_size_limit": 15728640,
+      "allowed_mime_types": [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/heic",
+        "image/heif"
+      ]
+    }
+  ],
+  "cron_job_metadata": [
+    {
+      "active": true,
+      "jobname": "attendance-auto-close-taipei",
+      "schedule": "0 16 * * *",
+      "app_routine_reference": true
+    }
+  ],
+  "external_app_triggers": [],
+  "app_publication_tables": [],
+  "legacy_enum_dependencies": [
+    {
+      "name": "emergency_limit_event_type",
+      "column_refs": 0,
+      "routine_text_refs": 0,
+      "external_dependencies": 0
+    },
+    {
+      "name": "purchase_mode",
+      "column_refs": 0,
+      "routine_text_refs": 0,
+      "external_dependencies": 0
+    },
+    {
+      "name": "purchase_status",
+      "column_refs": 0,
+      "routine_text_refs": 0,
+      "external_dependencies": 0
+    }
+  ]
+}
