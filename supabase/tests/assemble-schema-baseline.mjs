@@ -125,10 +125,14 @@ const parts=[
 ...types,...stages.tables,
 'SET LOCAL check_function_bodies = off;',...definitions,'SET LOCAL check_function_bodies = on;',
 ...stages.keys,...stages.indexes,...stages.foreign,...stages.rls,...stages.triggers,...stages.policies,
-...storagePolicies,...acl,bucketSql,'COMMIT;'
+...acl,'COMMIT;'
 ]
+// Managed Storage DDL must run as its administrator, not the application owner.
+const storageParts=['BEGIN;','SET LOCAL search_path = public, extensions;',...storagePolicies,bucketSql,'COMMIT;']
 if(process.argv.includes('--check')){
   console.log(JSON.stringify({tables:seenTables.size,routines:seenRoutines.size,constraints:stages.keys.length+stages.foreign.length,indexes:stages.indexes.length,policies:stages.policies.length+storagePolicies.length,triggers:stages.triggers.filter(s=>s.startsWith('CREATE ')).length,aclStatements:acl.length,postgresMajor:17,status:'static candidate only'},null,2))
-}else if(process.argv.includes('--emit-sql')){
+}else if(process.argv.includes('--emit-app-sql')){
   process.stdout.write(parts.join('\n\n')+'\n')
-}else die('Use --check or --emit-sql; no connection or execution is supported.')
+}else if(process.argv.includes('--emit-storage-sql')){
+  process.stdout.write(storageParts.join('\n\n')+'\n')
+}else die('Use --check, --emit-app-sql or --emit-storage-sql; no connection or execution is supported.')
