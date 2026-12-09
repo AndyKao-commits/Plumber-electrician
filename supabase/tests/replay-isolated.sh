@@ -10,6 +10,9 @@ baseline=0a4bb2267c48339e1182a2e0e579d29a1da1daf4
 fixture_dir="$(mktemp -d)"
 trap 'rm -rf "$fixture_dir"' EXIT
 git cat-file -e "$baseline^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$baseline"
+history=d8b26fd9611deaaffd10ac39f130024345471c3d
+git cat-file -e "$history^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$history"
+git archive "$history" supabase/migrations | tar -x -C "$fixture_dir"
 git show "$baseline:supabase/schema.sql" > "$fixture_dir/schema.sql"
 git show "$baseline:supabase/apply.sql" > "$fixture_dir/apply.sql"
 for retired in supabase/schema.sql supabase/apply.sql supabase/seed.sql; do
@@ -21,12 +24,12 @@ run() { echo "::group::$1"; psql -X -v ON_ERROR_STOP=1 -f "$1"; echo "::endgroup
 # Build core tables, install the helper functions, then run the quotation dependencies.
 run "$fixture_dir/schema.sql"
 # The combined installer creates a login_id index before its later ALTER patches.
-run supabase/migrations/20261112_login_id_auth.sql
+run "$fixture_dir"/supabase/migrations/20261112_login_id_auth.sql
 # Extract only the existing helper definitions, not the later trigger loop.
 awk '/^create or replace function public.current_user_org_id\(\)/{emit=1} /^create or replace function public.protect_profile_privileged_columns\(\)/{emit=0} emit' "$fixture_dir/apply.sql" > "$fixture_dir/helpers.sql"
 run "$fixture_dir/helpers.sql"
-run supabase/migrations/20261111_quotation_items.sql
-run supabase/migrations/20261111_quote_case_export.sql
+run "$fixture_dir"/supabase/migrations/20261111_quotation_items.sql
+run "$fixture_dir"/supabase/migrations/20261111_quote_case_export.sql
 # The postgres image alone does not run Storage API service migrations.
 # Supply the bucket metadata columns used by the application in this CI-only fixture.
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
@@ -52,7 +55,7 @@ drop table public.petty_cash_disbursements;
 drop table public.petty_cash_top_up_requests;
 drop table public.petty_cash_accounts;
 SQL
-run supabase/migrations/20261111_petty_cash.sql
+run "$fixture_dir"/supabase/migrations/20261111_petty_cash.sql
 run "$fixture_dir/apply.sql"
 # Explicit ordering for remaining historical dependencies; do not replay old patches blindly.
 for name in \
@@ -80,12 +83,12 @@ for name in \
   20261130_fix_temp_location_org_trigger_order \
   20261130_three_roles_temp_location_admin \
   20261201_line_rich_menu_role_routing; do
-  run "supabase/migrations/$name.sql"
+  run "$fixture_dir/supabase/migrations/$name.sql"
 done
 # Simulate known PR120 objects before applying V1.1 candidates.
 run supabase/tests/v11_upgrade_legacy_fixture.sql
 # The deployment candidates must all compile and run in order.
 shopt -s nullglob
-for file in supabase/migrations/20261206*.sql supabase/migrations/20261207*.sql supabase/migrations/20261208*.sql supabase/migrations/20261209*.sql; do run "$file"; done
+for file in "$fixture_dir"/supabase/migrations/20261206*.sql "$fixture_dir"/supabase/migrations/20261207*.sql "$fixture_dir"/supabase/migrations/20261208*.sql "$fixture_dir"/supabase/migrations/20261209*.sql; do run "$file"; done
 
 run supabase/tests/v11_upgrade_legacy_verify.sql

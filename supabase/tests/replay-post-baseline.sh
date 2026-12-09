@@ -12,9 +12,8 @@ count=0
 for file in supabase/migrations/*.sql; do
   name=${file##*/}
   version=${name%%_*}
-  if [[ "$version" =~ ^[0-9]{8}$ && "$version" < "${cutoff:0:8}" ]]; then continue; fi
   [[ "$version" =~ ^[0-9]{14}$ ]] || { echo "Invalid migration version: $name"; exit 1; }
-  [[ "$version" > "$cutoff" ]] || continue
+  [[ "$version" > "$cutoff" ]] || { echo "Retired migration in active directory: $name"; exit 1; }
   [[ "$version" > "$last" ]] || { echo "Duplicate or unordered migration version: $name"; exit 1; }
   echo "::group::Post-baseline migration: $name"
   psql -X -v ON_ERROR_STOP=1 -f "$file"
