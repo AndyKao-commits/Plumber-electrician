@@ -36,6 +36,8 @@ npm run dev
 3. 既有帳號保留；新增成員一律由網站管理員後台開通
 4. 重啟 `npm run dev` → 登入頁改為 Email／密碼
 
+新版現行結構基準見 [`supabase/schema/README.md`](supabase/schema/README.md)：一般 Database Check 直接初始化已核對的 881 個物件，再套用基準截止點之後的新 Migration；舊 Migration 僅保留歷史及選擇性的隔離升級測試用途。不得用初始化腳本重建正式資料庫。
+
 詳見 `docs/engineer-handoff/supabase-setup.md`。
 
 ## 開發策略
