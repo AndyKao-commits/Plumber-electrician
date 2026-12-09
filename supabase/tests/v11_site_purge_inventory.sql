@@ -586,3 +586,68 @@ do $$ declare sid uuid:='c2330000-0000-4000-8000-000000000001'; begin
  then raise exception 'active location scope inconsistent'; end if;
 end $$;
 rollback;
+
+-- Independent temporary-location purge: real settlement, attachment catalog,
+-- explicit manager confirmation, unrelated and shared evidence retained.
+begin;
+insert into public.organizations(id,name) values
+ ('a2400000-0000-4000-8000-000000000001','CI temp purge'),
+ ('a2400000-0000-4000-8000-000000000002','CI temp outside');
+insert into public.profiles(id,organization_id,name,role,access_template) values
+ ('b2400000-0000-4000-8000-000000000001','a2400000-0000-4000-8000-000000000001','CI manager','boss','owner'),
+ ('b2400000-0000-4000-8000-000000000002','a2400000-0000-4000-8000-000000000001','CI worker','employee','member'),
+ ('b2400000-0000-4000-8000-000000000003','a2400000-0000-4000-8000-000000000002','CI outside','boss','owner');
+select set_config('request.jwt.claim.sub','b2400000-0000-4000-8000-000000000001',true);
+insert into public.temporary_locations(id,organization_id,name,normalized_name,is_active,created_by) values
+ ('c2400000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI temp target','ci temp target',true,auth.uid()),
+ ('c2400000-0000-4000-8000-000000000002',public.current_user_org_id(),'CI temp keep','ci temp keep',true,auth.uid());
+insert into public.photo_uploads(id,organization_id,uploaded_by,storage_path,source,status) values
+ ('d2400000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2400000-0000-4000-8000-000000000002','a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-exclusive.jpg','app-receipt','linked'),
+ ('d2400000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2400000-0000-4000-8000-000000000002','a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-shared.jpg','app-receipt','linked');
+insert into storage.objects(bucket_id,name) values
+ ('site-photos','a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-exclusive.jpg'),
+ ('site-photos','a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-shared.jpg');
+insert into public.expense_reports(id,organization_id,temporary_location_id,item,amount,status,reported_by,reported_by_name,receipt_photo_path) values
+ ('e2400000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2400000-0000-4000-8000-000000000001','CI own expense',100,'pending_review','b2400000-0000-4000-8000-000000000002','CI worker','a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-exclusive.jpg'),
+ ('e2400000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2400000-0000-4000-8000-000000000002','CI other expense',200,'pending_review','b2400000-0000-4000-8000-000000000002','CI worker','a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-shared.jpg');
+insert into public.cash_receipt_reports(id,organization_id,temporary_location_id,amount,status,reported_by,reported_by_name,proof_photo_path) values
+ ('e2400000-0000-4000-8000-000000000003',public.current_user_org_id(),'c2400000-0000-4000-8000-000000000001',300,'pending_confirm','b2400000-0000-4000-8000-000000000002','CI worker','a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-shared.jpg');
+insert into public.employee_advances(id,organization_id,employee_id,employee_name,temporary_location_id,item,amount,status) values
+ ('e2400000-0000-4000-8000-000000000004',public.current_user_org_id(),'b2400000-0000-4000-8000-000000000002','CI worker','c2400000-0000-4000-8000-000000000001','CI advance',123,'open');
+select public.settle_employee_advances_atomic(array['e2400000-0000-4000-8000-000000000004'::uuid]);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2400000-0000-4000-8000-000000000002',true);
+do $$ begin
+ begin perform public.get_temporary_location_delete_preview('c2400000-0000-4000-8000-000000000001'); raise exception 'worker preview allowed'; exception when insufficient_privilege then null; end;
+end $$;
+select set_config('request.jwt.claim.sub','b2400000-0000-4000-8000-000000000003',true);
+do $$ begin
+ begin perform public.delete_temporary_location_confirmed('c2400000-0000-4000-8000-000000000001','{}'); raise exception 'cross-org deletion allowed'; exception when insufficient_privilege then null; end;
+end $$;
+select set_config('request.jwt.claim.sub','b2400000-0000-4000-8000-000000000001',true);
+do $$ declare tid uuid:='c2400000-0000-4000-8000-000000000001'; p jsonb; result jsonb; begin
+ p:=public.get_temporary_location_delete_preview(tid);
+ if p->>'expenseCount' is distinct from '2' or p->>'receiptCount' is distinct from '1'
+ or p->>'advanceCount' is distinct from '1' or p->>'attachmentCount' is distinct from '2' then raise exception 'temp preview counts wrong: %',p; end if;
+ begin perform public.delete_temporary_location_confirmed(tid,p||'{"revision":"stale"}'); raise exception 'stale preview accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ result:=public.delete_temporary_location_confirmed(tid,p);
+ if result->>'storage_pending' is distinct from '1' then raise exception 'exclusive cleanup count wrong: %',result; end if;
+ if exists(select 1 from public.temporary_locations where id=tid)
+ or exists(select 1 from public.expense_reports where temporary_location_id=tid)
+ or exists(select 1 from public.cash_receipt_reports where temporary_location_id=tid)
+ or exists(select 1 from public.employee_advances where temporary_location_id=tid)
+ or not exists(select 1 from public.expense_reports where id='e2400000-0000-4000-8000-000000000002')
+ then raise exception 'temp purge scope incorrect'; end if;
+ if not public.site_purge_cleanup_allowed('a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-exclusive.jpg')
+ or public.site_purge_cleanup_allowed('a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-shared.jpg') then raise exception 'attachment cleanup authorization incorrect'; end if;
+ begin perform public.delete_temporary_location_confirmed(tid,p); raise exception 'duplicate deletion allowed'; exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+do $$ begin
+ if exists(select 1 from public.photo_uploads where id='d2400000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.photo_uploads where id='d2400000-0000-4000-8000-000000000002')
+ or not exists(select 1 from storage.objects where bucket_id='site-photos' and name='a2400000-0000-4000-8000-000000000001/b2400000-0000-4000-8000-000000000002/receipt-exclusive.jpg')
+ or not exists(select 1 from public.audit_logs where action='temporary_location.delete' and target_id='c2400000-0000-4000-8000-000000000001')
+ then raise exception 'metadata/storage/audit mismatch'; end if;
+end $$;
+rollback;
