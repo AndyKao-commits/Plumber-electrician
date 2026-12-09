@@ -1,12 +1,12 @@
 {
-  "source": "Production PostgreSQL 17.11 catalog, read-only",
-  "migration": "20261209202600_v11_retire_sync_and_push_outbox",
+  "source": "Production PostgreSQL 17.11 read-only snapshot minus four objects verified by isolated Database Check #372; production migration pending",
+  "migration": "20261209231400_v11_retire_erp_types_and_guard",
   "counts": {
     "constraint": 304,
-    "enum": 12,
+    "enum": 9,
     "index": 138,
     "policy": 135,
-    "routine": 151,
+    "routine": 150,
     "schema": 2,
     "table": 53,
     "trigger": 90
@@ -1539,11 +1539,6 @@
     },
     {
       "kind": "enum",
-      "name": "public.emergency_limit_event_type",
-      "checksum": "4a1ea31d451db44f964fe6b904e69497"
-    },
-    {
-      "kind": "enum",
       "name": "public.job_type",
       "checksum": "e3a4f194a50667d1d56525a98dc733ac"
     },
@@ -1561,16 +1556,6 @@
       "kind": "enum",
       "name": "public.project_status",
       "checksum": "c4c1a41d2d342f7ee89d9f78814de0d4"
-    },
-    {
-      "kind": "enum",
-      "name": "public.purchase_mode",
-      "checksum": "9068f4e95cec820b6ca1b472bec12976"
-    },
-    {
-      "kind": "enum",
-      "name": "public.purchase_status",
-      "checksum": "48ff6430eb102453c53225a0bac22855"
     },
     {
       "kind": "enum",
@@ -3576,11 +3561,6 @@
       "kind": "routine",
       "name": "public.protect_profile_privileged_columns()",
       "checksum": "15a7764e5df190d3de0d6de947890c79"
-    },
-    {
-      "kind": "routine",
-      "name": "public.protect_purchase_approval_transition()",
-      "checksum": "7307d1b99268c63098803cce2cdae446"
     },
     {
       "kind": "routine",
