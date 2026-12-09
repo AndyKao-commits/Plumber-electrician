@@ -140,4 +140,29 @@ do $$ begin
  or (select count(*) from public.audit_logs where action='attendance.delete' and target_id='d1600000-0000-4000-8000-000000000001')<>1
  then raise exception 'attendance purge scope, salary or audit incorrect'; end if;
 end $$;
+
+-- Independent approved correction deletion preserves the actual attendance.
+select set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000004',true);
+set local role authenticated;
+insert into public.attendance_corrections(id,organization_id,user_id,proposed_clock_in_at,proposed_clock_out_at,reason,status)
+values('e1600000-0000-4000-8000-000000000003',public.current_user_org_id(),auth.uid(),'2026-11-05T01:00:00Z','2026-11-05T09:00:00Z','CI independent correction','pending');
+select set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000001',true);
+do $independent$
+declare cid uuid:='e1600000-0000-4000-8000-000000000003'; p jsonb; aid uuid; original jsonb;
+begin
+ perform public.approve_attendance_correction_atomic(cid);
+ select id,to_jsonb(a) into strict aid,original from public.attendance a
+ where a.user_id='b1600000-0000-4000-8000-000000000004' and a.clock_in_at='2026-11-05T01:00:00Z';
+ p:=public.get_attendance_correction_delete_preview(cid);
+ if p->>'status' is distinct from 'approved' then raise exception 'approved preview missing'; end if;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000004',true);
+ begin perform public.delete_attendance_correction_confirmed(cid,p); raise exception 'worker correction deletion accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000002',true);
+ begin perform public.delete_attendance_correction_confirmed(cid,p||'{"revision":"stale"}'); raise exception 'stale correction accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ perform public.delete_attendance_correction_confirmed(cid,p);
+ if exists(select 1 from public.attendance_corrections where id=cid)
+ or (select to_jsonb(a) from public.attendance a where id=aid) is distinct from original
+ then raise exception 'correction deletion altered actual attendance'; end if;
+end $independent$;
+reset role;
 rollback;
