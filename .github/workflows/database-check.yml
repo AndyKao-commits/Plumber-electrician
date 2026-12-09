@@ -121,6 +121,8 @@ jobs:
           test "$result" -eq 1
       - name: Verify retired ERP catalog objects are absent from clean baseline
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
+      - name: Verify platform default ACL and attendance schedule registration
+        run: bash supabase/tests/verify-baseline-platform.sh
       - name: V1.1 manager authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
       - name: Atomic site assignment and membership authorization
