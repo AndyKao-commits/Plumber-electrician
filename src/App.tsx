@@ -10,6 +10,7 @@ import { HomePage } from '@/pages/HomePage'
 import { LineBindCallbackPage } from '@/pages/LineBindCallbackPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MorePage } from '@/pages/MorePage'
+import { NlpTestPage } from '@/pages/NlpTestPage'
 import { AnnouncementAdmin } from '@/components/OrgAnnouncements'
 import { NotificationsPage } from '@/pages/NotificationsPage'
 import { PhotosPage } from '@/pages/PhotosPage'
@@ -112,6 +113,7 @@ export default function App() {
             <Route path="/attendance" element={<Protected><AttendancePage /></Protected>} />
             <Route path="/expenses" element={<Protected><ExpensesPage /></Protected>} />
             <Route path="/more" element={<Protected><MorePage /></Protected>} />
+            <Route path="/nlp-test" element={<Protected><NlpTestPage /></Protected>} />
             <Route path="/quotes" element={<Protected><QuotesPage /></Protected>} />
             <Route path="/quotes/:quoteId" element={<Protected><QuoteDetailPage /></Protected>} />
             <Route path="/notifications" element={<Protected><NotificationsPage /></Protected>} />
