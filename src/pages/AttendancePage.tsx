@@ -14,6 +14,7 @@ import {
   summarizeAttendanceDay,
   summarizeDayShifts,
 } from '@/domain/attendanceTimeline'
+import { isBossLike } from '@/domain/roleGroups'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { AttendanceDeleteButton } from '@/components/AttendanceDeleteButton'
 import { LocationDeleteButton } from '@/components/LocationDeleteButton'
@@ -437,7 +438,7 @@ export function AttendancePage() {
       </section>
 
       <section className="panel stack">
-        <strong>我的補打卡紀錄</strong>
+        <strong>{isBossLike(user) ? '團隊補打卡紀錄' : '我的補打卡紀錄'}</strong>
         <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
           管理員可自行核准補打卡；主管及師傅須由其他具核准權限的人員處理。
         </p>
@@ -450,8 +451,7 @@ export function AttendancePage() {
           <div className="empty">尚無補打卡申請</div>
         ) : (
           corrections
-            .filter((c) => !canApproveCorrections || c.userId === user?.id)
-            .slice(0, 20)
+            .filter((c) => isBossLike(user) || c.userId === user?.id)
             .map((c) => (
               <div key={c.id} className="site-link">
                 <div className="row between">
@@ -465,7 +465,7 @@ export function AttendancePage() {
                   </span>
                 </div>
                 <p style={{ marginTop: 8 }}>
-                  擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
+                  {isBossLike(user) && c.userName ? `${c.userName} · ` : ''}擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
                   {c.proposedClockOutAt
                     ? ` → ${formatTaipei(c.proposedClockOutAt, 'HH:mm')}`
                     : ''}
@@ -486,6 +486,7 @@ export function AttendancePage() {
                 <p className="muted" style={{ margin: 0 }}>
                   {c.reason}
                 </p>
+                <AttendanceDeleteButton attendanceId={c.id} correction />
               </div>
             ))
         )}
