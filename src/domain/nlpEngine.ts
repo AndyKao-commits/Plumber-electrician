@@ -30,7 +30,28 @@ export interface SemanticResult {
   reason?: string
 }
 
-type Rule = { id: IntentId; terms: readonly string[]; weight: number }
+export interface ManagedSemanticRule {
+  kind: 'intent' | 'synonym' | 'example'
+  intentId: IntentId
+  term: string
+  priority: number
+  enabled: boolean
+}
+type Rule = { id: IntentId; terms: readonly string[]; weight: number; exact?: boolean }
+const ALLOWED_INTENTS = new Set<IntentId>([
+  'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
+  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query',
+])
+function compileRules(managed: readonly ManagedSemanticRule[]): Rule[] {
+  return managed.slice(0, 100).flatMap(row => {
+    if (!row.enabled || !ALLOWED_INTENTS.has(row.intentId) ||
+      !['intent', 'synonym', 'example'].includes(row.kind) ||
+      !Number.isInteger(row.priority) || Math.abs(row.priority) > 100) return []
+    const term = normalizeWorkText(row.term)
+    if (term.length < 2 || term.length > 80) return []
+    return [{ id: row.intentId, terms: [term], weight: 4 + row.priority / 100, exact: row.kind === 'example' }]
+  })
+}
 const RULES: readonly Rule[] = [
   { id: 'expense.advance', terms: ['代墊', '先墊', '我先付', '墊錢'], weight: 6 },
   { id: 'receipt.create', terms: ['收款', '收到錢', '客人付款', '收到款'], weight: 5 },
@@ -91,11 +112,11 @@ function extractDate(text: string, now: Date): string | undefined {
   return taipeiDate(now, relative[0] === '昨天' ? -1 : relative[0] === '明天' ? 1 : 0)
 }
 
-function parseClause(text: string, now: Date): SemanticAction[] {
+function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
   if (/(?:不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|開工|記帳|收款|代墊|待辦)/.test(text)) return []
-  const scored = RULES.map(rule => {
-    const hits = rule.terms.filter(term => text.includes(term))
+  const scored = rules.map(rule => {
+    const hits = rule.terms.filter(term => rule.exact ? text === term : text.includes(term))
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
   }).filter(candidate => candidate.score > 0)
   if (!scored.length) return []
@@ -134,14 +155,15 @@ function parseClause(text: string, now: Date): SemanticAction[] {
 }
 
 /** 由受信任的呼叫方提供時間；不從使用者文字或 AI 猜造正式時間。 */
-export function understandWorkText(input: string, now = new Date()): SemanticResult {
+export function understandWorkText(input: string, now = new Date(), managedRules: readonly ManagedSemanticRule[] = []): SemanticResult {
   if (typeof input !== 'string' || input.length > MAX_LENGTH || !Number.isFinite(now.getTime())) {
     return { status: 'unknown', normalizedText: '', actions: [], reason: '輸入過長或格式無效' }
   }
   const normalizedText = normalizeWorkText(input)
   if (!normalizedText) return { status: 'unknown', normalizedText, actions: [], reason: '沒有輸入內容' }
   const clauses = normalizedText.split(/(?:然後|另外|還要|接著)/).map(v => v.trim()).filter(Boolean)
-  const actions = clauses.flatMap(clause => parseClause(clause, now))
+  const rules = [...RULES, ...compileRules(managedRules)]
+  const actions = clauses.flatMap(clause => parseClause(clause, now, rules))
   if (!actions.length) return { status: 'unknown', normalizedText, actions: [], reason: '尚無符合的規則' }
   return {
     status: actions.some(a => a.missing.length || a.ambiguities.length) ? 'needs_clarification' : 'recognized',
