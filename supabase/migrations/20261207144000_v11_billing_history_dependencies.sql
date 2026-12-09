@@ -50,18 +50,18 @@ alter table public.customer_refunds enable row level security;
 drop policy if exists customer_credit_notes_org_all on public.customer_credit_notes;
 drop policy if exists customer_credit_notes_manager_all on public.customer_credit_notes;
 create policy customer_credit_notes_manager_all on public.customer_credit_notes for all to authenticated
-using (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and public.current_user_feature_enabled('quotes')
+using (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and exists(select 1 from public.profiles actor where actor.id=auth.uid() and coalesce(actor.account_status,'active')='active' and (actor.role::text in ('boss','owner') or actor.access_template='owner'))
  and exists(select 1 from public.quotations q where q.id=customer_credit_notes.quotation_id and q.organization_id=customer_credit_notes.organization_id)
  and (billing_document_id is null or exists(select 1 from public.billing_documents d where d.id=customer_credit_notes.billing_document_id and d.quotation_id=customer_credit_notes.quotation_id and d.organization_id=customer_credit_notes.organization_id)))
-with check (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and public.current_user_feature_enabled('quotes')
+with check (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and exists(select 1 from public.profiles actor where actor.id=auth.uid() and coalesce(actor.account_status,'active')='active' and (actor.role::text in ('boss','owner') or actor.access_template='owner'))
  and exists(select 1 from public.quotations q where q.id=customer_credit_notes.quotation_id and q.organization_id=customer_credit_notes.organization_id)
  and (billing_document_id is null or exists(select 1 from public.billing_documents d where d.id=customer_credit_notes.billing_document_id and d.quotation_id=customer_credit_notes.quotation_id and d.organization_id=customer_credit_notes.organization_id)));
 drop policy if exists customer_refunds_org_all on public.customer_refunds;
 drop policy if exists customer_refunds_manager_all on public.customer_refunds;
 create policy customer_refunds_manager_all on public.customer_refunds for all to authenticated
-using (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and public.current_user_feature_enabled('quotes')
+using (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and exists(select 1 from public.profiles actor where actor.id=auth.uid() and coalesce(actor.account_status,'active')='active' and (actor.role::text in ('boss','owner') or actor.access_template='owner'))
  and exists(select 1 from public.customer_payments p where p.id=customer_refunds.payment_id and p.quotation_id=customer_refunds.quotation_id and p.organization_id=customer_refunds.organization_id))
-with check (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and public.current_user_feature_enabled('quotes')
+with check (organization_id=public.current_user_org_id() and public.current_user_is_boss_like() and exists(select 1 from public.profiles actor where actor.id=auth.uid() and coalesce(actor.account_status,'active')='active' and (actor.role::text in ('boss','owner') or actor.access_template='owner'))
  and exists(select 1 from public.customer_payments p where p.id=customer_refunds.payment_id and p.quotation_id=customer_refunds.quotation_id and p.organization_id=customer_refunds.organization_id));
 revoke all on public.customer_credit_notes,public.customer_refunds from anon;
 grant select,insert,update,delete on public.customer_credit_notes,public.customer_refunds to authenticated;
