@@ -121,7 +121,9 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
   }).filter(candidate => candidate.score > 0)
   if (!scored.length) return []
   scored.sort((a, b) => b.score - a.score)
-  const winners = scored.filter(candidate => candidate.score === scored[0].score)
+  const top = scored.filter(candidate => candidate.score === scored[0].score)
+  const winners = top.filter((candidate, index) =>
+    top.findIndex(other => other.rule.id === candidate.rule.id) === index)
   const differentIntents = new Set(winners.map(candidate => candidate.rule.id))
   const ambiguousIntent = differentIntents.size > 1
   return winners.map(({ rule, hits, score }) => {
