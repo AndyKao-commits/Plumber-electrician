@@ -32,6 +32,7 @@ describe('工程管家第一階段語意判斷', () => {
     expect(missing.actions[0].missing).toContain('amount')
     const ambiguous = understandWorkText('買水管花了800元和電線200元', now)
     expect(ambiguous.actions[0].ambiguities).toContain('金額有多個或格式不明')
+    expect(understandWorkText('買水管花了一百二塊', now).actions[0].ambiguities).toContain('金額有多個或格式不明')
   })
 
   it('自訂規則僅以受限字面詞比對，不產生執行指令', () => {
