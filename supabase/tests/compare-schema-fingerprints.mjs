@@ -1,10 +1,6 @@
 import { readFileSync } from 'node:fs'
-const snapshot = JSON.parse(readFileSync(new URL('../schema/fingerprints.json',import.meta.url),'utf8')).objects
-const mode=process.argv[3]
-if(mode!==undefined&&mode!=='--after-erp-cleanup')throw new Error('Unsupported comparison mode')
-const retired=new Set(['enum\tpublic.purchase_mode','enum\tpublic.purchase_status','enum\tpublic.emergency_limit_event_type','routine\tpublic.protect_purchase_approval_transition()'])
-const expected=mode==='--after-erp-cleanup'?snapshot.filter(x=>!retired.has(x.kind+'\t'+x.name)):snapshot
-if(mode==='--after-erp-cleanup'&&snapshot.length-expected.length!==4)throw new Error('Expected exactly four retired snapshot objects')
+const expected = JSON.parse(readFileSync(new URL('../schema/fingerprints.json',import.meta.url),'utf8')).objects
+if(expected.length!==881)throw new Error('Expected 881 retained catalog objects')
 const actual = readFileSync(process.argv[2],'utf8').trimEnd().split('\n').filter(Boolean).map(line=>{
   const fields=line.split('\t')
   if(fields.length!==3||!/^[a-f0-9]{32}$/.test(fields[2])) throw new Error('Invalid fingerprint row: '+line)
