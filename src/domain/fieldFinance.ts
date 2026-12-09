@@ -438,6 +438,8 @@ export function filterCashLedger(
     }
     if (filter.status === 'active' || filter.status == null || filter.status === '') {
       if (!isActiveFinanceStatus(r.status)) return false
+    } else if (filter.status === 'pending') {
+      if (r.status !== 'pending_review' && r.status !== 'pending_confirm') return false
     } else if (filter.status !== 'all' && r.status !== filter.status) {
       return false
     }
@@ -486,4 +488,12 @@ export function summarizeLedger(rows: LedgerEntry[]): {
     count: rows.filter((r) => r.status !== 'cancelled').length,
     cancelledCount,
   }
+}
+
+/** Pending reviews span all months; the monthly summary never inherits ledger filters. */
+export function pendingFinanceFilter(kind: LedgerEntryKind | 'all') {
+  return { month: '', kind, status: kind === 'all' ? 'pending' : kind === 'expense' ? 'pending_review' : 'pending_confirm', siteId: 'all' } as const
+}
+export function monthlyConfirmedFinance(rows: LedgerEntry[], month: string) {
+  return summarizeLedger(filterCashLedger(rows, { month, status: 'confirmed' }))
 }

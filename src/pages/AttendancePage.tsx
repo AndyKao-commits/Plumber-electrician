@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { formatDistanceStrict } from 'date-fns'
 import { zhTW } from 'date-fns/locale'
@@ -14,7 +14,10 @@ import {
   summarizeAttendanceDay,
   summarizeDayShifts,
 } from '@/domain/attendanceTimeline'
+import { isBossLike } from '@/domain/roleGroups'
 import { selectOpenSites } from '@/domain/siteStatus'
+import { AttendanceDeleteButton } from '@/components/AttendanceDeleteButton'
+import { LocationDeleteButton } from '@/components/LocationDeleteButton'
 import { useAttendance } from '@/hooks/useAttendance'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
@@ -72,6 +75,12 @@ export function AttendancePage() {
     rejectCorrectionError,
   } = useAttendance(user?.id)
 
+  const correctionOperationId = useRef<string | null>(null)
+  const submittingCorrection = useRef(false)
+  const [correctionMessage, setCorrectionMessage] = useState('')
+  const [correctionError, setCorrectionError] = useState('')
+  const [attendanceMessage, setAttendanceMessage] = useState('')
+  const [attendanceError, setAttendanceError] = useState('')
   const [linkAttendanceId, setLinkAttendanceId] = useState('')
   const [proposedIn, setProposedIn] = useState('')
   const [proposedOut, setProposedOut] = useState('')
@@ -130,7 +139,7 @@ export function AttendancePage() {
   })
 
   function fillFromRecord(attendanceId: string) {
-    setLinkAttendanceId(attendanceId)
+    setLinkAttendanceId(attendanceId.startsWith('pending-') ? '' : attendanceId)
     const record = history.find((h) => h.id === attendanceId)
     if (!record) return
     setProposedIn(isoToTaipeiLocal(record.clockInAt))
@@ -145,18 +154,44 @@ export function AttendancePage() {
 
   async function onSubmitCorrection(event: FormEvent) {
     event.preventDefault()
-    await applyCorrection({
-      attendanceId: linkAttendanceId || null,
-      proposedClockInAt: taipeiLocalToIso(proposedIn),
-      proposedClockOutAt: proposedOut ? taipeiLocalToIso(proposedOut) : null,
-      proposedSiteId: proposedSiteId || null,
-      reason,
-    })
-    setReason('')
-    setLinkAttendanceId('')
-    setProposedIn('')
-    setProposedOut('')
-    setProposedSiteId('')
+    if (submittingCorrection.current) return
+    setCorrectionError('')
+    setCorrectionMessage('')
+    submittingCorrection.current = true
+    try {
+      if (!user || !navigator.onLine) throw new Error('請登入並連線後送出更正申請')
+      correctionOperationId.current ??= crypto.randomUUID()
+      await applyCorrection({
+        clientOperationId: correctionOperationId.current,
+        attendanceId: linkAttendanceId && !linkAttendanceId.startsWith('pending-') ? linkAttendanceId : null,
+        proposedClockInAt: taipeiLocalToIso(proposedIn),
+        proposedClockOutAt: proposedOut ? taipeiLocalToIso(proposedOut) : null,
+        proposedSiteId: proposedSiteId || null,
+        reason,
+      })
+      correctionOperationId.current = null
+      setCorrectionMessage('更正申請已送出，尚待核准')
+      setReason('')
+      setLinkAttendanceId('')
+      setProposedIn('')
+      setProposedOut('')
+      setProposedSiteId('')
+    } catch (error) {
+      setCorrectionError(error instanceof Error ? error.message : '更正申請失敗')
+    } finally {
+      submittingCorrection.current = false
+    }
+  }
+
+  async function runAttendance(action: () => Promise<unknown>, success: string) {
+    setAttendanceMessage('')
+    setAttendanceError('')
+    try {
+      await action()
+      setAttendanceMessage(success)
+    } catch (error) {
+      setAttendanceError(error instanceof Error ? error.message : '操作失敗，請稍後再試')
+    }
   }
 
   return (
@@ -168,7 +203,7 @@ export function AttendancePage() {
           <>
             <div className="attendance-day-card is-open">
               <div className="row between" style={{ alignItems: 'center' }}>
-                <span className="badge ok">上班中</span>
+                <span className="badge">上班中</span>
                 <span className="muted">
                   已打卡{' '}
                   {formatDistanceStrict(new Date(openShift.clockInAt), new Date(), {
@@ -199,10 +234,10 @@ export function AttendancePage() {
                   const siteId = e.target.value
                   if (!siteId) return
                   const site = sites.find((s) => s.id === siteId)
-                  void assignSite({
+                  void runAttendance(() => assignSite({
                     siteId,
                     jobType: site?.kind === 'repair' ? 'repair' : 'project',
-                  })
+                  }), '工地已更新')
                 }}
               >
                 <option value="">選擇工地</option>
@@ -218,7 +253,7 @@ export function AttendancePage() {
               type="button"
               className="btn btn-steel btn-block"
               disabled={isClockingOut}
-              onClick={() => void clockOut()}
+              onClick={() => void runAttendance(clockOut, '已下班')}
             >
               {isClockingOut ? '下班中…' : '下班打卡'}
             </button>
@@ -228,23 +263,25 @@ export function AttendancePage() {
             type="button"
             className="clock-btn in"
             disabled={isClockingIn}
-            onClick={() => void clockIn()}
+            onClick={() => void runAttendance(clockIn, '已上班')}
           >
             {isClockingIn ? '打卡中…' : '一鍵上班'}
           </button>
         )}
+        {attendanceMessage ? <p role="status" style={{ color: attendanceMessage.includes('草稿') ? 'var(--color-ink-muted)' : 'var(--status-ok-ink)' }}>{attendanceMessage}</p> : null}
+        {attendanceError ? <p role="alert" className="error">{attendanceError}</p> : null}
       </section>
 
       {canApproveCorrections && pendingCorrections.length > 0 ? (
         <section className="panel stack">
           <strong>待核准補打卡</strong>
           <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-            老闆身分可核准自己的申請；管理員只能核准其他人的申請。
+            管理員可核准自己的申請；主管只能核准其他人的申請。
           </p>
           {pendingCorrections.map((c) => (
             <div key={c.id} className="site-link stack">
               <div className="row between">
-                <span className="badge">待核准</span>
+                <span className="badge pending">待核准</span>
                 <span className="muted">
                   {formatTaipei(c.createdAt, 'MM/dd HH:mm')}
                 </span>
@@ -329,7 +366,7 @@ export function AttendancePage() {
               onChange={(e) => fillFromRecord(e.target.value)}
             >
               <option value="">漏打補登（無原始紀錄）</option>
-              {history.map((record) => (
+              {history.filter(record => !record.id.startsWith('pending-')).map((record) => (
                 <option key={record.id} value={record.id}>
                   {formatTaipei(record.clockInAt, 'MM/dd HH:mm')}
                   {record.clockOutAt
@@ -392,6 +429,8 @@ export function AttendancePage() {
           >
             {isApplyingCorrection ? '送出中…' : '送出更正申請'}
           </button>
+          {correctionMessage ? <p role="status">{correctionMessage}</p> : null}
+          {correctionError ? <p role="alert" className="error">{correctionError}</p> : null}
           {applyCorrectionError ? (
             <p className="error">{(applyCorrectionError as Error).message}</p>
           ) : null}
@@ -399,21 +438,20 @@ export function AttendancePage() {
       </section>
 
       <section className="panel stack">
-        <strong>我的補打卡紀錄</strong>
+        <strong>{isBossLike(user) ? '團隊補打卡紀錄' : '我的補打卡紀錄'}</strong>
         <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-          老闆身分可自行核准補打卡；一般管理員仍須由其他核准人處理。
+          管理員可自行核准補打卡；主管及師傅須由其他具核准權限的人員處理。
         </p>
         {ownPendingCorrections.length > 0 ? (
           <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-            目前有 {ownPendingCorrections.length} 筆待核准；老闆可在上方直接處理。
+            目前有 {ownPendingCorrections.length} 筆待核准；管理員可在上方直接處理。
           </p>
         ) : null}
         {corrections.length === 0 ? (
           <div className="empty">尚無補打卡申請</div>
         ) : (
           corrections
-            .filter((c) => !canApproveCorrections || c.userId === user?.id)
-            .slice(0, 20)
+            .filter((c) => isBossLike(user) || c.userId === user?.id)
             .map((c) => (
               <div key={c.id} className="site-link">
                 <div className="row between">
@@ -427,7 +465,7 @@ export function AttendancePage() {
                   </span>
                 </div>
                 <p style={{ marginTop: 8 }}>
-                  擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
+                  {isBossLike(user) && c.userName ? `${c.userName} · ` : ''}擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
                   {c.proposedClockOutAt
                     ? ` → ${formatTaipei(c.proposedClockOutAt, 'HH:mm')}`
                     : ''}
@@ -448,6 +486,7 @@ export function AttendancePage() {
                 <p className="muted" style={{ margin: 0 }}>
                   {c.reason}
                 </p>
+                <AttendanceDeleteButton attendanceId={c.id} correction />
               </div>
             ))
         )}
@@ -615,6 +654,7 @@ export function AttendancePage() {
                     >
                       申請更正
                     </button>
+                    <AttendanceDeleteButton attendanceId={seg.id} />
                   </div>
                 ))}
 
@@ -674,6 +714,7 @@ export function AttendancePage() {
                                 {ev.address}
                               </p>
                             ) : null}
+                            <LocationDeleteButton locationId={ev.id} />
                           </div>
                         ))}
                       </>

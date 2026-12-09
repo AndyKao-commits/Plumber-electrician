@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   assertCanApproveAttendanceCorrection,
-  assertCanApprovePurchase,
   assertCanManageAccess,
   assertCanPublishQuote,
   assertCanViewCost,
@@ -9,7 +8,6 @@ import {
   assertPermission,
   assertSameOrganization,
   canApproveAttendanceCorrection,
-  canApprovePurchase,
   hasPermission,
   mapLegacyRoleToSpec,
   PERMISSIONS,
@@ -41,23 +39,6 @@ describe('負向：無效 UUID', () => {
 })
 
 describe('負向：未授權角色', () => {
-  it('Member 不可核准採購', () => {
-    expect(
-      canApprovePurchase({
-        actorRole: 'employee',
-        actorId: 'm1',
-        requesterId: 'm2',
-      }),
-    ).toBe(false)
-    expect(() =>
-      assertCanApprovePurchase({
-        actorRole: 'member',
-        actorId: 'm1',
-        requesterId: 'm2',
-      }),
-    ).toThrow(/無權核准/)
-  })
-
   it('Member 不可發布報價', () => {
     expect(hasPermission('employee', PERMISSIONS.QUOTE_PUBLISH)).toBe(false)
     expect(() => assertCanPublishQuote('employee')).toThrow(/無權匯出|無權發布/)
@@ -76,16 +57,8 @@ describe('負向：未授權角色', () => {
 })
 
 describe('負向：Admin 敏感財務', () => {
-  it('Admin 可核准一般／緊急採購與發布報價', () => {
-    expect(hasPermission('admin', PERMISSIONS.PURCHASE_APPROVE)).toBe(true)
+  it('Admin 可發布報價', () => {
     expect(hasPermission('admin', PERMISSIONS.QUOTE_PUBLISH)).toBe(true)
-    expect(
-      canApprovePurchase({
-        actorRole: 'admin',
-        actorId: 'a1',
-        requesterId: 'm1',
-      }),
-    ).toBe(true)
   })
 
   it('Admin 不可查看成本、毛利、薪資、銀行、權限管理', () => {
@@ -100,32 +73,6 @@ describe('負向：Admin 敏感財務', () => {
     expect(() => assertCanViewCost('admin')).toThrow(/無權查看成本/)
     expect(() => assertCanViewSensitiveFinance('admin')).toThrow(/無權查看敏感財務/)
     expect(() => assertCanManageAccess('admin')).toThrow(/無權管理存取權限/)
-  })
-})
-
-describe('自己核准自己的採購', () => {
-  it('Owner 可自審；Admin 不可自審', () => {
-    expect(
-      canApprovePurchase({
-        actorRole: 'boss',
-        actorId: 'same',
-        requesterId: 'same',
-      }),
-    ).toBe(true)
-    expect(() =>
-      assertCanApprovePurchase({
-        actorRole: 'boss',
-        actorId: 'same',
-        requesterId: 'same',
-      }),
-    ).not.toThrow()
-    expect(() =>
-      assertCanApprovePurchase({
-        actorRole: 'admin',
-        actorId: 'same',
-        requesterId: 'same',
-      }),
-    ).toThrow(/只有老闆/)
   })
 })
 
@@ -151,7 +98,7 @@ describe('負向：補打卡核准', () => {
         actorId: 'same',
         requesterId: 'same',
       }),
-    ).toThrow(/只有老闆/)
+    ).toThrow(/只有管理員/)
   })
 })
 

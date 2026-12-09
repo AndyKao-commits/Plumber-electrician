@@ -1,4 +1,3 @@
-import { assertCanApprovePurchase } from '@/domain/approvals'
 import { assertCanApproveAttendanceCorrection } from '@/domain/permissions'
 import { assertFeature } from '@/domain/featureAccess'
 import {
@@ -15,12 +14,6 @@ import {
   permissionRoleOf,
   withNormalizedFeatures,
 } from '@/domain/roleGroups'
-import {
-  assertEmergencyReserveAllowed,
-  sumOccupiedQuota,
-  type EmergencyLimitEvent,
-} from '@/domain/emergencyLimits'
-import { applyInboundMovingAverage } from '@/domain/inventoryCost'
 import {
   assertCanExportQuote,
   assertCanMarkQuoteAccept,
@@ -55,11 +48,6 @@ import {
   assertOperatingCostAmount,
 } from '@/domain/financeSummary'
 import {
-  assertCanLinkCustomerToSite,
-  assertContactName,
-  assertCustomerName,
-} from '@/domain/crm'
-import {
   assertCanMarkChangeOrderAccept,
   assertChangeOrderEditable,
   calcChangeOrderTotals,
@@ -73,7 +61,6 @@ import {
 import {
   assertQuoteAssociation,
   assertQuoteDraftEditable,
-  calcFinalPayable,
   calcQuoteItemAmount,
 } from '@/domain/rules'
 import {
@@ -97,25 +84,11 @@ import type {
   ChangeOrderKind,
   ChangeOrderStatus,
   CaseOperatingCost,
-  Customer,
   CustomerAdvance,
-  CustomerContact,
   CustomerCreditNote,
   CustomerPayment,
   CustomerRefund,
-  CustomerSiteLink,
-  MaterialSerial,
-  MaterialStock,
-  MaterialUnit,
-  MaterialUsage,
   OperatingCostKind,
-  PettyCashAccount,
-  PettyCashDisbursement,
-  PettyCashLedgerEntry,
-  PettyCashTopUpRequest,
-  Supplier,
-  SupplierExposure,
-  StockBalance,
   ExpenseReport,
   EmployeeAdvance,
   EmployeePaySetting,
@@ -126,84 +99,17 @@ import type {
   CashReceiptReport,
   PayType,
   AuditLogEntry,
-  StockLocation,
-  StockMovement,
-  StockReservation,
   PaymentAllocation,
   PaymentMethod,
-  PurchaseRecord,
   Quotation,
   QuotationItem,
   QuotationItemKind,
   QuotationVersion,
   QuoteExportFormat,
   QuoteWorkflowStatus,
-  RepairAssignment,
-  RepairCase,
-  RepairCaseStatus,
-  RepairVisit,
   SiteProject,
   TaxMode,
-  Complaint,
-  ComplaintStatus,
-  RelatedRepairCase,
-  Warranty,
-  WarrantyAssessment,
-  WarrantyAssessmentClassification,
 } from '@/domain/types'
-import {
-  assertComplaintSubject,
-  assertDistinctRelatedCases,
-  assertRelatedCasesAreAssociationOnly,
-} from '@/domain/complaints'
-import {
-  assertProblemDescription,
-  nextRepairStatusAfterDispatch,
-  nextRepairStatusAfterVisit,
-  visitCreatesAttendance,
-} from '@/domain/repairs'
-import {
-  assertWarrantyAssessmentRationale,
-  isAutoFreeByWarrantyDates,
-} from '@/domain/warranty'
-import {
-  assertNoNegativeStock,
-  assertUsageNotAlreadyPosted,
-  assertUsageQty,
-  computeUsageCost,
-} from '@/domain/materialUsage'
-import {
-  assertAvailableForConsume,
-  assertLedgerImmutable,
-  assertNoNegativeOnHand,
-  assertPositiveQty,
-  assertReservationRelease,
-  assertTransferDoesNotAffectCost,
-  sumActiveReserved,
-} from '@/domain/stockLedger'
-import {
-  assertSameOrganization as assertMaterialOrg,
-  assertSerialUniqueInOrg,
-  assertSkuUniqueInOrg,
-  assertUnitFactor,
-  convertMaterialQty,
-} from '@/domain/materialMaster'
-import {
-  applyDisbursementCredit,
-  assertApproveDoesNotCreditBalance,
-  assertCanApprove,
-  assertCanDisburse,
-  assertCanRequest,
-  assertRequestApprovable,
-  assertRequestDisbursable,
-  assertTopUpAmount,
-} from '@/domain/pettyCash'
-import {
-  assertSupplierName,
-  assertWithinCreditLimit,
-  availableCredit,
-  sumSupplierExposure,
-} from '@/domain/suppliers'
 import {
   assertBossCancelFinance,
   assertBossFinalize,
@@ -237,7 +143,6 @@ import { buildDailyWageDrafts } from '@/domain/salaryDailyWage'
 import { buildAuditEntry, type AuditAction } from '@/domain/auditLog'
 import {
   assertSpendSettingsInput,
-  assertWithinDailyPurchaseLimit,
   defaultOrgSpendSettings,
   requiresBossReview,
   type OrgSpendSettings,
@@ -248,7 +153,6 @@ import {
   normalizeProfileFields,
   normalizeProfileName,
 } from '@/domain/profileFields'
-import { roundMoney } from '@/domain/money'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 
 const ORG_ID = 'org-demo'
@@ -260,17 +164,8 @@ const KEYS = {
   attendance: 'eg.attendance.v2',
   attendanceCorrections: 'eg.attendanceCorrections.v1',
   locationCheckins: 'eg.locationCheckins.v1',
-  purchases: 'eg.purchases.v2',
   notices: 'eg.notices.v1',
   shortcuts: 'eg.shortcuts.v2',
-  emergencyEvents: 'eg.emergencyEvents.v1',
-  repairCases: 'eg.repairCases.v2',
-  repairAssignments: 'eg.repairAssignments.v1',
-  repairVisits: 'eg.repairVisits.v1',
-  warranties: 'eg.warranties.v1',
-  warrantyAssessments: 'eg.warrantyAssessments.v1',
-  complaints: 'eg.complaints.v1',
-  relatedRepairCases: 'eg.relatedRepairCases.v1',
   quotations: 'eg.quotations.v2',
   quotationItems: 'eg.quotationItems.v1',
   quotationVersions: 'eg.quotationVersions.v1',
@@ -286,22 +181,6 @@ const KEYS = {
   customerCreditNotes: 'eg.customerCreditNotes.v1',
   customerRefunds: 'eg.customerRefunds.v1',
   caseOperatingCosts: 'eg.caseOperatingCosts.v1',
-  customers: 'eg.customers.v1',
-  customerContacts: 'eg.customerContacts.v1',
-  customerSiteLinks: 'eg.customerSiteLinks.v1',
-  materials: 'eg.materials.v1',
-  materialUsages: 'eg.materialUsages.v1',
-  materialUnits: 'eg.materialUnits.v1',
-  materialSerials: 'eg.materialSerials.v1',
-  stockLocations: 'eg.stockLocations.v1',
-  stockBalances: 'eg.stockBalances.v1',
-  stockMovements: 'eg.stockMovements.v1',
-  stockReservations: 'eg.stockReservations.v1',
-  pettyCashAccounts: 'eg.pettyCashAccounts.v1',
-  pettyCashRequests: 'eg.pettyCashRequests.v1',
-  pettyCashDisbursements: 'eg.pettyCashDisbursements.v1',
-  pettyCashLedger: 'eg.pettyCashLedger.v1',
-  suppliers: 'eg.suppliers.v1',
   expenseReports: 'eg.expenseReports.v1',
   cashReceipts: 'eg.cashReceipts.v1',
   employeeAdvances: 'eg.employeeAdvances.v1',
@@ -336,16 +215,7 @@ function read<T>(key: string, fallback: T): T {
 const emptyUsers: AppUser[] = []
 const emptySites: SiteProject[] = []
 const emptyAttendance: AttendanceRecord[] = []
-const emptyPurchases: PurchaseRecord[] = []
 const emptyNotices: AppNotice[] = []
-const emptyEvents: EmergencyLimitEvent[] = []
-const emptyRepairs: RepairCase[] = []
-const emptyRepairAssignments: RepairAssignment[] = []
-const emptyRepairVisits: RepairVisit[] = []
-const emptyWarranties: Warranty[] = []
-const emptyWarrantyAssessments: WarrantyAssessment[] = []
-const emptyComplaints: Complaint[] = []
-const emptyRelatedRepairCases: RelatedRepairCase[] = []
 const emptyQuotes: Quotation[] = []
 const emptyQuoteItems: QuotationItem[] = []
 const emptyQuoteVersions: QuotationVersion[] = []
@@ -361,22 +231,6 @@ const emptyAdvanceApplications: AdvanceApplication[] = []
 const emptyCustomerCreditNotes: CustomerCreditNote[] = []
 const emptyCustomerRefunds: CustomerRefund[] = []
 const emptyCaseOperatingCosts: CaseOperatingCost[] = []
-const emptyCustomers: Customer[] = []
-const emptyCustomerContacts: CustomerContact[] = []
-const emptyCustomerSiteLinks: CustomerSiteLink[] = []
-const emptyMaterials: MaterialStock[] = []
-const emptyMaterialUsages: MaterialUsage[] = []
-const emptyMaterialUnits: MaterialUnit[] = []
-const emptyMaterialSerials: MaterialSerial[] = []
-const emptyStockLocations: StockLocation[] = []
-const emptyStockBalances: StockBalance[] = []
-const emptyStockMovements: StockMovement[] = []
-const emptyStockReservations: StockReservation[] = []
-const emptyPettyCashAccounts: PettyCashAccount[] = []
-const emptyPettyCashRequests: PettyCashTopUpRequest[] = []
-const emptyPettyCashDisbursements: PettyCashDisbursement[] = []
-const emptyPettyCashLedger: PettyCashLedgerEntry[] = []
-const emptySuppliers: Supplier[] = []
 const emptyExpenseReports: ExpenseReport[] = []
 const emptyCashReceipts: CashReceiptReport[] = []
 const emptyEmployeeAdvances: EmployeeAdvance[] = []
@@ -396,22 +250,6 @@ const emptyAuditLogs: AuditLogEntry[] = []
 
 function write<T>(key: string, value: T) {
   localStorage.setItem(key, JSON.stringify(value))
-}
-
-function normalizeLocalRepair(r: RepairCase & { title?: string }): RepairCase {
-  const problemDescription =
-    r.problemDescription?.trim() || r.title?.trim() || '（未填問題）'
-  return {
-    ...r,
-    caseNumber: r.caseNumber || `RC-${r.id.slice(-6)}`,
-    problemDescription,
-    title: r.title?.trim() || problemDescription,
-    status: r.status || 'pending_schedule',
-    customerName: r.customerName ?? null,
-    customerId: r.customerId ?? null,
-    siteId: r.siteId ?? null,
-    updatedAt: r.updatedAt || r.createdAt,
-  }
 }
 
 function normalizeLocalQuote(q: Quotation): Quotation {
@@ -550,114 +388,10 @@ function seedIfNeeded() {
     },
   ]
 
-  const seededRepairs: RepairCase[] = [
-    {
-      id: 'repair-1',
-      organizationId: ORG_ID,
-      caseNumber: 'RC-SEED-0001',
-      problemDescription: '廚房水管漏水',
-      title: '廚房水管漏水',
-      status: 'pending_schedule',
-      siteId: 'site-b',
-      customerName: '陳小姐',
-      createdAt: now,
-      updatedAt: now,
-    },
-  ]
-
-  const seededMaterials: MaterialStock[] = [
-    {
-      id: 'mat-pipe',
-      organizationId: ORG_ID,
-      name: 'PVC 管 4 分',
-      unit: '支',
-      qty: 20,
-      unitCost: 45,
-      sku: 'PVC-4',
-      trackingMode: 'quantity',
-      baseUnitCode: '支',
-      updatedAt: now,
-    },
-    {
-      id: 'mat-wire',
-      organizationId: ORG_ID,
-      name: '電線 2.0mm',
-      unit: '米',
-      qty: 100,
-      unitCost: 12.5,
-      sku: 'WIRE-20',
-      trackingMode: 'quantity',
-      baseUnitCode: '米',
-      updatedAt: now,
-    },
-    {
-      id: 'mat-pump',
-      organizationId: ORG_ID,
-      name: '加壓馬達',
-      unit: '台',
-      qty: 1,
-      unitCost: 8500,
-      sku: 'PUMP-BOOST',
-      trackingMode: 'serial',
-      baseUnitCode: '台',
-      updatedAt: now,
-    },
-  ]
-
-  const seededPurchases: PurchaseRecord[] = [
-    {
-      id: 'pur-seed-pending',
-      organizationId: ORG_ID,
-      userId: 'user-worker',
-      siteId: 'site-a',
-      supplierId: 'sup-seed-a',
-      mode: 'normal',
-      status: 'pending_approval',
-      title: '止水材料（員工申請）',
-      goodsAmount: 3000,
-      discount: 0,
-      tax: 0,
-      shipping: 150,
-      otherBuyerFees: 0,
-      finalPayable: 3150,
-      createdAt: now,
-      businessDate: formatTaipei(now, 'yyyy-MM-dd'),
-    },
-    {
-      id: 'pur-seed-approved',
-      organizationId: ORG_ID,
-      userId: 'user-boss',
-      siteId: 'site-a',
-      supplierId: 'sup-seed-a',
-      mode: 'normal',
-      status: 'approved',
-      title: '電線批發（已核准未收貨）',
-      goodsAmount: 4000,
-      discount: 0,
-      tax: 0,
-      shipping: 0,
-      otherBuyerFees: 0,
-      finalPayable: 4000,
-      createdAt: now,
-      businessDate: formatTaipei(now, 'yyyy-MM-dd'),
-      approvedBy: 'user-boss',
-      approvedAt: now,
-    },
-  ]
-
   write(KEYS.users, seededUsers)
   write(KEYS.sites, seededSites)
   write(KEYS.attendance, emptyAttendance)
-  write(KEYS.purchases, seededPurchases)
   write(KEYS.notices, seededNotices)
-  write(KEYS.emergencyEvents, emptyEvents)
-  write(KEYS.repairCases, seededRepairs)
-  write(KEYS.repairAssignments, emptyRepairAssignments)
-  write(KEYS.repairVisits, emptyRepairVisits)
-  write(KEYS.warranties, emptyWarranties)
-  write(KEYS.warrantyAssessments, emptyWarrantyAssessments)
-  write(KEYS.complaints, emptyComplaints)
-  write(KEYS.relatedRepairCases, emptyRelatedRepairCases)
   write(KEYS.quotations, emptyQuotes)
   write(KEYS.quotationItems, emptyQuoteItems)
   write(KEYS.quotationVersions, emptyQuoteVersions)
@@ -673,143 +407,6 @@ function seedIfNeeded() {
   write(KEYS.customerCreditNotes, emptyCustomerCreditNotes)
   write(KEYS.customerRefunds, emptyCustomerRefunds)
   write(KEYS.caseOperatingCosts, emptyCaseOperatingCosts)
-  write(KEYS.customers, emptyCustomers)
-  write(KEYS.customerContacts, emptyCustomerContacts)
-  write(KEYS.customerSiteLinks, emptyCustomerSiteLinks)
-  write(KEYS.materials, seededMaterials)
-  write(KEYS.materialUsages, emptyMaterialUsages)
-  write(KEYS.materialUnits, [
-    {
-      id: 'mu-pipe-base',
-      organizationId: ORG_ID,
-      materialId: 'mat-pipe',
-      code: '支',
-      label: '支',
-      factorToBase: 1,
-      isBase: true,
-    },
-    {
-      id: 'mu-pipe-box',
-      organizationId: ORG_ID,
-      materialId: 'mat-pipe',
-      code: '箱',
-      label: '箱（20 支）',
-      factorToBase: 20,
-      isBase: false,
-    },
-    {
-      id: 'mu-wire-base',
-      organizationId: ORG_ID,
-      materialId: 'mat-wire',
-      code: '米',
-      label: '米',
-      factorToBase: 1,
-      isBase: true,
-    },
-    {
-      id: 'mu-wire-roll',
-      organizationId: ORG_ID,
-      materialId: 'mat-wire',
-      code: '捲',
-      label: '捲（100 米）',
-      factorToBase: 100,
-      isBase: false,
-    },
-    {
-      id: 'mu-pump-base',
-      organizationId: ORG_ID,
-      materialId: 'mat-pump',
-      code: '台',
-      label: '台',
-      factorToBase: 1,
-      isBase: true,
-    },
-  ])
-  write(KEYS.materialSerials, [
-    {
-      id: 'ms-pump-1',
-      organizationId: ORG_ID,
-      materialId: 'mat-pump',
-      serialNumber: 'PUMP-SEED-001',
-      status: 'in_stock',
-      unitCost: 8500,
-      locationId: 'loc-warehouse',
-      createdAt: now,
-      createdBy: 'user-boss',
-    },
-  ])
-  const defaultWh: StockLocation = {
-    id: 'loc-warehouse',
-    organizationId: ORG_ID,
-    kind: 'warehouse',
-    name: '總倉',
-    siteId: null,
-    isDefault: true,
-    createdAt: now,
-  }
-  const siteLoc: StockLocation = {
-    id: 'loc-site-a',
-    organizationId: ORG_ID,
-    kind: 'site',
-    name: '工地庫 · 示範工程 A',
-    siteId: 'site-a',
-    isDefault: false,
-    createdAt: now,
-  }
-  write(KEYS.stockLocations, [defaultWh, siteLoc])
-  write(KEYS.stockBalances, [
-    {
-      id: 'bal-pipe-wh',
-      organizationId: ORG_ID,
-      materialId: 'mat-pipe',
-      locationId: defaultWh.id,
-      qty: 20,
-      updatedAt: now,
-    },
-    {
-      id: 'bal-wire-wh',
-      organizationId: ORG_ID,
-      materialId: 'mat-wire',
-      locationId: defaultWh.id,
-      qty: 100,
-      updatedAt: now,
-    },
-    {
-      id: 'bal-pump-wh',
-      organizationId: ORG_ID,
-      materialId: 'mat-pump',
-      locationId: defaultWh.id,
-      qty: 1,
-      updatedAt: now,
-    },
-  ])
-  write(KEYS.stockMovements, emptyStockMovements)
-  write(KEYS.stockReservations, emptyStockReservations)
-  write(KEYS.pettyCashAccounts, [
-    {
-      id: 'pca-worker',
-      organizationId: ORG_ID,
-      custodianUserId: 'user-worker',
-      label: '員工零用金（示範）',
-      balance: 2000,
-      updatedAt: now,
-    },
-  ])
-  write(KEYS.pettyCashRequests, emptyPettyCashRequests)
-  write(KEYS.pettyCashDisbursements, emptyPettyCashDisbursements)
-  write(KEYS.pettyCashLedger, emptyPettyCashLedger)
-  write(KEYS.suppliers, [
-    {
-      id: 'sup-seed-a',
-      organizationId: ORG_ID,
-      name: '大正水電材料行',
-      creditLimit: 50000,
-      paymentTermsDays: 30,
-      notes: '月結示範供應商',
-      createdAt: now,
-      updatedAt: now,
-    },
-  ])
   write(KEYS.expenseReports, emptyExpenseReports)
   write(KEYS.employeeAdvances, emptyEmployeeAdvances)
   write(KEYS.employeePaySettings, emptyEmployeePaySettings)
@@ -1103,12 +700,13 @@ export const localDb = {
   createRoleGroup(
     input: Omit<import('@/domain/roleGroups').RoleGroupDefinition, 'id' | 'builtIn'>,
   ): import('@/domain/roleGroups').RoleGroupDefinition {
+    if (input.template === 'finance') throw new Error('財務身分已停用')
     const all = this.listRoleGroups()
     const group = withNormalizedFeatures({
       id: `rg-${crypto.randomUUID()}`,
       name: input.name.trim(),
       template: input.template,
-      financeAuthorized: Boolean(input.financeAuthorized),
+      financeAuthorized: input.template === 'owner',
       features: input.features,
     })
     if (!group.name) throw new Error('請輸入身分組名稱')
@@ -1148,20 +746,21 @@ export const localDb = {
       > | null
     },
   ): AppUser {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new Error('僅管理員可管理身分及權限')
     if (input.accessTemplate === 'owner' && !isBossLike(actor)) {
       throw new Error('僅老闆等級帳號可授權等同老闆權限')
     }
     const users = this.getUsers()
     const idx = users.findIndex((u) => u.id === targetUserId)
     if (idx < 0) throw new Error('找不到使用者')
+    if (users[idx].organizationId !== actor.organizationId) throw new Error('不得跨組織設定')
     if (isPrimaryBoss(users[idx])) throw new Error('不可變更老闆帳號的身分組')
     const updated: AppUser = {
       ...users[idx],
       roleGroupId: input.roleGroupId ?? null,
       roleGroupName: input.roleGroupName,
       accessTemplate: input.accessTemplate,
-      financeAuthorized: input.financeAuthorized,
+      financeAuthorized: input.accessTemplate === 'owner',
       features: input.features ?? null,
       permissionOverrides: input.permissionOverrides ?? null,
     }
@@ -1595,792 +1194,6 @@ export const localDb = {
     return out.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'))
   },
 
-  getPurchases(): PurchaseRecord[] {
-    return read(KEYS.purchases, emptyPurchases)
-  },
-
-  savePurchase(record: PurchaseRecord) {
-    const all = this.getPurchases().filter((p) => p.id !== record.id)
-    all.unshift(record)
-    write(KEYS.purchases, all)
-  },
-
-  getEmergencyEvents(): EmergencyLimitEvent[] {
-    return read(KEYS.emergencyEvents, emptyEvents)
-  },
-
-  appendEmergencyEvent(event: EmergencyLimitEvent) {
-    const all = this.getEmergencyEvents()
-    all.unshift(event)
-    write(KEYS.emergencyEvents, all)
-  },
-
-  emergencyEventsForDay(userId: string, businessDate: string) {
-    return this.getEmergencyEvents().filter(
-      (e) => e.employeeId === userId && e.businessDate === businessDate,
-    )
-  },
-
-  emergencyUsedToday(userId: string, businessDate = formatTaipei(new Date(), 'yyyy-MM-dd')) {
-    return sumOccupiedQuota(this.emergencyEventsForDay(userId, businessDate))
-  },
-
-  listSuppliers(): Supplier[] {
-    return read(KEYS.suppliers, emptySuppliers).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    )
-  },
-
-  createSupplier(input: {
-    name: string
-    creditLimit?: number | null
-    paymentTermsDays?: number
-    notes?: string | null
-  }): Supplier {
-    const now = new Date().toISOString()
-    const row: Supplier = {
-      id: `sup-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      name: assertSupplierName(input.name),
-      creditLimit:
-        input.creditLimit == null || Number(input.creditLimit) <= 0
-          ? null
-          : roundMoney(Number(input.creditLimit)),
-      paymentTermsDays: Math.max(0, Number(input.paymentTermsDays) || 30),
-      notes: input.notes?.trim() || null,
-      createdAt: now,
-      updatedAt: now,
-    }
-    const all = this.listSuppliers()
-    all.push(row)
-    write(KEYS.suppliers, all)
-    return row
-  },
-
-  getSupplierExposure(supplierId: string): SupplierExposure {
-    const purchases = this.getPurchases().filter(
-      (p) => p.supplierId === supplierId,
-    )
-    const sums = sumSupplierExposure(purchases)
-    const supplier = this.listSuppliers().find((s) => s.id === supplierId)
-    return {
-      supplierId,
-      ...sums,
-      availableCredit: availableCredit({
-        creditLimit: supplier?.creditLimit,
-        exposure: sums.exposure,
-      }),
-    }
-  },
-
-  linkPurchaseSupplier(input: {
-    purchaseId: string
-    supplierId: string
-  }): PurchaseRecord {
-    const purchase = this.getPurchases().find((p) => p.id === input.purchaseId)
-    if (!purchase) throw new Error('找不到採購')
-    const supplier = this.listSuppliers().find((s) => s.id === input.supplierId)
-    if (!supplier) throw new Error('找不到供應商')
-    const exposure = this.getSupplierExposure(supplier.id)
-    // If already linked to this supplier, don't re-add amount.
-    const nextAmount =
-      purchase.supplierId === supplier.id ? 0 : purchase.finalPayable
-    assertWithinCreditLimit({
-      creditLimit: supplier.creditLimit,
-      exposure: exposure.exposure,
-      nextAmount,
-    })
-    const updated = { ...purchase, supplierId: supplier.id }
-    this.savePurchase(updated)
-    return updated
-  },
-
-  markPurchasePaid(purchaseId: string): PurchaseRecord {
-    const purchase = this.getPurchases().find((p) => p.id === purchaseId)
-    if (!purchase) throw new Error('找不到採購')
-    if (!purchase.inboundAt) {
-      throw new Error('僅已收貨應付可標記付款')
-    }
-    if (purchase.paidAt) throw new Error('此採購已標記付款')
-    const updated = { ...purchase, paidAt: new Date().toISOString() }
-    this.savePurchase(updated)
-    return updated
-  },
-
-  createPurchase(input: {
-    userId: string
-    title: string
-    mode: PurchaseRecord['mode']
-    siteId?: string
-    supplierId?: string | null
-    goodsAmount: number
-    discount?: number
-    tax?: number
-    shipping?: number
-    otherBuyerFees?: number
-  }): PurchaseRecord {
-    const finalPayable = calcFinalPayable({
-      goodsAmount: input.goodsAmount,
-      discount: input.discount,
-      tax: input.tax,
-      shipping: input.shipping,
-      otherBuyerFees: input.otherBuyerFees,
-    })
-    const businessDate = formatTaipei(new Date(), 'yyyy-MM-dd')
-    const settings = this.getOrgSpendSettings()
-    const needsApproval =
-      input.mode === 'normal' &&
-      requiresBossReview(finalPayable, settings.reportReviewThresholdNtd)
-
-    const usedToday = this.getPurchases()
-      .filter(
-        (p) =>
-          p.userId === input.userId &&
-          p.businessDate === businessDate &&
-          p.status !== 'rejected' &&
-          p.status !== 'cancelled',
-      )
-      .reduce((s, p) => s + p.finalPayable, 0)
-    assertWithinDailyPurchaseLimit({
-      usedTodayNtd: usedToday,
-      nextAmount: finalPayable,
-      dailyPurchaseLimitNtd: settings.dailyPurchaseLimitNtd,
-    })
-
-    if (input.mode === 'emergency') {
-      const dayEvents = this.emergencyEventsForDay(input.userId, businessDate)
-      assertEmergencyReserveAllowed({
-        eventsForDay: dayEvents,
-        reserveAmount: finalPayable,
-        singleLimit: settings.emergencySingleLimitNtd,
-        dailyLimit: settings.emergencyDailyLimitNtd,
-      })
-    }
-
-    if (input.supplierId) {
-      const supplier = this.listSuppliers().find((s) => s.id === input.supplierId)
-      if (!supplier) throw new Error('找不到供應商')
-      const exposure = this.getSupplierExposure(supplier.id)
-      assertWithinCreditLimit({
-        creditLimit: supplier.creditLimit,
-        exposure: exposure.exposure,
-        nextAmount: finalPayable,
-      })
-    }
-
-    const record: PurchaseRecord = {
-      id: `pur-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      userId: input.userId,
-      siteId: input.siteId ?? null,
-      supplierId: input.supplierId ?? null,
-      mode: input.mode,
-      status: needsApproval ? 'pending_approval' : 'purchased',
-      title: input.title.trim(),
-      goodsAmount: input.goodsAmount,
-      discount: input.discount ?? 0,
-      tax: input.tax ?? 0,
-      shipping: input.shipping ?? 0,
-      otherBuyerFees: input.otherBuyerFees ?? 0,
-      finalPayable,
-      createdAt: new Date().toISOString(),
-      businessDate,
-    }
-    this.savePurchase(record)
-
-    if (input.mode === 'emergency') {
-      this.appendEmergencyEvent({
-        id: `ele-${crypto.randomUUID()}`,
-        organizationId: ORG_ID,
-        employeeId: input.userId,
-        businessDate,
-        type: 'RESERVE',
-        amountDelta: finalPayable,
-        purchaseId: record.id,
-        reason: '緊急採購占額',
-        createdAt: record.createdAt,
-        createdBy: input.userId,
-      })
-    }
-
-    if (needsApproval) {
-      const notices = read(KEYS.notices, emptyNotices)
-      notices.unshift({
-        id: `notice-${crypto.randomUUID()}`,
-        organizationId: ORG_ID,
-        userId: 'user-boss',
-        kind: 'todo',
-        title: `採購待核准：${record.title}`,
-        detail: `最終應付 NT$${finalPayable.toLocaleString()}（無 LINE 推播）`,
-        status: 'open',
-        unread: true,
-        createdAt: record.createdAt,
-        href: '/purchases',
-      })
-      write(KEYS.notices, notices)
-    }
-
-    return record
-  },
-
-  approvePurchase(input: {
-    purchaseId: string
-    actorId: string
-  }): PurchaseRecord {
-    const actor = this.getUser(input.actorId)
-    const purchase = this.getPurchases().find((p) => p.id === input.purchaseId)
-    if (!actor || !purchase) throw new Error('找不到採購或操作者')
-    if (purchase.status !== 'pending_approval') {
-      throw new Error('此採購不在待核准狀態')
-    }
-
-    assertCanApprovePurchase({
-      actorRole: permissionRoleOf(actor),
-      actorId: actor.id,
-      requesterId: purchase.userId,
-    })
-
-    const updated: PurchaseRecord = {
-      ...purchase,
-      status: 'approved',
-      approvedBy: actor.id,
-      approvedAt: new Date().toISOString(),
-    }
-    this.savePurchase(updated)
-    return updated
-  },
-
-  rejectPurchase(input: {
-    purchaseId: string
-    actorId: string
-    reason: string
-  }): PurchaseRecord {
-    const actor = this.getUser(input.actorId)
-    const purchase = this.getPurchases().find((p) => p.id === input.purchaseId)
-    if (!actor || !purchase) throw new Error('找不到採購或操作者')
-    if (purchase.status !== 'pending_approval') {
-      throw new Error('此採購不在待核准狀態')
-    }
-    assertCanApprovePurchase({
-      actorRole: permissionRoleOf(actor),
-      actorId: actor.id,
-      requesterId: purchase.userId,
-    })
-    const trimmed = input.reason.trim()
-    if (!trimmed) throw new Error('駁回必須填寫原因')
-
-    const updated: PurchaseRecord = {
-      ...purchase,
-      status: 'rejected',
-      rejectedReason: trimmed,
-      approvedBy: actor.id,
-      approvedAt: new Date().toISOString(),
-    }
-    this.savePurchase(updated)
-
-    if (purchase.mode === 'emergency') {
-      this.appendEmergencyEvent({
-        id: `ele-${crypto.randomUUID()}`,
-        organizationId: ORG_ID,
-        employeeId: purchase.userId,
-        businessDate: purchase.businessDate,
-        type: 'RELEASE',
-        amountDelta: -purchase.finalPayable,
-        purchaseId: purchase.id,
-        reason: `駁回釋放：${trimmed}`,
-        createdAt: new Date().toISOString(),
-        createdBy: actor.id,
-      })
-    }
-    return updated
-  },
-
-  cancelEmergencyPurchase(input: {
-    purchaseId: string
-    actorId: string
-    reason: string
-  }): PurchaseRecord {
-    const actor = this.getUser(input.actorId)
-    const purchase = this.getPurchases().find((p) => p.id === input.purchaseId)
-    if (!actor || !purchase) throw new Error('找不到採購或操作者')
-    if (purchase.mode !== 'emergency') throw new Error('僅緊急採購可走額度釋放')
-    if (purchase.status === 'cancelled') throw new Error('已取消')
-    if (actor.role !== 'boss' && actor.id !== purchase.userId) {
-      throw new Error('無權取消此緊急採購')
-    }
-
-    const updated: PurchaseRecord = {
-      ...purchase,
-      status: 'cancelled',
-      rejectedReason: input.reason,
-    }
-    this.savePurchase(updated)
-
-    // RELEASE against original businessDate (not cancel day) — REV-04
-    this.appendEmergencyEvent({
-      id: `ele-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      employeeId: purchase.userId,
-      businessDate: purchase.businessDate,
-      type: 'RELEASE',
-      amountDelta: -purchase.finalPayable,
-      purchaseId: purchase.id,
-      reason: input.reason,
-      createdAt: new Date().toISOString(),
-      createdBy: actor.id,
-    })
-
-    return updated
-  },
-
-  getRepairCases(): RepairCase[] {
-    return read(KEYS.repairCases, emptyRepairs)
-      .map(normalizeLocalRepair)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  },
-
-  getRepairCase(id: string): RepairCase | null {
-    return this.getRepairCases().find((r) => r.id === id) ?? null
-  },
-
-  createRepairCase(
-    actor: { id: string; name?: string },
-    input: {
-      problemDescription: string
-      customerName?: string | null
-      customerId?: string | null
-      siteId?: string | null
-    },
-  ): RepairCase {
-    const problemDescription = assertProblemDescription(
-      input.problemDescription,
-    )
-    const now = new Date().toISOString()
-    const id = `repair-${crypto.randomUUID()}`
-    const row: RepairCase = {
-      id,
-      organizationId: ORG_ID,
-      caseNumber: `RC-${now.slice(0, 10).replace(/-/g, '')}-${id.slice(-4).toUpperCase()}`,
-      problemDescription,
-      title: problemDescription,
-      status: 'pending_schedule',
-      siteId: input.siteId || null,
-      customerId: input.customerId || null,
-      customerName: input.customerName?.trim() || null,
-      createdAt: now,
-      updatedAt: now,
-      createdBy: actor.id,
-    }
-    const all = read(KEYS.repairCases, emptyRepairs)
-    all.unshift(row)
-    write(KEYS.repairCases, all)
-    return row
-  },
-
-  setRepairCaseStatus(
-    _actor: { id: string },
-    repairCaseId: string,
-    status: RepairCaseStatus,
-  ): RepairCase {
-    const all = read(KEYS.repairCases, emptyRepairs).map(normalizeLocalRepair)
-    const idx = all.findIndex((r) => r.id === repairCaseId)
-    if (idx < 0) throw new Error('找不到維修案件')
-    all[idx] = {
-      ...all[idx],
-      status,
-      updatedAt: new Date().toISOString(),
-    }
-    write(KEYS.repairCases, all)
-    return all[idx]
-  },
-
-  listRepairAssignments(repairCaseId: string): RepairAssignment[] {
-    return read(KEYS.repairAssignments, emptyRepairAssignments)
-      .filter((a) => a.repairCaseId === repairCaseId)
-      .sort((a, b) => b.assignedAt.localeCompare(a.assignedAt))
-  },
-
-  assignRepair(
-    actor: { id: string; name: string },
-    input: {
-      repairCaseId: string
-      assigneeUserId: string
-      assigneeName: string
-      note?: string | null
-    },
-  ): RepairAssignment {
-    const repair = this.getRepairCase(input.repairCaseId)
-    if (!repair) throw new Error('找不到維修案件')
-    const now = new Date().toISOString()
-    const row: RepairAssignment = {
-      id: `ra-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      repairCaseId: repair.id,
-      assigneeUserId: input.assigneeUserId,
-      assigneeName: input.assigneeName.trim() || '未命名',
-      note: input.note?.trim() || null,
-      assignedAt: now,
-      createdBy: actor.id,
-    }
-    const all = read(KEYS.repairAssignments, emptyRepairAssignments)
-    all.unshift(row)
-    write(KEYS.repairAssignments, all)
-    const next = nextRepairStatusAfterDispatch(repair.status)
-    if (next !== repair.status) {
-      this.setRepairCaseStatus(actor, repair.id, next)
-    }
-    return row
-  },
-
-  listRepairVisits(repairCaseId: string): RepairVisit[] {
-    return read(KEYS.repairVisits, emptyRepairVisits)
-      .filter((v) => v.repairCaseId === repairCaseId)
-      .sort((a, b) => b.visitedAt.localeCompare(a.visitedAt))
-  },
-
-  recordRepairVisit(
-    actor: { id: string; name: string },
-    input: {
-      repairCaseId: string
-      note?: string | null
-      visitedAt?: string
-    },
-  ): RepairVisit {
-    const repair = this.getRepairCase(input.repairCaseId)
-    if (!repair) throw new Error('找不到維修案件')
-    // REP-03: explicitly do not create attendance
-    if (visitCreatesAttendance()) {
-      throw new Error('內部錯誤：到場不得建立出勤')
-    }
-    const now = input.visitedAt || new Date().toISOString()
-    const row: RepairVisit = {
-      id: `rv-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      repairCaseId: repair.id,
-      visitorUserId: actor.id,
-      visitorName: actor.name,
-      note: input.note?.trim() || null,
-      visitedAt: now,
-      createdBy: actor.id,
-      attendanceCreated: false,
-    }
-    const all = read(KEYS.repairVisits, emptyRepairVisits)
-    all.unshift(row)
-    write(KEYS.repairVisits, all)
-    const next = nextRepairStatusAfterVisit(repair.status)
-    if (next !== repair.status) {
-      this.setRepairCaseStatus(actor, repair.id, next)
-    }
-    return row
-  },
-
-  listWarranties(): Warranty[] {
-    return read(KEYS.warranties, emptyWarranties).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
-    )
-  },
-
-  createWarranty(
-    actor: { id: string },
-    input: {
-      title: string
-      siteId?: string | null
-      repairCaseId?: string | null
-      startsOn?: string | null
-      endsOn?: string | null
-      scopeNotes?: string | null
-      exclusionNotes?: string | null
-    },
-  ): Warranty {
-    const title = input.title.trim()
-    if (!title) throw new Error('保固標題為必填')
-    const now = new Date().toISOString()
-    const row: Warranty = {
-      id: `war-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      title,
-      siteId: input.siteId || null,
-      repairCaseId: input.repairCaseId || null,
-      startsOn: input.startsOn || null,
-      endsOn: input.endsOn || null,
-      scopeNotes: input.scopeNotes?.trim() || null,
-      exclusionNotes: input.exclusionNotes?.trim() || null,
-      createdAt: now,
-      createdBy: actor.id,
-    }
-    const all = read(KEYS.warranties, emptyWarranties)
-    all.unshift(row)
-    write(KEYS.warranties, all)
-    return row
-  },
-
-  listWarrantyAssessments(repairCaseId: string): WarrantyAssessment[] {
-    return read(KEYS.warrantyAssessments, emptyWarrantyAssessments)
-      .filter((a) => a.repairCaseId === repairCaseId)
-      .sort((a, b) => b.assessedAt.localeCompare(a.assessedAt))
-  },
-
-  createWarrantyAssessment(
-    actor: { id: string; name: string },
-    input: {
-      repairCaseId: string
-      warrantyId?: string | null
-      classification: WarrantyAssessmentClassification
-      rationale: string
-    },
-  ): WarrantyAssessment {
-    if (!this.getRepairCase(input.repairCaseId)) throw new Error('找不到維修案件')
-    const warranty = input.warrantyId
-      ? this.listWarranties().find((w) => w.id === input.warrantyId)
-      : null
-    // Explicitly refuse calendar auto-free (REP-04)
-    if (
-      isAutoFreeByWarrantyDates({
-        now: new Date().toISOString(),
-        warrantyStart: warranty?.startsOn,
-        warrantyEnd: warranty?.endsOn,
-      })
-    ) {
-      throw new Error('不可依保固日期自動免費')
-    }
-    const rationale = assertWarrantyAssessmentRationale(input.rationale)
-    const now = new Date().toISOString()
-    const row: WarrantyAssessment = {
-      id: `wa-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      repairCaseId: input.repairCaseId,
-      warrantyId: input.warrantyId || null,
-      classification: input.classification,
-      rationale,
-      assessedAt: now,
-      assessedBy: actor.id,
-      assessedByName: actor.name,
-    }
-    const all = read(KEYS.warrantyAssessments, emptyWarrantyAssessments)
-    all.unshift(row)
-    write(KEYS.warrantyAssessments, all)
-    return row
-  },
-
-  listComplaints(): Complaint[] {
-    return read(KEYS.complaints, emptyComplaints).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
-    )
-  },
-
-  createComplaint(
-    actor: { id: string },
-    input: {
-      subject: string
-      detail?: string | null
-      siteId?: string | null
-      repairCaseId?: string | null
-      customerName?: string | null
-    },
-  ): Complaint {
-    const subject = assertComplaintSubject(input.subject)
-    const now = new Date().toISOString()
-    const row: Complaint = {
-      id: `cmp-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      subject,
-      detail: input.detail?.trim() || null,
-      status: 'open',
-      siteId: input.siteId || null,
-      repairCaseId: input.repairCaseId || null,
-      customerName: input.customerName?.trim() || null,
-      createdAt: now,
-      updatedAt: now,
-      createdBy: actor.id,
-    }
-    const all = read(KEYS.complaints, emptyComplaints)
-    all.unshift(row)
-    write(KEYS.complaints, all)
-    return row
-  },
-
-  setComplaintStatus(
-    _actor: { id: string },
-    complaintId: string,
-    status: ComplaintStatus,
-  ): Complaint {
-    const all = read(KEYS.complaints, emptyComplaints)
-    const idx = all.findIndex((c) => c.id === complaintId)
-    if (idx < 0) throw new Error('找不到客訴')
-    all[idx] = {
-      ...all[idx],
-      status,
-      updatedAt: new Date().toISOString(),
-    }
-    write(KEYS.complaints, all)
-    return all[idx]
-  },
-
-  listRelatedRepairCases(repairCaseId: string): RelatedRepairCase[] {
-    return read(KEYS.relatedRepairCases, emptyRelatedRepairCases).filter(
-      (r) =>
-        r.fromRepairCaseId === repairCaseId ||
-        r.toRepairCaseId === repairCaseId,
-    )
-  },
-
-  linkRelatedRepairCases(
-    actor: { id: string },
-    input: {
-      fromRepairCaseId: string
-      toRepairCaseId: string
-      note?: string | null
-    },
-  ): RelatedRepairCase {
-    assertDistinctRelatedCases(input.fromRepairCaseId, input.toRepairCaseId)
-    const policy = assertRelatedCasesAreAssociationOnly(input)
-    if (policy.mergesCases || policy.deletesCases) {
-      throw new Error('禁止合併或刪除原始維修案件')
-    }
-    if (!this.getRepairCase(input.fromRepairCaseId)) {
-      throw new Error('找不到來源維修案件')
-    }
-    if (!this.getRepairCase(input.toRepairCaseId)) {
-      throw new Error('找不到目標維修案件')
-    }
-    // Do not delete or merge either case
-    const before = this.getRepairCases().length
-    const now = new Date().toISOString()
-    const row: RelatedRepairCase = {
-      id: `rrc-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      fromRepairCaseId: input.fromRepairCaseId,
-      toRepairCaseId: input.toRepairCaseId,
-      note: input.note?.trim() || null,
-      createdAt: now,
-      createdBy: actor.id,
-    }
-    const all = read(KEYS.relatedRepairCases, emptyRelatedRepairCases)
-    if (
-      all.some(
-        (r) =>
-          r.fromRepairCaseId === row.fromRepairCaseId &&
-          r.toRepairCaseId === row.toRepairCaseId,
-      )
-    ) {
-      throw new Error('案件已關聯')
-    }
-    all.push(row)
-    write(KEYS.relatedRepairCases, all)
-    if (this.getRepairCases().length !== before) {
-      throw new Error('關聯不得改變案件數量')
-    }
-    return row
-  },
-
-  listCustomers(): Customer[] {
-    return read(KEYS.customers, emptyCustomers).sort((a, b) =>
-      a.name.localeCompare(b.name, 'zh-Hant'),
-    )
-  },
-
-  getCustomer(customerId: string): Customer | null {
-    return this.listCustomers().find((c) => c.id === customerId) ?? null
-  },
-
-  createCustomer(
-    actor: { id: string },
-    input: { name: string; phone?: string | null; notes?: string | null },
-  ): Customer {
-    const name = assertCustomerName(input.name)
-    const now = new Date().toISOString()
-    const row: Customer = {
-      id: `cust-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      name,
-      phone: input.phone?.trim() || null,
-      notes: input.notes?.trim() || null,
-      createdAt: now,
-      updatedAt: now,
-      createdBy: actor.id,
-    }
-    const all = read(KEYS.customers, emptyCustomers)
-    all.unshift(row)
-    write(KEYS.customers, all)
-    return row
-  },
-
-  listCustomerContacts(customerId: string): CustomerContact[] {
-    return read(KEYS.customerContacts, emptyCustomerContacts)
-      .filter((c) => c.customerId === customerId)
-      .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
-  },
-
-  addCustomerContact(
-    _actor: { id: string },
-    input: {
-      customerId: string
-      name: string
-      phone?: string | null
-      email?: string | null
-      isPrimary?: boolean
-      notes?: string | null
-    },
-  ): CustomerContact {
-    if (!this.getCustomer(input.customerId)) throw new Error('找不到客戶')
-    const name = assertContactName(input.name)
-    const now = new Date().toISOString()
-    const row: CustomerContact = {
-      id: `ccon-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      customerId: input.customerId,
-      name,
-      phone: input.phone?.trim() || null,
-      email: input.email?.trim() || null,
-      isPrimary: Boolean(input.isPrimary),
-      notes: input.notes?.trim() || null,
-      createdAt: now,
-    }
-    const all = read(KEYS.customerContacts, emptyCustomerContacts)
-    if (row.isPrimary) {
-      for (const c of all) {
-        if (c.customerId === input.customerId) c.isPrimary = false
-      }
-    }
-    all.unshift(row)
-    write(KEYS.customerContacts, all)
-    return row
-  },
-
-  listCustomerSiteLinks(customerId?: string): CustomerSiteLink[] {
-    const all = read(KEYS.customerSiteLinks, emptyCustomerSiteLinks)
-    if (!customerId) return all
-    return all.filter((l) => l.customerId === customerId)
-  },
-
-  linkCustomerToSite(
-    _actor: { id: string },
-    input: { customerId: string; siteId: string },
-  ): CustomerSiteLink {
-    if (!this.getCustomer(input.customerId)) throw new Error('找不到客戶')
-    if (!this.getSites().some((s) => s.id === input.siteId)) {
-      throw new Error('找不到工地／地址')
-    }
-    const existing = this.listCustomerSiteLinks()
-    assertCanLinkCustomerToSite({
-      customerId: input.customerId,
-      siteId: input.siteId,
-      existingLinks: existing,
-    })
-    const now = new Date().toISOString()
-    const row: CustomerSiteLink = {
-      id: `csl-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      customerId: input.customerId,
-      siteId: input.siteId,
-      createdAt: now,
-    }
-    const all = read(KEYS.customerSiteLinks, emptyCustomerSiteLinks)
-    all.push(row)
-    write(KEYS.customerSiteLinks, all)
-    return row
-  },
-
   getQuotations(): Quotation[] {
     return this.getAllQuotationsRaw().filter((q) => !q.deletedAt)
   },
@@ -2447,7 +1260,6 @@ export const localDb = {
     createdBy: string
     title: string
     projectId?: string | null
-    repairCaseId?: string | null
     taxMode: TaxMode
     customerName?: string
     siteAddress?: string
@@ -2464,7 +1276,6 @@ export const localDb = {
       id,
       organizationId: ORG_ID,
       projectId: input.projectId ?? null,
-      repairCaseId: input.repairCaseId ?? null,
       title: input.title.trim(),
       status: 'draft',
       workflowStatus: 'editing',
@@ -2933,6 +1744,42 @@ export const localDb = {
     all[idx] = next
     write(KEYS.changeOrders, all)
     return next
+  },
+
+  manageBillingRecord(actor: { id: string; role: string }, input: {
+    quotationId: string
+    id: string
+    action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone'
+    title?: string
+    amount?: number
+  }): void {
+    assertCanManageBilling(permissionRoleOf(actor))
+    const milestones = read(KEYS.billingMilestones, emptyBillingMilestones)
+    const docs = read(KEYS.billingDocuments, emptyBillingDocuments)
+    const now = new Date().toISOString()
+    if (input.action === 'void_document' || input.action === 'delete_draft') {
+      const d = docs.find(x => x.id === input.id && x.quotationId === input.quotationId)
+      if (!d) throw new Error('找不到請款文件')
+      if (read(KEYS.paymentAllocations, emptyPaymentAllocations).some(x => x.billingDocumentId === d.id) ||
+          read(KEYS.advanceApplications, emptyAdvanceApplications).some(x => x.billingDocumentId === d.id)) throw new Error('已有收款或預收抵充關聯')
+      if (input.action === 'void_document' && d.status === 'issued') {
+        write(KEYS.billingDocuments, docs.map(x => x.id === d.id ? { ...x, status: 'void', updatedAt: now } : x))
+        write(KEYS.billingMilestones, milestones.map(x => x.id === d.milestoneId && x.status === 'billed' ? { ...x, status: 'planned', updatedAt: now } : x))
+      } else if (input.action === 'delete_draft' && d.status === 'draft') {
+        write(KEYS.billingDocumentItems, read(KEYS.billingDocumentItems, emptyBillingDocumentItems).filter(x => x.billingDocumentId !== d.id))
+        write(KEYS.billingDocuments, docs.filter(x => x.id !== d.id))
+      } else throw new Error('文件狀態不允許此操作')
+      return
+    }
+    const m = milestones.find(x => x.id === input.id && x.quotationId === input.quotationId)
+    if (!m || m.status !== 'planned') throw new Error('僅待請款節點可操作')
+    if (docs.some(x => x.milestoneId === m.id && x.status !== 'void')) throw new Error('請先處理關聯文件')
+    if (input.action === 'cancel_milestone') {
+      write(KEYS.billingMilestones, milestones.map(x => x.id === m.id ? { ...x, status: 'cancelled', updatedAt: now } : x))
+    } else if (input.action === 'edit_milestone') {
+      if (!input.title?.trim() || input.amount === undefined || !Number.isFinite(input.amount) || input.amount < 0) throw new Error('請輸入正確名稱及金額')
+      write(KEYS.billingMilestones, milestones.map(x => x.id === m.id ? { ...x, title: input.title!.trim(), plannedAmount: input.amount!, updatedAt: now } : x))
+    } else throw new Error('未知操作')
   },
 
   listBillingMilestones(quotationId: string): BillingMilestone[] {
@@ -3550,7 +2397,7 @@ export const localDb = {
   },
 
   createCaseOperatingCost(
-    actor: { id: string; role: string; financeAuthorized?: boolean },
+    actor: { id: string; role: string; accessTemplate?: string | null; financeAuthorized?: boolean },
     input: {
       quotationId: string
       kind: OperatingCostKind
@@ -3559,10 +2406,7 @@ export const localDb = {
       warrantyFree?: boolean
     },
   ): CaseOperatingCost {
-    assertCanRecordOperatingCost(
-      actor.role,
-      Boolean(actor.financeAuthorized),
-    )
+    assertCanRecordOperatingCost(permissionRoleOf(actor), false)
     assertOperatingCostAmount(input.amount)
     const quote = this.getQuotation(input.quotationId)
     if (!quote) throw new Error('找不到報價')
@@ -3620,837 +2464,6 @@ export const localDb = {
         : v,
     )
     write(KEYS.quotationVersions, versions)
-  },
-
-  getMaterials(): MaterialStock[] {
-    const reserved = read(KEYS.stockReservations, emptyStockReservations)
-    return read(KEYS.materials, emptyMaterials).map((m) => {
-      const reservedQty = sumActiveReserved(
-        reserved.filter((r) => r.materialId === m.id),
-      )
-      return {
-        ...m,
-        reservedQty,
-        availableQty: roundMoney(m.qty - reservedQty, 4),
-      }
-    })
-  },
-
-  listMaterialUnits(materialId?: string): MaterialUnit[] {
-    const all = read(KEYS.materialUnits, emptyMaterialUnits)
-    return materialId ? all.filter((u) => u.materialId === materialId) : all
-  },
-
-  listMaterialSerials(materialId?: string): MaterialSerial[] {
-    const all = read(KEYS.materialSerials, emptyMaterialSerials)
-    const filtered = materialId
-      ? all.filter((s) => s.materialId === materialId)
-      : all
-    return filtered.sort((a, b) => a.serialNumber.localeCompare(b.serialNumber))
-  },
-
-  convertMaterialQtyFor(
-    materialId: string,
-    qty: number,
-    fromCode: string,
-    toCode: string,
-  ): number {
-    const units = this.listMaterialUnits(materialId)
-    const from = units.find((u) => u.code === fromCode)
-    const to = units.find((u) => u.code === toCode)
-    if (!from || !to) throw new Error('找不到單位設定')
-    return convertMaterialQty({
-      qty,
-      fromFactorToBase: from.factorToBase,
-      toFactorToBase: to.factorToBase,
-    })
-  },
-
-  addMaterialUnit(
-    actor: { id: string; organizationId: string },
-    input: {
-      materialId: string
-      code: string
-      label: string
-      factorToBase: number
-    },
-  ): MaterialUnit {
-    const mat = read(KEYS.materials, emptyMaterials).find(
-      (m) => m.id === input.materialId,
-    )
-    if (!mat) throw new Error('找不到材料')
-    assertMaterialOrg(actor.organizationId, mat.organizationId)
-    const code = input.code.trim()
-    if (!code) throw new Error('單位代碼必填')
-    const units = read(KEYS.materialUnits, emptyMaterialUnits)
-    if (units.some((u) => u.materialId === mat.id && u.code === code)) {
-      throw new Error('同一材料單位代碼不可重複')
-    }
-    const row: MaterialUnit = {
-      id: `munit-${crypto.randomUUID()}`,
-      organizationId: mat.organizationId,
-      materialId: mat.id,
-      code,
-      label: input.label.trim() || code,
-      factorToBase: assertUnitFactor(input.factorToBase),
-      isBase: false,
-    }
-    units.push(row)
-    write(KEYS.materialUnits, units)
-    return row
-  },
-
-  registerMaterialSerial(
-    actor: { id: string; organizationId: string },
-    input: {
-      materialId: string
-      serialNumber: string
-      unitCost: number
-      locationId?: string | null
-    },
-  ): MaterialSerial {
-    const mat = read(KEYS.materials, emptyMaterials).find(
-      (m) => m.id === input.materialId,
-    )
-    if (!mat) throw new Error('找不到材料')
-    assertMaterialOrg(actor.organizationId, mat.organizationId)
-    if ((mat.trackingMode || 'quantity') !== 'serial') {
-      throw new Error('僅序號追蹤材料可登錄序號')
-    }
-    const serial = assertSerialUniqueInOrg({
-      serial: input.serialNumber,
-      existingSerials: read(KEYS.materialSerials, emptyMaterialSerials).map(
-        (s) => s.serialNumber,
-      ),
-    })
-    const locationId = input.locationId || this.defaultWarehouseId()
-    const row: MaterialSerial = {
-      id: `ms-${crypto.randomUUID()}`,
-      organizationId: mat.organizationId,
-      materialId: mat.id,
-      serialNumber: serial,
-      status: 'in_stock',
-      unitCost: roundMoney(Number(input.unitCost) || 0, 4),
-      locationId,
-      createdAt: new Date().toISOString(),
-      createdBy: actor.id,
-    }
-    const all = read(KEYS.materialSerials, emptyMaterialSerials)
-    all.push(row)
-    write(KEYS.materialSerials, all)
-    // Serial inbound: bump qty + location; cost uses individual serial cost (not MA).
-    const materials = read(KEYS.materials, emptyMaterials)
-    const idx = materials.findIndex((m) => m.id === mat.id)
-    materials[idx] = {
-      ...materials[idx],
-      qty: roundMoney(materials[idx].qty + 1, 4),
-      updatedAt: new Date().toISOString(),
-    }
-    write(KEYS.materials, materials)
-    this.upsertBalance({
-      materialId: mat.id,
-      locationId,
-      delta: 1,
-    })
-    this.appendMovement(
-      { id: actor.id },
-      {
-        movementType: 'inbound',
-        materialId: mat.id,
-        materialName: mat.name,
-        qty: 1,
-        unitCost: row.unitCost,
-        fromLocationId: null,
-        toLocationId: locationId,
-        reservationId: null,
-        note: `序號 ${serial}`,
-        clientOperationId: `serial-in-${row.id}`,
-        reversalOf: null,
-      },
-    )
-    return row
-  },
-
-  createLocalMaterial(
-    actor: { id: string; organizationId: string },
-    input: {
-      name: string
-      unit: string
-      sku: string
-      trackingMode?: 'quantity' | 'serial'
-    },
-  ): MaterialStock {
-    const sku = assertSkuUniqueInOrg({
-      sku: input.sku,
-      existingSkus: read(KEYS.materials, emptyMaterials)
-        .map((m) => m.sku || '')
-        .filter(Boolean),
-    })
-    const unit = input.unit.trim() || '式'
-    const now = new Date().toISOString()
-    const row: MaterialStock = {
-      id: `mat-${crypto.randomUUID()}`,
-      organizationId: actor.organizationId || ORG_ID,
-      name: input.name.trim(),
-      unit,
-      qty: 0,
-      unitCost: 0,
-      sku,
-      trackingMode: input.trackingMode || 'quantity',
-      baseUnitCode: unit,
-      updatedAt: now,
-    }
-    if (!row.name) throw new Error('材料名稱必填')
-    const all = read(KEYS.materials, emptyMaterials)
-    all.push(row)
-    write(KEYS.materials, all)
-    const units = read(KEYS.materialUnits, emptyMaterialUnits)
-    units.push({
-      id: `munit-${crypto.randomUUID()}`,
-      organizationId: row.organizationId,
-      materialId: row.id,
-      code: unit,
-      label: unit,
-      factorToBase: 1,
-      isBase: true,
-    })
-    write(KEYS.materialUnits, units)
-    return row
-  },
-
-  listStockLocations(): StockLocation[] {
-    return read(KEYS.stockLocations, emptyStockLocations)
-  },
-
-  listStockBalances(materialId?: string): StockBalance[] {
-    const all = read(KEYS.stockBalances, emptyStockBalances)
-    return materialId ? all.filter((b) => b.materialId === materialId) : all
-  },
-
-  listStockMovements(materialId?: string): StockMovement[] {
-    const all = read(KEYS.stockMovements, emptyStockMovements)
-    const filtered = materialId
-      ? all.filter((m) => m.materialId === materialId)
-      : all
-    return filtered.sort((a, b) => b.postedAt.localeCompare(a.postedAt))
-  },
-
-  listStockReservations(materialId?: string): StockReservation[] {
-    const all = read(KEYS.stockReservations, emptyStockReservations)
-    const filtered = materialId
-      ? all.filter((r) => r.materialId === materialId)
-      : all
-    return filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  },
-
-  defaultWarehouseId(): string {
-    const locs = this.listStockLocations()
-    const wh = locs.find((l) => l.isDefault) || locs.find((l) => l.kind === 'warehouse')
-    if (!wh) throw new Error('尚未設定預設倉庫')
-    return wh.id
-  },
-
-  upsertBalance(input: {
-    materialId: string
-    locationId: string
-    delta: number
-  }): StockBalance {
-    const now = new Date().toISOString()
-    const all = read(KEYS.stockBalances, emptyStockBalances)
-    const idx = all.findIndex(
-      (b) =>
-        b.materialId === input.materialId && b.locationId === input.locationId,
-    )
-    if (idx < 0) {
-      const nextQty = assertNoNegativeOnHand({ onHand: 0, delta: input.delta })
-      const row: StockBalance = {
-        id: `bal-${crypto.randomUUID()}`,
-        organizationId: ORG_ID,
-        materialId: input.materialId,
-        locationId: input.locationId,
-        qty: nextQty,
-        updatedAt: now,
-      }
-      all.push(row)
-      write(KEYS.stockBalances, all)
-      return row
-    }
-    const current = all[idx]
-    const nextQty = assertNoNegativeOnHand({
-      onHand: current.qty,
-      delta: input.delta,
-    })
-    const updated: StockBalance = { ...current, qty: nextQty, updatedAt: now }
-    all[idx] = updated
-    write(KEYS.stockBalances, all)
-    return updated
-  },
-
-  appendMovement(
-    actor: { id: string },
-    input: Omit<StockMovement, 'id' | 'organizationId' | 'postedAt' | 'createdBy'>,
-  ): StockMovement {
-    const movements = read(KEYS.stockMovements, emptyStockMovements)
-    if (
-      movements.some((m) => m.clientOperationId === input.clientOperationId)
-    ) {
-      throw new Error('此庫存異動已過帳（冪等）')
-    }
-    const row: StockMovement = {
-      ...input,
-      id: `sm-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      postedAt: new Date().toISOString(),
-      createdBy: actor.id,
-    }
-    movements.unshift(row)
-    write(KEYS.stockMovements, movements)
-    return row
-  },
-
-  /** INV-002: posted movements are immutable. */
-  updateStockMovement(_id: string): never {
-    return assertLedgerImmutable({ action: 'update' })
-  },
-
-  deleteStockMovement(_id: string): never {
-    return assertLedgerImmutable({ action: 'delete' })
-  },
-
-  reserveStock(
-    actor: { id: string },
-    input: {
-      materialId: string
-      qty: number
-      locationId?: string | null
-      note?: string | null
-      clientOperationId: string
-    },
-  ): StockReservation {
-    const qty = assertPositiveQty(input.qty, '預留數量')
-    const materials = read(KEYS.materials, emptyMaterials)
-    const mat = materials.find((m) => m.id === input.materialId)
-    if (!mat) throw new Error('找不到材料')
-    const reserved = sumActiveReserved(
-      read(KEYS.stockReservations, emptyStockReservations).filter(
-        (r) => r.materialId === mat.id,
-      ),
-    )
-    assertAvailableForConsume({
-      onHand: mat.qty,
-      reserved,
-      qty,
-      label: '預留數量',
-    })
-    const locationId = input.locationId || this.defaultWarehouseId()
-    const locBal = this.listStockBalances(mat.id).find(
-      (b) => b.locationId === locationId,
-    )
-    if (!locBal || locBal.qty + 0.0001 < qty) {
-      throw new Error('庫位可用量不足，無法預留')
-    }
-    const now = new Date().toISOString()
-    const row: StockReservation = {
-      id: `sr-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      materialId: mat.id,
-      locationId,
-      qty,
-      status: 'active',
-      note: input.note?.trim() || null,
-      clientOperationId: input.clientOperationId.trim(),
-      createdAt: now,
-      createdBy: actor.id,
-      releasedAt: null,
-    }
-    const all = read(KEYS.stockReservations, emptyStockReservations)
-    if (all.some((r) => r.clientOperationId === row.clientOperationId)) {
-      throw new Error('此預留已建立（冪等）')
-    }
-    all.unshift(row)
-    write(KEYS.stockReservations, all)
-    this.appendMovement(actor, {
-      movementType: 'reserve',
-      materialId: mat.id,
-      materialName: mat.name,
-      qty,
-      unitCost: mat.unitCost,
-      fromLocationId: locationId,
-      toLocationId: null,
-      reservationId: row.id,
-      note: row.note,
-      clientOperationId: `mv-${row.clientOperationId}`,
-      reversalOf: null,
-    })
-    return row
-  },
-
-  releaseReservation(
-    actor: { id: string },
-    input: { reservationId: string; clientOperationId: string },
-  ): StockReservation {
-    const all = read(KEYS.stockReservations, emptyStockReservations)
-    const idx = all.findIndex((r) => r.id === input.reservationId)
-    if (idx < 0) throw new Error('找不到預留')
-    const current = all[idx]
-    assertReservationRelease({
-      status: current.status,
-      releaseQty: current.qty,
-      reservedQty: current.qty,
-    })
-    const now = new Date().toISOString()
-    const updated: StockReservation = {
-      ...current,
-      status: 'released',
-      releasedAt: now,
-    }
-    all[idx] = updated
-    write(KEYS.stockReservations, all)
-    const mat = read(KEYS.materials, emptyMaterials).find(
-      (m) => m.id === current.materialId,
-    )
-    this.appendMovement(actor, {
-      movementType: 'release',
-      materialId: current.materialId,
-      materialName: mat?.name || current.materialId,
-      qty: current.qty,
-      unitCost: mat?.unitCost || 0,
-      fromLocationId: current.locationId || null,
-      toLocationId: null,
-      reservationId: current.id,
-      note: null,
-      clientOperationId: input.clientOperationId.trim(),
-      reversalOf: null,
-    })
-    return updated
-  },
-
-  transferStock(
-    actor: { id: string },
-    input: {
-      materialId: string
-      qty: number
-      fromLocationId: string
-      toLocationId: string
-      note?: string | null
-      clientOperationId: string
-    },
-  ): StockMovement {
-    const qty = assertPositiveQty(input.qty, '調撥數量')
-    if (input.fromLocationId === input.toLocationId) {
-      throw new Error('調撥來源與目的庫位不可相同')
-    }
-    const locs = this.listStockLocations()
-    if (!locs.some((l) => l.id === input.fromLocationId)) {
-      throw new Error('找不到來源庫位')
-    }
-    if (!locs.some((l) => l.id === input.toLocationId)) {
-      throw new Error('找不到目的庫位')
-    }
-    const materials = read(KEYS.materials, emptyMaterials)
-    const idx = materials.findIndex((m) => m.id === input.materialId)
-    if (idx < 0) throw new Error('找不到材料')
-    const mat = materials[idx]
-    const reserved = sumActiveReserved(
-      read(KEYS.stockReservations, emptyStockReservations).filter(
-        (r) => r.materialId === mat.id,
-      ),
-    )
-    assertAvailableForConsume({
-      onHand: mat.qty,
-      reserved,
-      qty,
-      label: '調撥數量',
-    })
-    const beforeUnitCost = mat.unitCost
-    const beforeOrgQty = mat.qty
-    this.upsertBalance({
-      materialId: mat.id,
-      locationId: input.fromLocationId,
-      delta: -qty,
-    })
-    this.upsertBalance({
-      materialId: mat.id,
-      locationId: input.toLocationId,
-      delta: qty,
-    })
-    // Org cost pool unchanged — transfer ≠ usage.
-    assertTransferDoesNotAffectCost({
-      beforeUnitCost,
-      afterUnitCost: mat.unitCost,
-      beforeOrgQty,
-      afterOrgQty: mat.qty,
-    })
-    return this.appendMovement(actor, {
-      movementType: 'transfer',
-      materialId: mat.id,
-      materialName: mat.name,
-      qty,
-      unitCost: mat.unitCost,
-      fromLocationId: input.fromLocationId,
-      toLocationId: input.toLocationId,
-      reservationId: null,
-      note: input.note?.trim() || null,
-      clientOperationId: input.clientOperationId.trim(),
-      reversalOf: null,
-    })
-  },
-
-  listMaterialUsages(repairCaseId?: string): MaterialUsage[] {
-    const all = read(KEYS.materialUsages, emptyMaterialUsages)
-    const filtered = repairCaseId
-      ? all.filter((u) => u.repairCaseId === repairCaseId)
-      : all
-    return filtered.sort((a, b) => b.postedAt.localeCompare(a.postedAt))
-  },
-
-  postMaterialUsage(
-    actor: { id: string },
-    input: {
-      materialId: string
-      qty: number
-      repairCaseId?: string | null
-      siteId?: string | null
-      note?: string | null
-      clientOperationId: string
-    },
-  ): MaterialUsage {
-    const qty = assertUsageQty(input.qty)
-    const usages = read(KEYS.materialUsages, emptyMaterialUsages)
-    assertUsageNotAlreadyPosted({
-      clientOperationId: input.clientOperationId,
-      existingOperationIds: usages.map((u) => u.clientOperationId),
-    })
-    if (input.repairCaseId && !this.getRepairCase(input.repairCaseId)) {
-      throw new Error('找不到維修案件')
-    }
-    const materials = read(KEYS.materials, emptyMaterials)
-    const idx = materials.findIndex((m) => m.id === input.materialId)
-    if (idx < 0) throw new Error('找不到材料')
-    const material = materials[idx]
-    const reservedQty = sumActiveReserved(
-      read(KEYS.stockReservations, emptyStockReservations).filter(
-        (r) => r.materialId === material.id,
-      ),
-    )
-    assertAvailableForConsume({
-      onHand: material.qty,
-      reserved: reservedQty,
-      qty,
-      label: '耗用數量',
-    })
-    assertNoNegativeStock({
-      availableQty: material.qty - reservedQty,
-      usageQty: qty,
-    })
-    const unitCost = material.unitCost
-    const totalCost = computeUsageCost({ qty, unitCost })
-    const now = new Date().toISOString()
-    const locationId = this.defaultWarehouseId()
-    this.upsertBalance({
-      materialId: material.id,
-      locationId,
-      delta: -qty,
-    })
-    materials[idx] = {
-      ...material,
-      qty: roundMoney(material.qty - qty, 4),
-      updatedAt: now,
-    }
-    write(KEYS.materials, materials)
-    const row: MaterialUsage = {
-      id: `mu-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      materialId: material.id,
-      materialName: material.name,
-      qty,
-      unitCost,
-      totalCost,
-      repairCaseId: input.repairCaseId || null,
-      siteId: input.siteId || null,
-      note: input.note?.trim() || null,
-      clientOperationId: input.clientOperationId.trim(),
-      postedAt: now,
-      createdBy: actor.id,
-    }
-    usages.unshift(row)
-    write(KEYS.materialUsages, usages)
-    this.appendMovement(actor, {
-      movementType: 'usage',
-      materialId: material.id,
-      materialName: material.name,
-      qty,
-      unitCost,
-      fromLocationId: locationId,
-      toLocationId: null,
-      reservationId: null,
-      note: row.note,
-      clientOperationId: `mv-usage-${row.clientOperationId}`,
-      reversalOf: null,
-    })
-    return row
-  },
-
-  /**
-   * Create a repair-only quote and add material lines from usages (cost → sell at cost for draft).
-   * Does not require a project (XOR repair).
-   */
-  createQuoteFromRepairUsages(
-    actor: { id: string; role: string },
-    input: {
-      repairCaseId: string
-      title?: string
-      taxMode?: TaxMode
-    },
-  ): Quotation {
-    const repair = this.getRepairCase(input.repairCaseId)
-    if (!repair) throw new Error('找不到維修案件')
-    const usages = this.listMaterialUsages(repair.id)
-    if (usages.length === 0) throw new Error('尚無耗用可轉報價')
-    const quote = this.createQuotation({
-      createdBy: actor.id,
-      title: input.title || `維修報價 · ${repair.problemDescription}`,
-      repairCaseId: repair.id,
-      customerName: repair.customerName || '',
-      taxMode: input.taxMode || 'zero',
-    })
-    for (const u of usages) {
-      this.addQuotationItem({
-        quotationId: quote.id,
-        kind: 'material',
-        description: `${u.materialName}（耗用）`,
-        qty: u.qty,
-        unitPrice: u.unitCost,
-      })
-    }
-    return this.getQuotation(quote.id)!
-  },
-
-  inboundMaterial(
-    input: {
-      materialId: string
-      qty: number
-      unitCost: number
-      locationId?: string | null
-      clientOperationId?: string
-      actorId?: string
-    },
-  ): MaterialStock {
-    const all = read(KEYS.materials, emptyMaterials)
-    const idx = all.findIndex((m) => m.id === input.materialId)
-    if (idx < 0) throw new Error('找不到材料')
-    const current = all[idx]
-    const inboundQty = assertPositiveQty(input.qty, '入庫數量')
-    const next = applyInboundMovingAverage({
-      oldQty: current.qty,
-      oldUnitCost: current.unitCost,
-      inboundQty,
-      inboundUnitCost: input.unitCost,
-    })
-    const locationId = input.locationId || this.defaultWarehouseId()
-    this.upsertBalance({
-      materialId: current.id,
-      locationId,
-      delta: inboundQty,
-    })
-    const updated: MaterialStock = {
-      ...current,
-      qty: next.qty,
-      unitCost: next.unitCost,
-      updatedAt: new Date().toISOString(),
-    }
-    all[idx] = updated
-    write(KEYS.materials, all)
-    const actorId = input.actorId || 'system'
-    this.appendMovement(
-      { id: actorId },
-      {
-        movementType: 'inbound',
-        materialId: current.id,
-        materialName: current.name,
-        qty: inboundQty,
-        unitCost: roundMoney(input.unitCost, 4),
-        fromLocationId: null,
-        toLocationId: locationId,
-        reservationId: null,
-        note: null,
-        clientOperationId:
-          input.clientOperationId?.trim() ||
-          `inbound-${crypto.randomUUID()}`,
-        reversalOf: null,
-      },
-    )
-    const reservedQty = sumActiveReserved(
-      read(KEYS.stockReservations, emptyStockReservations).filter(
-        (r) => r.materialId === updated.id,
-      ),
-    )
-    return {
-      ...updated,
-      reservedQty,
-      availableQty: roundMoney(updated.qty - reservedQty, 4),
-    }
-  },
-
-  listPettyCashAccounts(): PettyCashAccount[] {
-    return read(KEYS.pettyCashAccounts, emptyPettyCashAccounts)
-  },
-
-  listPettyCashRequests(): PettyCashTopUpRequest[] {
-    return read(KEYS.pettyCashRequests, emptyPettyCashRequests).sort((a, b) =>
-      b.requestedAt.localeCompare(a.requestedAt),
-    )
-  },
-
-  listPettyCashLedger(accountId?: string): PettyCashLedgerEntry[] {
-    const all = read(KEYS.pettyCashLedger, emptyPettyCashLedger)
-    const filtered = accountId
-      ? all.filter((e) => e.accountId === accountId)
-      : all
-    return filtered.sort((a, b) => b.postedAt.localeCompare(a.postedAt))
-  },
-
-  requestPettyCashTopUp(
-    actor: { id: string; role: AppUser['role'] },
-    input: { accountId: string; amount: number; reason: string },
-  ): PettyCashTopUpRequest {
-    assertCanRequest(actor.role)
-    const amount = assertTopUpAmount(input.amount)
-    const reason = input.reason.trim()
-    if (!reason) throw new Error('請填寫補充原因')
-    const account = this.listPettyCashAccounts().find(
-      (a) => a.id === input.accountId,
-    )
-    if (!account) throw new Error('找不到零用金帳戶')
-    const row: PettyCashTopUpRequest = {
-      id: `pcr-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      accountId: account.id,
-      amount,
-      reason,
-      status: 'pending_approval',
-      requestedBy: actor.id,
-      requestedAt: new Date().toISOString(),
-      approvedBy: null,
-      approvedAt: null,
-      rejectedReason: null,
-      disbursementId: null,
-    }
-    const all = read(KEYS.pettyCashRequests, emptyPettyCashRequests)
-    all.unshift(row)
-    write(KEYS.pettyCashRequests, all)
-    return row
-  },
-
-  approvePettyCashTopUp(
-    actor: { id: string; role: AppUser['role'] },
-    requestId: string,
-  ): PettyCashTopUpRequest {
-    assertCanApprove(permissionRoleOf(actor))
-    const all = read(KEYS.pettyCashRequests, emptyPettyCashRequests)
-    const idx = all.findIndex((r) => r.id === requestId)
-    if (idx < 0) throw new Error('找不到申請')
-    const current = all[idx]
-    assertRequestApprovable(current.status)
-    const accounts = read(KEYS.pettyCashAccounts, emptyPettyCashAccounts)
-    const account = accounts.find((a) => a.id === current.accountId)
-    if (!account) throw new Error('找不到零用金帳戶')
-    const balanceBefore = account.balance
-    const updated: PettyCashTopUpRequest = {
-      ...current,
-      status: 'approved',
-      approvedBy: actor.id,
-      approvedAt: new Date().toISOString(),
-    }
-    all[idx] = updated
-    write(KEYS.pettyCashRequests, all)
-    assertApproveDoesNotCreditBalance({
-      balanceBefore,
-      balanceAfterApprove: account.balance,
-    })
-    return updated
-  },
-
-  rejectPettyCashTopUp(
-    actor: { id: string; role: AppUser['role'] },
-    input: { requestId: string; reason: string },
-  ): PettyCashTopUpRequest {
-    assertCanApprove(permissionRoleOf(actor))
-    const all = read(KEYS.pettyCashRequests, emptyPettyCashRequests)
-    const idx = all.findIndex((r) => r.id === input.requestId)
-    if (idx < 0) throw new Error('找不到申請')
-    assertRequestApprovable(all[idx].status)
-    const updated: PettyCashTopUpRequest = {
-      ...all[idx],
-      status: 'rejected',
-      approvedBy: actor.id,
-      approvedAt: new Date().toISOString(),
-      rejectedReason: input.reason.trim() || '駁回',
-    }
-    all[idx] = updated
-    write(KEYS.pettyCashRequests, all)
-    return updated
-  },
-
-  disbursePettyCashTopUp(
-    actor: { id: string; role: AppUser['role'] },
-    input: { requestId: string; note?: string | null },
-  ): PettyCashDisbursement {
-    assertCanDisburse(permissionRoleOf(actor))
-    const requests = read(KEYS.pettyCashRequests, emptyPettyCashRequests)
-    const rIdx = requests.findIndex((r) => r.id === input.requestId)
-    if (rIdx < 0) throw new Error('找不到申請')
-    const request = requests[rIdx]
-    assertRequestDisbursable(request.status)
-    const accounts = read(KEYS.pettyCashAccounts, emptyPettyCashAccounts)
-    const aIdx = accounts.findIndex((a) => a.id === request.accountId)
-    if (aIdx < 0) throw new Error('找不到零用金帳戶')
-    const account = accounts[aIdx]
-    const now = new Date().toISOString()
-    const nextBalance = applyDisbursementCredit({
-      balance: account.balance,
-      amount: request.amount,
-    })
-    const disbursement: PettyCashDisbursement = {
-      id: `pcd-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      requestId: request.id,
-      accountId: account.id,
-      amount: request.amount,
-      disbursedBy: actor.id,
-      disbursedAt: now,
-      note: input.note?.trim() || null,
-    }
-    const disbursements = read(
-      KEYS.pettyCashDisbursements,
-      emptyPettyCashDisbursements,
-    )
-    disbursements.unshift(disbursement)
-    write(KEYS.pettyCashDisbursements, disbursements)
-    accounts[aIdx] = { ...account, balance: nextBalance, updatedAt: now }
-    write(KEYS.pettyCashAccounts, accounts)
-    requests[rIdx] = {
-      ...request,
-      status: 'disbursed',
-      disbursementId: disbursement.id,
-    }
-    write(KEYS.pettyCashRequests, requests)
-    const ledger = read(KEYS.pettyCashLedger, emptyPettyCashLedger)
-    ledger.unshift({
-      id: `pcl-${crypto.randomUUID()}`,
-      organizationId: ORG_ID,
-      accountId: account.id,
-      entryType: 'top_up',
-      amount: request.amount,
-      balanceAfter: nextBalance,
-      sourceType: 'disbursement',
-      sourceId: disbursement.id,
-      note: input.note?.trim() || `補充申請 ${request.id}`,
-      postedAt: now,
-      createdBy: actor.id,
-    })
-    write(KEYS.pettyCashLedger, ledger)
-    return disbursement
   },
 
   appendAudit(
@@ -4583,15 +2596,14 @@ export const localDb = {
       (a) => input.advanceIds.includes(a.id) && a.status === 'open',
     )
     if (selected.length === 0) throw new Error('沒有可核銷的代墊')
-    const total = selected.reduce((s, a) => s + a.amount, 0)
-    const names = [...new Set(selected.map((a) => a.employeeName))].join('、')
+    const advance = selected[0]
     const expense = this.createExpenseReport(actor, {
-      misc: true,
-      item: buildSettleExpenseItem(selected.length),
-      amount: total,
-      note:
-        input.note?.trim() ||
-        `核銷 ${selected.length} 筆代墊（${names}）`,
+      siteId: advance.siteId,
+      misc: !advance.siteId,
+      locationText: advance.locationText,
+      item: buildSettleExpenseItem(1),
+      amount: advance.amount,
+      note: input.note?.trim() || `核銷代墊（${advance.employeeName}）`,
     })
     // Force confirmed for settle even if threshold would leave pending
     const expenses = read(KEYS.expenseReports, emptyExpenseReports)
@@ -4602,8 +2614,7 @@ export const localDb = {
         status: 'confirmed',
         reviewedBy: actor.id,
         reviewedAt: new Date().toISOString(),
-        reviewNote: '代墊批量核銷',
-        siteName: '代墊核銷',
+        reviewNote: '代墊核銷',
       }
       write(KEYS.expenseReports, expenses)
     }
@@ -4928,7 +2939,7 @@ export const localDb = {
   },
 
   confirmCashReceipt(
-    actor: { id: string; name: string; role: AppUser['role'] },
+    actor: Pick<AppUser, 'id' | 'name' | 'role' | 'accessTemplate' | 'organizationId'>,
     input: {
       id: string
       decision: 'confirm' | 'return' | 'cancel'
@@ -4944,6 +2955,7 @@ export const localDb = {
       actorId: actor.id,
       reporterId: current.reportedBy,
     })
+    if (actor.organizationId !== current.organizationId) throw new Error('不得存取其他組織資料')
     assertCanConfirmReceipt(current.status)
     const status =
       input.decision === 'confirm'
@@ -5128,9 +3140,6 @@ getOrgSpendSettings(): OrgSpendSettings {
     actor: { id: string; role: AppUser['role'] },
     input: {
       reportReviewThresholdNtd: number
-      emergencySingleLimitNtd: number
-      emergencyDailyLimitNtd: number
-      dailyPurchaseLimitNtd: number
     },
   ): OrgSpendSettings {
     if (!isBossLike(actor)) throw new Error('僅老闆可設定額度')

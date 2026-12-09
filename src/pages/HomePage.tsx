@@ -1,6 +1,8 @@
+import { salarySettlementReminder } from '@/domain/salarySettlementReminder'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { isBossLike } from '@/domain/roleGroups'
+import { hasFeature } from '@/domain/featureAccess'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { useAttendance } from '@/hooks/useAttendance'
 import { useFieldFinance } from '@/hooks/useFieldFinance'
@@ -10,6 +12,7 @@ import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { formatTaipei } from '@/lib/time'
 import { supabaseRepos } from '@/lib/supabaseRepos'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { useEffect, useRef, useState } from 'react'
 
 export function HomePage() {
@@ -29,8 +32,7 @@ export function HomePage() {
   useEffect(() => {
     if (!user || !isFormalMode() || warrantyChecked.current) return
     warrantyChecked.current = true
-    void supabaseRepos
-      .ensureWarrantyNotices(user, 30)
+    void runOnlineOperation(assertConnected => supabaseRepos.ensureWarrantyNotices(user, 30, assertConnected))
       .then((n) => {
         if (n > 0) {
           void queryClient.invalidateQueries({
@@ -54,6 +56,7 @@ export function HomePage() {
 
   const busy = isClockingIn || isClockingOut
   const isBoss = isBossLike(user)
+  const salaryReminder = salarySettlementReminder(now,isBoss)
   const pendingExpenses = expenses.filter((e) => e.status === 'pending_review')
   const pendingReceipts = receipts.filter((e) => e.status === 'pending_confirm')
   const myPendingExpenses = expenses.filter(
@@ -122,7 +125,21 @@ export function HomePage() {
             {isClockingIn ? '上班打卡中…' : '一鍵上班'}
           </button>
         )}
+        {!isBoss ? <Link to="/attendance">出勤紀錄與補打卡</Link> : null}
       </section>
+
+      {!isBoss ? (
+        <section className="panel stack">
+          <strong>現場快捷操作</strong>
+          <div className="field-action-grid">
+            <Link className="btn btn-primary" to="/expenses?focus=expense">我花錢了</Link>
+            <Link className="btn btn-primary" to="/expenses?focus=receipt">我收錢了</Link>
+            {hasFeature(user, 'photos') ? <Link className="btn btn-ghost" to="/photos">拍照</Link> : null}
+            <Link className="btn btn-ghost" to="/reports">今日回報</Link>
+          </div>
+          <Link to="/sites">我的工地</Link>
+        </section>
+      ) : null}
 
       {openShift && !openShift.siteId ? (
         <section className="panel stack">
@@ -145,15 +162,16 @@ export function HomePage() {
         </section>
       ) : null}
 
+      {salaryReminder ? <section className="panel stack"><strong>薪資結算提醒</strong><p className="muted">請確認 {salaryReminder.year} 年 {salaryReminder.month} 月薪資明細及發放狀態。</p><Link className="btn btn-steel" to={`/salary?year=${salaryReminder.year}&month=${salaryReminder.month}`}>前往薪資管理</Link></section> : null}
       {isBoss ? (
         <section className="panel stack">
           <strong>今天要處理</strong>
           <div className="grid-2">
-            <Link className="site-link" to="/expenses">
+            <Link className="site-link" to="/expenses?view=pending">
               <p>待審核支出</p>
               <h3>{pendingExpenses.length}</h3>
             </Link>
-            <Link className="site-link" to="/expenses">
+            <Link className="site-link" to="/expenses?view=pending">
               <p>待確認收款</p>
               <h3>{pendingReceipts.length}</h3>
             </Link>
@@ -184,7 +202,7 @@ export function HomePage() {
         </section>
       )}
 
-      <section className="panel stack">
+      {isBoss ? <section className="panel stack">
         <div className="row between">
           <strong>今日待辦</strong>
           <Link to="/todos">全部</Link>
@@ -203,7 +221,7 @@ export function HomePage() {
             </Link>
           ))
         )}
-      </section>
+      </section> : null}
     </div>
   )
 }

@@ -36,7 +36,7 @@ describe('FIN-006 財務摘要與成本權限', () => {
     expect(canViewCostAndMargin('admin')).toBe(false)
     expect(canViewCostAndMargin('member')).toBe(false)
     expect(canViewCostAndMargin('boss')).toBe(true)
-    expect(canViewCostAndMargin('admin', true)).toBe(true)
+    expect(canViewCostAndMargin('admin', true)).toBe(false)
 
     const masked = computeCaseFinanceSummary({
       quotes: [{ workflowStatus: 'accepted', amountAfterTax: 10000 }],

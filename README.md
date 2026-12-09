@@ -1,6 +1,6 @@
 # 工程管家（Plumber-electrician）
 
-水電工程行管理系統：出勤、工地、採購、通知與待辦的第一版基礎。
+水電工程行管理系統：工程與施工、人員與出勤、財務與報價、日常協作。客戶資料屬於工程案件，購買材料直接記支出，不使用進階 ERP。
 
 規劃來源：
 
@@ -11,15 +11,12 @@
 工程交付包（重建）：`docs/engineer-handoff/`  
 規劃已結束擴充；正式開發需明確授權。
 
-## 本 PR 已對齊的關鍵決策
+## V1.1 固定決策
 
-- 全員工程操作權限相同；敏感財務／他人薪資／個人打卡明細保密
-- 不主動推播 LINE；通知與待辦只在系統內
-- 採購：最終應付金額 ≥ 3000 需核准；緊急單次 5000、每日 10000
-- 跨日班次允許；Email／密碼為主登入；報價稅務每張選擇
-- 首頁＝今日待辦＋功能宮格
-
-詳見 `docs/product-decisions.md`、`src/domain/rules.ts`。
+- 工程案件直接包含客戶資料；不建立採購、材料庫存、零用金、獨立客戶或維修管理。
+- 出勤與薪資為獨立個人紀錄，工地僅作地點關聯。
+- Online-only、Reply-only；既有 LINE 行為維持，不另擴充。
+- 新帳號僅由網站後台管理員開通；出勤不跨日，午休不自動扣除。
 
 ## 本機啟動
 
@@ -35,8 +32,8 @@ npm run dev
 專案：`https://rhpzvqvkmllbdtkpouwn.supabase.co`
 
 1. 在 Cursor Secrets 填入 `SUPABASE_ANON_KEY`（或本機 `.env.local` 的 `VITE_SUPABASE_ANON_KEY`）
-2. 於 Supabase SQL Editor **一次執行** `supabase/apply.sql`（先建表再 seed；不要只跑 seed）
-3. 建立 Auth 使用者與對應 `profiles`
+2. **舊版 apply/schema/seed 安裝入口已移除。** 正式環境僅依實際 migration ledger 審核並依序套用尚未部署的 V1.1 候選；不得重播舊版 migration。
+3. 既有帳號保留；新增成員一律由網站管理員後台開通
 4. 重啟 `npm run dev` → 登入頁改為 Email／密碼
 
 詳見 `docs/engineer-handoff/supabase-setup.md`。

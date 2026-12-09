@@ -36,6 +36,7 @@ import {
 import { mapsNavigationUrl } from '@/lib/mapsNav'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { taipeiDateString } from '@/lib/time'
+import { SitePurgePanel } from '@/components/SitePurgePanel'
 export function SiteDetailPage() {
   const { siteId } = useParams()
   const navigate = useNavigate()
@@ -60,6 +61,7 @@ export function SiteDetailPage() {
   } = useTemporaryLocations(user)
   const { expenses, receipts } = useFieldFinance(user?.id)
   const canDeleteSite = hasFeature(user, 'site_delete')
+  const canViewQuotes = hasFeature(user, 'quotes')
   const queryClient = useQueryClient()
   const { openShift, assignSite, isAssigningSite } = useAttendance(user?.id)
   const formal = isFormalMode()
@@ -105,7 +107,7 @@ export function SiteDetailPage() {
 
   const quotesQuery = useQuery({
     queryKey: ['quotes', 'site', siteId],
-    enabled: Boolean(siteId),
+    enabled: Boolean(siteId) && canViewQuotes,
     queryFn: async () => {
       const all = formal
         ? await supabaseRepos.listQuotations()
@@ -280,7 +282,7 @@ export function SiteDetailPage() {
           <span className="badge">
             {site.kind === 'formal' ? '正式工程' : '臨時維修'}
           </span>
-          <span className={`badge ${site.status === 'closed' ? '' : 'ok'}`}>
+          <span className={`badge ${site.status === 'closed' ? 'cancel' : ''}`}>
             {SITE_STATUS_LABELS[site.status]}
           </span>
         </div>
@@ -425,7 +427,12 @@ export function SiteDetailPage() {
             </div>
           </div>
         ) : null}
-        {canDeleteSite ? (
+        {canDeleteSite && formal && user ? (
+          <SitePurgePanel key={site.id} actor={user} siteId={site.id} onDeleted={message => {
+            void queryClient.invalidateQueries()
+            navigate('/sites', { replace: true, state: { purgeMessage: message } })
+          }} />
+        ) : canDeleteSite ? (
           <button
             type="button"
             className="btn btn-danger"
@@ -496,6 +503,11 @@ export function SiteDetailPage() {
           <Link className="btn btn-ghost" to={`/expenses`}>
             支出／收款
           </Link>
+          {canViewQuotes ? (
+            <Link className="btn btn-ghost" to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>
+              報價
+            </Link>
+          ) : null}
           <button
             type="button"
             className="btn btn-primary"
@@ -748,77 +760,7 @@ export function SiteDetailPage() {
                       borderRadius: 8,
                       display: 'block',
                       outline: reportPhotoIds[photo.id]
-                        ? '2px solid var(--amber)'
-                        : 'none',
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
-          </>
-        )}
-      </section>
-
-      <section className="panel stack">
-        <strong>
-          施工報告照片（已選 {selectedReportCount}/{SITE_REPORT_PHOTO_LIMIT}）
-        </strong>
-        {allSitePhotos.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>
-            尚無照片可納入報告
-          </p>
-        ) : (
-          <>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => {
-                  const next: Record<string, boolean> = {}
-                  for (const p of allSitePhotos.slice(0, SITE_REPORT_PHOTO_LIMIT)) {
-                    next[p.id] = true
-                  }
-                  setReportPhotoIds(next)
-                }}
-              >
-                選最近 {Math.min(SITE_REPORT_PHOTO_LIMIT, allSitePhotos.length)} 張
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setReportPhotoIds({})}
-              >
-                清空選取
-              </button>
-            </div>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              {allSitePhotos.slice(0, 80).map((photo) => (
-                <label
-                  key={photo.id}
-                  style={{
-                    position: 'relative',
-                    display: 'block',
-                    width: 88,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(reportPhotoIds[photo.id])}
-                    onChange={() => toggleReportPhoto(photo.id)}
-                    style={{ position: 'absolute', top: 6, left: 6, zIndex: 1 }}
-                  />
-                  <img
-                    src={photo.previewUrl!}
-                    alt=""
-                    style={{
-                      width: 88,
-                      height: 88,
-                      objectFit: 'cover',
-                      borderRadius: 8,
-                      display: 'block',
-                      outline: reportPhotoIds[photo.id]
-                        ? '2px solid var(--steel, #1f3a5f)'
+                        ? '2px solid var(--color-link)'
                         : 'none',
                     }}
                   />
@@ -889,7 +831,7 @@ export function SiteDetailPage() {
               <div key={log.id} className="site-link stack">
                 <div className="row between">
                   <strong style={{ margin: 0 }}>{log.logDate}</strong>
-                  <span className="badge">
+                  <span className={`badge ${log.status === 'published' ? 'ok' : ''}`}>
                     {log.status === 'published'
                       ? `已發布 v${log.currentVersion}`
                       : '草稿'}
@@ -1077,11 +1019,11 @@ export function SiteDetailPage() {
         </div>
       ) : null}
 
-      {(quotesQuery.data ?? []).length > 0 ? (
+      {canViewQuotes && (quotesQuery.data ?? []).length > 0 ? (
         <section className="panel stack">
           <div className="row between">
             <strong>相關報價</strong>
-            <Link to="/quotes">全部</Link>
+            <Link to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>本案全部</Link>
           </div>
           {(quotesQuery.data ?? []).slice(0, 3).map((q) => (
             <Link key={q.id} className="site-link" to={`/quotes/${q.id}`}>

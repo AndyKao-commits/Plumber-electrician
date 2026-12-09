@@ -16,6 +16,8 @@ import {
   receiptConfirmOverContractWarning,
   resolveFieldCashTarget,
   summarizeLedger,
+  monthlyConfirmedFinance,
+  pendingFinanceFilter,
 } from './fieldFinance'
 
 describe('V1.0 field finance', () => {
@@ -223,5 +225,29 @@ describe('site receipt progress', () => {
     expect(all).toHaveLength(1)
     expect(summarizeLedger(all).expenseTotal).toBe(0)
     expect(summarizeLedger(all).cancelledCount).toBe(1)
+  })
+})
+
+describe('V1.1 finance dashboard', () => {
+  const rows = buildCashLedger({
+    expenses: [
+      {id:'old',siteId:'s1',siteName:'工地',item:'材料',amount:900,status:'pending_review',reportedByName:'師傅',reportedAt:'2026-10-01T00:00:00Z',spentOn:'2026-10-01'},
+      {id:'new',siteId:'s1',siteName:'工地',item:'材料',amount:500,status:'confirmed',reportedByName:'師傅',reportedAt:'2026-11-01T00:00:00Z',spentOn:'2026-11-01'},
+    ],
+    receipts: [
+      {id:'r1',siteId:'s1',siteName:'工地',amount:3000,status:'confirmed',receivedOn:'2026-11-02',reportedByName:'師傅',reportedAt:'2026-11-02T00:00:00Z'},
+      {id:'r2',siteId:'s1',siteName:'工地',amount:700,status:'pending_confirm',receivedOn:'2026-10-02',reportedByName:'師傅',reportedAt:'2026-10-02T00:00:00Z'},
+    ], expenseDate: iso => iso.slice(0,10),
+  })
+  it('finds previous-month pending expenses and receipts independently', () => {
+    expect(filterCashLedger(rows,pendingFinanceFilter('expense')).map(r=>r.amount)).toEqual([900])
+    expect(filterCashLedger(rows,pendingFinanceFilter('receipt')).map(r=>r.amount)).toEqual([700])
+  })
+  it('combines all pending decisions across months without confirmed cash', () => {
+    expect(filterCashLedger(rows, pendingFinanceFilter('all')).map(r => r.id)).toEqual(['rc:r2', 'exp:old'])
+  })
+  it('keeps monthly confirmed totals independent of pending filters', () => {
+    expect(monthlyConfirmedFinance(rows,'2026-11')).toMatchObject({expenseTotal:500,receiptTotal:3000,net:2500,count:2})
+    expect(monthlyConfirmedFinance(rows,'2026-10')).toMatchObject({expenseTotal:0,receiptTotal:0,count:0})
   })
 })

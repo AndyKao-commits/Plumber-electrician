@@ -47,6 +47,7 @@ Deno.serve(async (req) => {
     .from('profiles')
     .select('id, line_user_id')
     .eq('id', actorAuth.id)
+    .eq('account_status', 'active')
     .maybeSingle()
 
   if (profileError || !profile) return json({ error: '找不到個人資料' }, 404)

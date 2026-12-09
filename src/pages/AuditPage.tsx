@@ -12,7 +12,7 @@ export function AuditPage() {
   const formal = isFormalMode()
   const { data: logs = [] } = useQuery({
     queryKey: ['audit-logs'],
-    enabled: Boolean(user),
+    enabled: isBossLike(user),
     queryFn: async () =>
       formal
         ? supabaseRepos.listAuditLogs()

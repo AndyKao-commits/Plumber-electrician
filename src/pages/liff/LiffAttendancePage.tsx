@@ -31,8 +31,8 @@ export function LiffAttendancePage() {
     setError(null)
     setFlash(null)
     try {
-      await clockIn()
-      setFlash('已上班')
+      const record = await clockIn()
+      setFlash(record.latitude != null && record.longitude != null ? '已上班，GPS 已紀錄' : '已上班，但未取得 GPS；可在上班後重新紀錄地點')
     } catch (e) {
       setError(e instanceof Error ? e.message : '上班失敗')
     }
@@ -97,7 +97,7 @@ export function LiffAttendancePage() {
           </button>
         )}
         {flash ? (
-          <p style={{ color: 'var(--ok)', margin: 0 }}>{flash}</p>
+          <p style={{ color: 'var(--color-link)', margin: 0 }}>{flash}</p>
         ) : null}
         {error ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>{error}</p>

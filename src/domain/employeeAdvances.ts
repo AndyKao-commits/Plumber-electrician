@@ -22,8 +22,8 @@ export function assertCanSettleAdvances(input: {
   if (input.actorRole !== 'boss') {
     throw new Error('僅老闆可核銷代墊')
   }
-  if (input.selectedIds.length === 0) {
-    throw new Error('請至少選一筆代墊')
+  if (input.selectedIds.length !== 1) {
+    throw new Error('請逐筆選擇代墊核銷')
   }
 }
 

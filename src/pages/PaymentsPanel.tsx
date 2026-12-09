@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import {
   PAYMENT_METHOD_LABELS,
   billingDocumentOpenAmount,
@@ -21,6 +22,9 @@ type Props = {
   quote: Quotation
   billingDocuments: BillingDocument[]
   payments: CustomerPayment[]
+  unlinkedFieldReceipts: number
+  linkedFieldReceipts: number
+  receiptPaymentReady: boolean
   allocations: PaymentAllocation[]
   advances: CustomerAdvance[]
   advanceApplications: AdvanceApplication[]
@@ -53,6 +57,9 @@ export function PaymentsPanel({
   quote,
   billingDocuments,
   payments,
+  unlinkedFieldReceipts,
+  linkedFieldReceipts,
+  receiptPaymentReady,
   allocations,
   advances,
   advanceApplications,
@@ -174,6 +181,8 @@ export function PaymentsPanel({
           <br />
           已收現金 NT${summary.cashReceived.toLocaleString()}
           <br />
+          現場收款已關聯帳務 {linkedFieldReceipts} 筆（已含於已收現金）
+          <br />
           已清償請款 NT${summary.settledOnBilling.toLocaleString()}
           <br />
           未分配現金 NT${summary.unallocatedCash.toLocaleString()}
@@ -186,9 +195,17 @@ export function PaymentsPanel({
         </p>
       )}
 
+      {!receiptPaymentReady ? (
+        <p className="muted" style={{ margin: 0 }}>正在核對現場收款與帳務關聯；載入失敗時請重新整理。</p>
+      ) : null}
+      {receiptPaymentReady && unlinkedFieldReceipts > 0 ? (
+        <p className="muted" style={{ margin: 0 }}>
+          此報價有 {unlinkedFieldReceipts} 筆已確認現場收款尚未建立帳務關聯。請先到 <Link to="/expenses">收支簿</Link> 連結，避免把同一筆款項再登錄一次。
+        </p>
+      ) : null}
       {canManage && gate.ok ? (
         <>
-          <form className="stack" onSubmit={(e) => void onPay(e)}>
+          {receiptPaymentReady && unlinkedFieldReceipts === 0 ? <form className="stack" onSubmit={(e) => void onPay(e)}>
             <strong>登錄收款</strong>
             <div className="grid-2">
               <div className="field">
@@ -219,7 +236,7 @@ export function PaymentsPanel({
             <button className="btn btn-steel" type="submit" disabled={saving}>
               確認收款
             </button>
-          </form>
+          </form> : null}
 
           <form className="stack" onSubmit={(e) => void onAlloc(e)}>
             <strong>分配收款 → 請款單</strong>

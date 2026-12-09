@@ -3,3 +3,11 @@ project_id = "rhpzvqvkmllbdtkpouwn"
 
 [functions.line-push]
 verify_jwt = true
+
+# Closed registration; hosted Auth settings must be verified separately.
+[auth]
+enable_signup = false
+enable_anonymous_sign_ins = false
+
+[auth.email]
+enable_signup = false

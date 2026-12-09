@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   SITE_REPORT_PHOTO_LIMIT,
@@ -7,6 +8,12 @@ import {
 } from './siteReportExport'
 
 describe('site report export', () => {
+  it('renders a single report photo selection section in the site detail source', () => {
+    const source = readFileSync(new URL('../pages/SiteDetailPage.tsx', import.meta.url), 'utf8')
+    expect(source.match(/施工報告照片（已選/g)).toHaveLength(1)
+    expect(source.match(/onChange=\{\(\) => toggleReportPhoto\(photo.id\)\}/g)).toHaveLength(1)
+  })
+
   it('caps photo limit at 50', () => {
     expect(SITE_REPORT_PHOTO_LIMIT).toBe(50)
   })

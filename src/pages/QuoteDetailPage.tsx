@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import {
-  canSoftDeleteQuoteCase,
-  canSoftDeleteQuoteVersion,
-} from '@/domain/quoteDelete'
+import { QuoteFinanceDeleteButton } from '@/components/QuoteFinanceDeleteButton'
 import { hasPermission, PERMISSIONS } from '@/domain/permissions'
 import { permissionRoleOf } from '@/domain/roleGroups'
 import {
@@ -19,6 +16,7 @@ import type {
   TaxMode,
 } from '@/domain/types'
 import { useQuoteDetail } from '@/hooks/useQuotes'
+import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useUser } from '@/hooks/useUser'
 import {
   buildQuoteCsv,
@@ -30,6 +28,8 @@ import {
   quotePdfFilename,
 } from '@/lib/quoteExport'
 import { formatTaipei } from '@/lib/time'
+import { supabaseRepos } from '@/lib/supabaseRepos'
+import { isFormalMode } from '@/lib/dataMode'
 import { BillingPanel } from '@/pages/BillingPanel'
 import { ChangeOrdersPanel } from '@/pages/ChangeOrdersPanel'
 import { FinanceSummaryPanel } from '@/pages/FinanceSummaryPanel'
@@ -41,6 +41,7 @@ export function QuoteDetailPage() {
   const [search] = useSearchParams()
   const navigate = useNavigate()
   const { user } = useUser()
+  const { receipts: fieldReceipts, receiptPaymentLinks, receiptPaymentReady } = useFieldFinance(user?.id)
   const {
     quote,
     items,
@@ -55,8 +56,6 @@ export function QuoteDetailPage() {
     reorderItems,
     exportVersion,
     setStatus,
-    softDeleteVersion,
-    softDeleteCase,
     createChangeOrder,
     addChangeOrderItem,
     removeChangeOrderItem,
@@ -67,6 +66,7 @@ export function QuoteDetailPage() {
     createBillingMilestone,
     createBillingDocument,
     issueBillingDocument,
+    manageBillingRecord,
     payments,
     paymentAllocations,
     advances,
@@ -146,8 +146,15 @@ export function QuoteDetailPage() {
     }
   }, [search, quote, canExport])
 
-  function pdfOptions() {
+  async function pdfOptions() {
+    if (!quote || !user || !canExport || quote.organizationId !== user.organizationId) {
+      throw new Error('無權匯出此報價')
+    }
+    const companyName = isFormalMode()
+      ? await supabaseRepos.getQuoteOrganizationName(quote.organizationId)
+      : '工程管家（示範）'
     return {
+      companyName,
       contactPhone: quote?.customerPhone ?? null,
       constructionNotes: quote?.constructionNotes ?? null,
     }
@@ -162,12 +169,12 @@ export function QuoteDetailPage() {
   }
 
   async function renderPdfDownload(snapshot: QuoteExportSnapshot) {
-    const blob = await generateQuotePdfBlob(snapshot, pdfOptions())
+    const blob = await generateQuotePdfBlob(snapshot, await pdfOptions())
     downloadBlob(quotePdfFilename(snapshot), blob)
   }
 
   async function renderPrint(snapshot: QuoteExportSnapshot) {
-    const html = buildQuotePrintHtml(snapshot, pdfOptions())
+    const html = buildQuotePrintHtml(snapshot, await pdfOptions())
     await printHtmlDocument(html)
   }
 
@@ -299,60 +306,6 @@ export function QuoteDetailPage() {
     }
   }
 
-  function confirmDeleteVersion(v: {
-    id: string
-    versionNo: number
-    exportedAt: string
-    snapshot: QuoteExportSnapshot
-  }) {
-    if (!user || !quote) return
-    const gate = canSoftDeleteQuoteVersion(effectiveRole, quote, v)
-    if (!gate.ok) {
-      setActionError(gate.reason)
-      return
-    }
-    const amount = `NT$ ${Number(v.snapshot.total || 0).toLocaleString('zh-TW')}`
-    const when = formatTaipei(v.exportedAt, 'yyyy/MM/dd HH:mm')
-    const ok = window.confirm(
-      `確定要刪除報價版本 v${v.versionNo} 嗎？刪除後將無法在一般列表中查看。\n\n建立時間：${when}\n金額：${amount}`,
-    )
-    if (!ok) return
-    setActionError(null)
-    setActionSuccess(null)
-    void softDeleteVersion({ versionId: v.id })
-      .then(() => setActionSuccess(`已刪除版本 v${v.versionNo}`))
-      .catch((e: unknown) =>
-        setActionError(e instanceof Error ? e.message : '刪除版本失敗'),
-      )
-  }
-
-  function confirmDeleteCase() {
-    if (!user || !quote) return
-    const gate = canSoftDeleteQuoteCase(effectiveRole, quote)
-    if (!gate.ok) {
-      setActionError(gate.reason)
-      return
-    }
-    const amount = `NT$ ${Number(quote.amountAfterTax || 0).toLocaleString('zh-TW')}`
-    const ok = window.confirm(
-      `確定要刪除這個報價案件嗎？\n\n案件：${quote.title}\n客戶：${quote.customerName || '—'}\n目前報價金額：${amount}\n\n刪除後案件會從一般列表隱藏，但系統會保留稽核紀錄。`,
-    )
-    if (!ok) return
-    const ok2 = window.confirm(
-      '再次確認：刪除後案件會從一般列表隱藏，但系統會保留稽核紀錄。確定刪除？',
-    )
-    if (!ok2) return
-    setActionError(null)
-    setActionSuccess(null)
-    void softDeleteCase()
-      .then(() => {
-        navigate('/quotes', { replace: true })
-      })
-      .catch((e: unknown) =>
-        setActionError(e instanceof Error ? e.message : '刪除案件失敗'),
-      )
-  }
-
   const busy = saving || exporting
 
   if (isLoading) {
@@ -370,10 +323,6 @@ export function QuoteDetailPage() {
       </div>
     )
   }
-
-  const caseDeleteGate = user
-    ? canSoftDeleteQuoteCase(effectiveRole, quote)
-    : { ok: false as const, reason: '尚未登入' }
 
   return (
     <div className="stack fade-up">
@@ -395,24 +344,7 @@ export function QuoteDetailPage() {
           <br />
           更新：{formatTaipei(quote.updatedAt, 'yyyy/MM/dd HH:mm')}
         </p>
-        {canDelete ? (
-          <div>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={busy || !caseDeleteGate.ok}
-              title={!caseDeleteGate.ok ? caseDeleteGate.reason : undefined}
-              onClick={() => confirmDeleteCase()}
-            >
-              刪除案件
-            </button>
-            {!caseDeleteGate.ok ? (
-              <p className="muted" style={{ margin: '6px 0 0' }}>
-                {caseDeleteGate.reason}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
+        {canDelete ? <QuoteFinanceDeleteButton kind="quote" recordId={quote.id} disabled={busy} onDeleted={()=>navigate('/quotes',{replace:true})} /> : null}
       </section>
 
       <section className="panel stack" id="export-panel">
@@ -512,9 +444,6 @@ export function QuoteDetailPage() {
           <div className="stack">
             <strong>歷史版本</strong>
             {versions.map((v) => {
-              const vGate = user
-                ? canSoftDeleteQuoteVersion(effectiveRole, quote, v)
-                : { ok: false as const, reason: '尚未登入' }
               return (
                 <div key={v.id} className="row between" style={{ gap: 8 }}>
                   <span>
@@ -539,17 +468,7 @@ export function QuoteDetailPage() {
                     >
                       列印
                     </button>
-                    {canDelete ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={busy || !vGate.ok}
-                        title={!vGate.ok ? vGate.reason : undefined}
-                        onClick={() => confirmDeleteVersion(v)}
-                      >
-                        刪除
-                      </button>
-                    ) : null}
+                    {canDelete ? <QuoteFinanceDeleteButton kind="version" recordId={v.id} disabled={busy} /> : null}
                   </div>
                 </div>
               )
@@ -664,16 +583,17 @@ export function QuoteDetailPage() {
           <div className="stack">
             {items.map((item, index) => (
               <div key={item.id} className="site-link stack">
-                <div className="row between">
-                  <strong>
+                <div className="stack" style={{ minWidth: 0, gap: 8 }}>
+                  <strong style={{ overflowWrap: 'anywhere' }}>
                     #{item.lineNo} {QUOTE_ITEM_KIND_LABELS[item.kind]} ·{' '}
                     {item.description}
                   </strong>
                   {canEdit ? (
-                    <div className="row" style={{ gap: 4 }}>
+                    <div className="quote-item-actions">
                       <button
                         type="button"
                         className="btn btn-ghost"
+                        aria-label="向上移動細項"
                         disabled={busy || index === 0}
                         onClick={() => {
                           const ids = items.map((i) => i.id)
@@ -689,6 +609,7 @@ export function QuoteDetailPage() {
                       <button
                         type="button"
                         className="btn btn-ghost"
+                        aria-label="向下移動細項"
                         disabled={busy || index === items.length - 1}
                         onClick={() => {
                           const ids = items.map((i) => i.id)
@@ -833,11 +754,12 @@ export function QuoteDetailPage() {
         changeOrders={changeOrders}
         milestones={billingMilestones}
         documents={billingDocuments}
-        userRole={user?.role || 'member'}
+        userRole={effectiveRole}
         saving={busy}
         createBillingMilestone={createBillingMilestone}
         createBillingDocument={createBillingDocument}
         issueBillingDocument={issueBillingDocument}
+        manageBillingRecord={manageBillingRecord}
         onError={setActionError}
         onSuccess={setActionSuccess}
       />
@@ -846,6 +768,9 @@ export function QuoteDetailPage() {
         quote={quote}
         billingDocuments={billingDocuments}
         payments={payments}
+        receiptPaymentReady={receiptPaymentReady}
+        linkedFieldReceipts={fieldReceipts.filter((receipt) => receipt.quotationId === quote.id && receipt.status === 'confirmed' && receiptPaymentLinks.some((link) => link.receiptId === receipt.id)).length}
+        unlinkedFieldReceipts={fieldReceipts.filter((receipt) => receipt.quotationId === quote.id && receipt.status === 'confirmed' && !receiptPaymentLinks.some((link) => link.receiptId === receipt.id)).length}
         allocations={paymentAllocations}
         advances={advances}
         advanceApplications={advanceApplications}
@@ -913,7 +838,7 @@ export function QuoteDetailPage() {
       </section>
 
       {actionSuccess ? (
-        <p style={{ color: 'var(--ok, #0a7a3e)' }}>{actionSuccess}</p>
+        <p style={{ color: 'var(--status-ok-ink)' }}>{actionSuccess}</p>
       ) : null}
       {actionError ? (
         <p style={{ color: 'var(--danger)' }}>{actionError}</p>

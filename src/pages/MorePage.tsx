@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
+import { hasFeature } from '@/domain/featureAccess'
 import { MORE_MENU } from '@/domain/rules'
 import { useNotices } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
@@ -14,6 +15,7 @@ export function MorePage() {
     items: group.items.filter((item) => {
       const bossOnly = 'bossOnly' in item && item.bossOnly
       if (bossOnly && !isBoss) return false
+      if ('feature' in item && !hasFeature(user, item.feature)) return false
       return true
     }),
   })).filter((group) => group.items.length > 0)
@@ -35,13 +37,14 @@ export function MorePage() {
       </section>
 
       {groups.map((group) => (
-        <section key={group.id} className="panel stack">
-          <strong>{group.label}</strong>
-          <div className="stack" style={{ gap: 8 }}>
+        <section key={group.id} className="panel stack more-menu-group">
+          <h2 className="more-menu-heading">{group.label}</h2>
+          <div>
             {group.items.map((item) => (
-              <Link key={item.id} className="site-link" to={item.path}>
-                <h3>{item.label}</h3>
-                {item.description ? <p>{item.description}</p> : null}
+              <Link key={item.id} className="more-menu-item" to={item.path}>
+                <span>{item.label}</span>
+                {'bossOnly' in item && item.bossOnly ? <span className="badge steel">管理員</span> : null}
+                <span className="muted" aria-hidden="true">›</span>
               </Link>
             ))}
           </div>

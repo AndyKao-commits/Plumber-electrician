@@ -127,6 +127,9 @@ describe('V1.0 field finance local', () => {
     const settled = localDb.batchSettleEmployeeAdvances(b, {
       advanceIds: [adv.id],
     })
+    expect(settled.expense.siteId).toBe(site.id)
+    expect(settled.expense.amount).toBe(300)
+    expect(settled.expense.status).toBe('confirmed')
     localDb.cancelEmployeeAdvance(b, { id: adv.id })
     expect(
       localDb.listEmployeeAdvances().find((a) => a.id === adv.id)?.status,
@@ -138,30 +141,39 @@ describe('V1.0 field finance local', () => {
     ).toBe('cancelled')
   })
 
-  it('boss can set daily purchase and emergency limits', () => {
+  it('boss can set ordinary expense review threshold', () => {
     const b = boss()
     const before = localDb.getOrgSpendSettings()
     const next = localDb.updateOrgSpendSettings(b, {
       reportReviewThresholdNtd: 2500,
-      emergencySingleLimitNtd: 4000,
-      emergencyDailyLimitNtd: 8000,
-      dailyPurchaseLimitNtd: 15000,
     })
     expect(next.reportReviewThresholdNtd).toBe(2500)
-    expect(next.dailyPurchaseLimitNtd).toBe(15000)
     expect(() =>
       localDb.updateOrgSpendSettings(worker(), {
         reportReviewThresholdNtd: 1000,
-        emergencySingleLimitNtd: 4000,
-        emergencyDailyLimitNtd: 8000,
-        dailyPurchaseLimitNtd: 0,
       }),
     ).toThrow(/僅老闆/)
     localDb.updateOrgSpendSettings(b, {
       reportReviewThresholdNtd: before.reportReviewThresholdNtd,
-      emergencySingleLimitNtd: before.emergencySingleLimitNtd,
-      emergencyDailyLimitNtd: before.emergencyDailyLimitNtd,
-      dailyPurchaseLimitNtd: before.dailyPurchaseLimitNtd,
     })
+  })
+})
+
+describe('V1.1 manager receipt confirmation', () => {
+  it.each(['boss', 'delegate'])('allows %s to confirm own receipt once', (kind) => {
+    const actor = kind === 'boss' ? boss() : { ...worker(), accessTemplate: 'owner' as const }
+    const row = localDb.createCashReceipt(actor, { siteId: localDb.getSites()[0].id, amount: 123 })
+    const confirmed = localDb.confirmCashReceipt(actor, { id: row.id, decision: 'confirm' })
+    expect(confirmed.confirmedBy).toBe(actor.id)
+    expect(confirmed.status).toBe('confirmed')
+    expect(() => localDb.confirmCashReceipt(actor, { id: row.id, decision: 'confirm' })).toThrow(/僅待確認/)
+  })
+  it('rejects supervisors, workers and cross-organization managers', () => {
+    const w = worker()
+    const row = localDb.createCashReceipt(w, { siteId: localDb.getSites()[0].id, amount: 321 })
+    for (const actor of [w, { ...w, accessTemplate: 'admin' as const }, { ...boss(), organizationId: 'other-org' }]) {
+      expect(() => localDb.confirmCashReceipt(actor, { id: row.id, decision: 'confirm' })).toThrow()
+    }
+    expect(localDb.listCashReceipts().find(r => r.id === row.id)?.status).toBe('pending_confirm')
   })
 })

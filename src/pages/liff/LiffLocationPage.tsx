@@ -4,8 +4,7 @@ import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { beginOnlineOperation } from '@/lib/onlineOperation'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { formatTaipei } from '@/lib/time'
@@ -40,6 +39,8 @@ function geoErrorMessage(err: unknown): string {
 export function LiffLocationPage() {
   const { user } = useUser()
   const formal = isFormalMode()
+  const userId = user?.id
+  const organizationId = user?.organizationId
   const runId = useRef(0)
   const [phase, setPhase] = useState<Phase>('locating')
   const [error, setError] = useState<string | null>(null)
@@ -50,57 +51,53 @@ export function LiffLocationPage() {
     if (!user) return
     const myRun = ++runId.current
     let cancelled = false
+    const connection = beginOnlineOperation()
 
     async function run() {
       setPhase('locating')
       setError(null)
       setSummary(null)
       try {
+        connection.assertConnected()
+        const open = formal
+          ? await supabaseRepos.getOpenAttendance(user!.id, connection.assertConnected)
+          : localDb.getOpenAttendance(user!.id)
+        if (cancelled || myRun !== runId.current) return
+        if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
+        connection.assertConnected()
         const pos = await readGps()
         if (cancelled || myRun !== runId.current) return
+        connection.assertConnected()
         setPhase('saving')
         const latitude = pos.coords.latitude
         const longitude = pos.coords.longitude
         let address: string | null = null
         let label = '目前位置'
-        if (isBrowserOnline()) {
-          try {
-            const geo = await reverseGeocode(latitude, longitude)
-            address = geo?.address ?? null
-            label = geo?.label || address || label
-          } catch {
-            /* address optional */
-          }
-        } else {
-          label = `離線座標 ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+        try {
+          const geo = await reverseGeocode(latitude, longitude)
+          address = geo?.address ?? null
+          label = geo?.label || address || label
+        } catch {
+          /* address optional */
         }
-        const recordedAt = new Date().toISOString()
+        if (cancelled || myRun !== runId.current) return
+        const recordedAt = new Date(pos.timestamp).toISOString()
         let saved: { recordedAt: string; label?: string | null; address?: string | null }
-        if (formal && !isBrowserOnline()) {
-          enqueueOfflineOp({
-            operationType: 'location_checkin',
-            payload: {
-              userId: user!.id,
-              organizationId: user!.organizationId,
-              label,
-              address,
-              latitude,
-              longitude,
-              recordedAt,
-            },
-          })
-          notifyOfflineQueueChanged()
-          saved = { recordedAt, label, address }
-        } else if (formal) {
+        connection.assertConnected()
+        if (formal) {
           saved = await supabaseRepos.createLocationCheckin(user!, {
             label,
             address,
             latitude,
             longitude,
             source: 'web_gps',
+            expectedAttendanceId: open.id,
+            assertConnected: connection.assertConnected,
+            recordedAt,
           })
         } else {
           const open = localDb.getOpenAttendance(user!.id)
+          if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
           const row = {
             id: crypto.randomUUID(),
             organizationId: user!.organizationId,
@@ -120,24 +117,26 @@ export function LiffLocationPage() {
         }
         if (cancelled || myRun !== runId.current) return
         const place = saved.address?.trim() || saved.label || label
-        const offlineTag =
-          formal && !isBrowserOnline() ? '已暫存（離線） · ' : ''
         setSummary(
-          `${formatTaipei(saved.recordedAt, 'HH:mm')} · ${offlineTag}${place}`,
+          `${formatTaipei(saved.recordedAt, 'HH:mm')} · ${place}`,
         )
         setPhase('done')
       } catch (err) {
         if (cancelled || myRun !== runId.current) return
         setError(geoErrorMessage(err))
         setPhase('error')
+      } finally {
+        connection.dispose()
       }
     }
 
     void run()
     return () => {
       cancelled = true
+      connection.dispose()
     }
-  }, [user, formal, nonce])
+  // Profile refreshes must not start a second location write for the same identity.
+  }, [userId, organizationId, formal, nonce])
 
   return (
     <LiffFrame title="紀錄地點" liffEntry="location">

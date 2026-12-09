@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   BILLING_DOCUMENT_STATUS_LABELS,
   BILLING_MILESTONE_STATUS_LABELS,
@@ -13,6 +13,9 @@ import type {
   Quotation,
 } from '@/domain/types'
 import { formatTaipei } from '@/lib/time'
+import { QuoteFinanceDeleteButton } from '@/components/QuoteFinanceDeleteButton'
+
+type BillingAction = { id: string; action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone'; title?: string; amount?: number }
 
 type Props = {
   quote: Quotation
@@ -31,6 +34,7 @@ type Props = {
     title?: string
   }) => Promise<BillingDocument>
   issueBillingDocument: (documentId: string) => Promise<BillingDocument>
+  manageBillingRecord: (input: BillingAction) => Promise<void>
   onError: (message: string) => void
   onSuccess: (message: string) => void
 }
@@ -45,6 +49,7 @@ export function BillingPanel({
   createBillingMilestone,
   createBillingDocument,
   issueBillingDocument,
+  manageBillingRecord,
   onError,
   onSuccess,
 }: Props) {
@@ -65,10 +70,43 @@ export function BillingPanel({
   const [planned, setPlanned] = useState('')
   const [milestoneId, setMilestoneId] = useState('')
 
+  const [editing, setEditing] = useState<BillingMilestone | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editAmount, setEditAmount] = useState('')
+  const [confirmation, setConfirmation] = useState<{ input: BillingAction; message: string } | null>(null)
+  const [processing, setProcessing] = useState(false)
+  const actionLock = useRef(false)
+  async function submitOnce(action: () => Promise<void>) {
+    if (actionLock.current || saving) return
+    actionLock.current = true
+    setProcessing(true)
+    try { await action() }
+    finally { actionLock.current = false; setProcessing(false) }
+  }
+  async function applyAction(input: BillingAction) {
+    await submitOnce(async () => {
+      try {
+        await manageBillingRecord(input)
+        setConfirmation(null)
+        setEditing(null)
+        onSuccess('請款紀錄已更新')
+      } catch (err) { onError(err instanceof Error ? err.message : '請款操作失敗') }
+    })
+  }
+  async function onIssueDocument(id: string) {
+    await submitOnce(async () => {
+      try {
+        await issueBillingDocument(id)
+        onSuccess('已開立正式請款單（內容已凍結）')
+      } catch (err) {
+        onError(err instanceof Error ? err.message : '開立失敗')
+      }
+    })
+  }
   const selectableMilestones = milestones.filter(
     (m) =>
       m.status !== 'cancelled' &&
-      !documents.some((d) => d.milestoneId === m.id && d.status === 'issued'),
+      !documents.some((d) => d.milestoneId === m.id && d.status !== 'void'),
   )
   const selectedMilestoneId =
     milestoneId && selectableMilestones.some((m) => m.id === milestoneId)
@@ -77,17 +115,19 @@ export function BillingPanel({
 
   async function onCreateMilestone(e: FormEvent) {
     e.preventDefault()
-    try {
-      await createBillingMilestone({
-        code,
-        title,
-        plannedAmount: Number(planned) || 0,
-      })
-      setPlanned('')
-      onSuccess('已建立請款節點（尚未開立正式請款單）')
-    } catch (err) {
-      onError(err instanceof Error ? err.message : '建立節點失敗')
-    }
+    await submitOnce(async () => {
+      try {
+        await createBillingMilestone({
+          code,
+          title,
+          plannedAmount: Number(planned) || 0,
+        })
+        setPlanned('')
+        onSuccess('已建立請款節點（尚未開立正式請款單）')
+      } catch (err) {
+        onError(err instanceof Error ? err.message : '建立節點失敗')
+      }
+    })
   }
 
   async function onCreateDoc() {
@@ -95,12 +135,14 @@ export function BillingPanel({
       onError('請先建立請款節點')
       return
     }
-    try {
-      await createBillingDocument({ milestoneId: selectedMilestoneId })
-      onSuccess('已建立請款單草稿')
-    } catch (err) {
-      onError(err instanceof Error ? err.message : '建立請款單失敗')
-    }
+    await submitOnce(async () => {
+      try {
+        await createBillingDocument({ milestoneId: selectedMilestoneId })
+        onSuccess('已建立請款單草稿')
+      } catch (err) {
+        onError(err instanceof Error ? err.message : '建立請款單失敗')
+      }
+    })
   }
 
   return (
@@ -154,7 +196,7 @@ export function BillingPanel({
                 required
               />
             </div>
-            <button className="btn btn-ghost" type="submit" disabled={saving}>
+            <button className="btn btn-ghost" type="submit" disabled={saving || processing}>
               建立節點
             </button>
           </form>
@@ -181,7 +223,7 @@ export function BillingPanel({
                 <button
                   type="button"
                   className="btn btn-steel"
-                  disabled={saving}
+                  disabled={saving || processing}
                   onClick={() => void onCreateDoc()}
                 >
                   建立草稿
@@ -200,7 +242,7 @@ export function BillingPanel({
           <div className="empty">尚無請款節點</div>
         ) : (
           milestones.map((m) => (
-            <div key={m.id} className="row between">
+            <div key={m.id} className="site-link stack">
               <span>
                 {m.sequence}. {m.code} · {m.title} · NT$
                 {m.plannedAmount.toLocaleString()}
@@ -208,6 +250,19 @@ export function BillingPanel({
               <span className="badge steel">
                 {BILLING_MILESTONE_STATUS_LABELS[m.status]}
               </span>
+              {canManage && m.status === 'planned' && !documents.some(d => d.milestoneId === m.id && d.status !== 'void') ? (
+                <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => { setEditing(m); setEditTitle(m.title); setEditAmount(String(m.plannedAmount)) }}>編輯</button>
+                  <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => setConfirmation({input:{id:m.id, action:'cancel_milestone'},message:'確認取消此請款節點？歷史文件將保留。'})}>取消節點</button>
+                </div>
+              ) : null}
+              <QuoteFinanceDeleteButton kind="milestone" recordId={m.id} disabled={saving || processing} />
+              {editing?.id === m.id && <form className="stack" onSubmit={e => { e.preventDefault(); if (!editTitle.trim() || !editAmount.trim() || !Number.isFinite(Number(editAmount)) || Number(editAmount)<0) { onError('請輸入正確名稱及金額'); return }; void applyAction({id:m.id,action:'edit_milestone',title:editTitle,amount:Number(editAmount)}) }}>
+                <label>節點名稱<input value={editTitle} onChange={e=>setEditTitle(e.target.value)} required /></label>
+                <label>計畫金額<input type="number" min="0" step="0.01" value={editAmount} onChange={e=>setEditAmount(e.target.value)} required /></label>
+                <button className="btn btn-steel" disabled={saving || processing}>儲存</button>
+                <button type="button" className="btn btn-ghost" onClick={()=>setEditing(null)}>返回</button>
+              </form>}
             </div>
           ))
         )}
@@ -240,28 +295,25 @@ export function BillingPanel({
                     <button
                       type="button"
                       className="btn btn-steel"
-                      disabled={saving}
-                      onClick={() =>
-                        void issueBillingDocument(d.id)
-                          .then(() =>
-                            onSuccess('已開立正式請款單（內容已凍結）'),
-                          )
-                          .catch((err: unknown) =>
-                            onError(
-                              err instanceof Error ? err.message : '開立失敗',
-                            ),
-                          )
-                      }
+                      disabled={saving || processing}
+                      onClick={() => void onIssueDocument(d.id)}
                     >
                       開立正式請款
                     </button>
                   ) : null}
                 </div>
+                {canManage && d.status === 'issued' && <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => setConfirmation({input:{id:d.id,action:'void_document'},message:'確認作廢正式請款？原始編號及紀錄保留，已有收款或預收抵充關聯時不得作廢。'})}>作廢請款</button>}
+                <QuoteFinanceDeleteButton kind="document" recordId={d.id} disabled={saving || processing} />
               </div>
             )
           })
         )}
       </div>
+      {confirmation && <div className="panel stack" role="alertdialog" aria-label="確認請款操作">
+        <strong>{confirmation.message}</strong>
+        <button type="button" className="btn btn-steel" disabled={saving || processing} onClick={()=>void applyAction(confirmation.input)}>確認操作</button>
+        <button type="button" className="btn btn-ghost" disabled={processing} onClick={()=>setConfirmation(null)}>返回</button>
+      </div>}
     </section>
   )
 }

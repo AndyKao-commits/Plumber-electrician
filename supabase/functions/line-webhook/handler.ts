@@ -674,6 +674,7 @@ async function handlePostback(
     if (!gate.draft || gate.draft.flow_type !== 'purchase') {
       return [textMsg('請先點「記帳」。')]
     }
+    if (params.id !== gate.draft.id) return [textMsg('確認按鈕已失效，請重新開啟目前草稿確認。')]
     return submitFieldCash(admin, profile, gate.draft)
   }
 
@@ -1411,15 +1412,9 @@ async function completeTodo(
   todoId: string,
 ): Promise<LineMessage[]> {
   if (!todoId) return [textMsg('待辦編號無效。')]
-  const { data, error } = await admin
-    .from('notices')
-    .update({ status: 'done', unread: false })
-    .eq('id', todoId)
-    .eq('user_id', profile.id)
-    .eq('organization_id', profile.organization_id)
-    .eq('kind', 'todo')
-    .select('id, title')
-    .maybeSingle()
+  const { data, error } = await admin.rpc('complete_line_todo_atomic', {
+    p_id: todoId, p_org: profile.organization_id, p_profile: profile.id, p_line_user_id: profile.line_user_id,
+  })
   if (error) {
     console.warn('[line-webhook] complete todo failed', error.message)
     return [textMsg('標記完成失敗，請稍後再試。')]
@@ -1496,7 +1491,10 @@ async function prepareActiveDraft(
   if (age === 'expired') {
     const cleanup = await cleanupDraftMedia(admin, draft)
     if (!cleanup.ok) throw new Error('expired draft cleanup failed')
-    await finalizeDraft(admin, draft.id, 'expired')
+    const { data: expired, error: expireError } = await admin.rpc('expire_line_draft_atomic', {
+      p_id: draft.id, p_org: draft.organization_id, p_profile: draft.profile_id, p_last_activity: draft.last_activity_at,
+    })
+    if (expireError || expired !== true) throw new Error('expired draft state changed or cleanup unconfirmed')
     const extra = ''
     return {
       draft: null,
@@ -1613,6 +1611,7 @@ async function findProfile(
     .from('profiles')
     .select('id, organization_id, name, line_user_id, role, access_template')
     .eq('line_user_id', lineUserId)
+    .eq('account_status', 'active')
     .maybeSingle()
   if (error) {
     throw new Error('profile lookup failed')
@@ -1760,54 +1759,25 @@ export async function deletePhotoBatch(
   profileId: string,
 ): Promise<{ deleted: number; failed: number; error?: string }> {
   if (!batchId) return { deleted: 0, failed: 0 }
-  const { data: rows, error: loadError } = await admin
-    .from('photo_uploads')
-    .select('id, storage_path')
-    .eq('batch_id', batchId)
-    .eq('organization_id', organizationId)
-    .eq('uploaded_by', profileId)
-    .eq('status', 'pending')
-  if (loadError) {
-    console.warn('[line-webhook] load batch failed', loadError.message)
-    return { deleted: 0, failed: 0, error: '無法讀取待刪照片' }
+  const { data, error } = await admin.rpc('prepare_line_draft_media_delete', {
+    p_org: organizationId, p_user: profileId, p_batch: batchId,
+  })
+  if (error || !Array.isArray(data)) return { deleted: 0, failed: 0, error: '無法確認待刪照片，請人工確認後再取消' }
+  const rows = data as Array<{id: string; storage_path: string; object_exists: boolean}>
+  if (rows.length === 0) return { deleted: 0, failed: 0 }
+  if (rows.some(r => !r.id || !r.storage_path || typeof r.object_exists !== 'boolean') || new Set(rows.map(r => r.id)).size !== rows.length) {
+    return { deleted: 0, failed: rows.length, error: '照片刪除清單未確認' }
   }
-  const list = rows ?? []
-  if (list.length === 0) return { deleted: 0, failed: 0 }
-
-  const paths = list
-    .map((r) => String(r.storage_path || ''))
-    .filter(Boolean)
-  if (paths.length > 0) {
-    const { error: storageError } = await admin.storage
-      .from('site-photos')
-      .remove(paths)
-    if (storageError) {
-      console.warn('[line-webhook] storage remove failed', storageError.message)
-      return {
-        deleted: 0,
-        failed: list.length,
-        error: '雲端檔案刪除失敗，請再按一次「取消上傳」重試',
-      }
-    }
+  const paths = rows.filter(r => r.object_exists).map(r => r.storage_path)
+  if (paths.length) {
+    const { error: storageError } = await admin.storage.from('site-photos').remove(paths)
+    if (storageError) return { deleted: 0, failed: rows.length, error: '照片檔案刪除未確認，請人工確認後再取消' }
   }
-
-  const ids = list.map((r) => String(r.id))
-  const { error: delError } = await admin
-    .from('photo_uploads')
-    .delete()
-    .in('id', ids)
-    .eq('organization_id', organizationId)
-    .eq('uploaded_by', profileId)
-    .eq('status', 'pending')
-  if (delError) {
-    console.warn('[line-webhook] photo row delete failed', delError.message)
-    return {
-      deleted: 0,
-      failed: list.length,
-      error: '照片資料刪除失敗，請再按一次「取消上傳」重試',
-    }
-  }
-  return { deleted: ids.length, failed: 0 }
+  const { data: deleted, error: confirmError } = await admin.rpc('confirm_line_draft_media_delete', {
+    p_org: organizationId, p_user: profileId, p_batch: batchId, p_ids: rows.map(r => r.id),
+  })
+  if (confirmError || deleted !== rows.length) return { deleted: 0, failed: rows.length, error: '照片資料刪除未確認，請人工確認後再取消' }
+  return { deleted, failed: 0 }
 }
 
 async function cleanupDraftMedia(
@@ -1830,19 +1800,13 @@ async function cleanupDraftMedia(
     return { ok: true }
   }
   if (draft.flow_type === 'purchase') {
-    const paths = Array.isArray(payload.receiptPaths)
-      ? (payload.receiptPaths as string[]).filter(Boolean)
-      : []
-    if (paths.length === 0) return { ok: true }
-    const { error: storageError } = await admin.storage
-      .from('site-photos')
-      .remove(paths)
-    if (storageError) {
-      console.warn('[line-webhook] receipt cleanup failed', storageError.message)
-      return { ok: false, message: '收據照片刪除失敗，請再取消一次重試' }
-    }
-    const { error: rowError } = await admin.from('photo_uploads').delete().in('storage_path', paths).eq('organization_id', draft.organization_id).eq('uploaded_by', draft.profile_id).eq('status', 'pending')
-    if (rowError) return { ok: false, message: '收據資料清除失敗，請再取消一次重試' }
+    const paths = Array.isArray(payload.receiptPaths) ? payload.receiptPaths.filter(Boolean) : []
+    const batchId = String(payload.batchId ?? '')
+    if (!batchId) return paths.length || payload.receiptPhotoPath
+      ? { ok: false, message: '舊收據草稿缺少批次識別，請聯絡管理員確認，不會刪除附件' }
+      : { ok: true }
+    const result = await deletePhotoBatch(admin, batchId, draft.organization_id, draft.profile_id)
+    if (result.failed || result.error) return { ok: false, message: result.error || '收據刪除尚未確認' }
     return { ok: true }
   }
   return { ok: true }
@@ -2895,33 +2859,15 @@ async function assignAttendanceSite(
   }
 
   const now = new Date().toISOString()
-  const { error } = await admin
-    .from('attendance')
-    .update({ site_id: site.id, job_type: 'project' })
-    .eq('id', open.id)
-    .eq('user_id', profile.id)
-  if (error) {
-    console.warn('[line-webhook] assign site failed', error.message)
-    return [textMsg('更新工地失敗，請稍後再試。')]
-  }
-
-  // Append a visit record every time (never only overwrite attendance.site_id).
-  const { error: visitError } = await admin.from('location_checkins').insert({
-    organization_id: profile.organization_id,
-    user_id: profile.id,
-    recorded_at: now,
-    source: 'attendance_site',
-    site_id: site.id,
-    label: site.name,
-    attendance_id: open.id,
+  const { data, error } = await admin.rpc('assign_attendance_site_line_atomic', {
+    p_user_id: profile.id,
+    p_org_id: profile.organization_id,
+    p_site_id: site.id,
+    p_expected_attendance_id: open.id,
   })
-  if (visitError) {
-    console.warn('[line-webhook] attendance visit insert failed', visitError.message)
-    return [
-      textMsg(
-        `工地欄位已更新為「${site.name}」，但到訪紀錄寫入失敗，請再選一次或到網站補登。`,
-      ),
-    ]
+  if (error || !data || data.id !== open.id || data.site_id !== site.id) {
+    console.warn('[line-webhook] atomic assign site failed', error?.message)
+    return [textMsg('工地與到訪紀錄未確認完成，請重新查詢後再操作。')]
   }
 
   if (draft) await finalizeDraft(admin, draft.id, 'completed')
@@ -3308,15 +3254,8 @@ async function handlePurchaseText(
   if (step === 'confirm') {
     if (/確認|送出|是/.test(text)) return submitFieldCash(admin, profile, draft)
     if (/取消/.test(text)) {
-      await finalizeDraft(admin, draft.id, 'cancelled')
-      return [
-        flexMenu({
-          altText: '已取消',
-          eyebrow: '記帳',
-          title: '已取消',
-          body: '可再從圖文選單重新回報',
-        }),
-      ]
+      return cancelDraftWithCleanup(admin, draft)
+
     }
     return promptCashConfirm(admin, draft)
   }
@@ -3418,7 +3357,7 @@ async function promptCashConfirm(
         Number(p.receiptCount ?? 0)
       } 張`,
       buttons: [
-        { label: '確認送出', data: 'a=cash_confirm', style: 'primary' },
+        { label: '確認送出', data: `a=cash_confirm&id=${draft.id}`, style: 'primary' },
         { label: '取消', data: 'a=cancel', style: 'secondary' },
       ],
     }),
@@ -3467,7 +3406,7 @@ async function listSitesForProfile(
   profile: Profile,
 ): Promise<Array<{ id: string; name: string }>> {
   const all = await listSites(admin, profile.organization_id)
-  if (profile.role === 'boss' || profile.role === 'owner' || profile.role === 'admin') {
+  if (['boss', 'owner', 'admin'].includes(profile.role || '') || ['owner', 'admin'].includes(profile.access_template || '')) {
     return all
   }
   const { data, error } = await admin
@@ -3475,11 +3414,7 @@ async function listSitesForProfile(
     .select('site_id')
     .eq('user_id', profile.id)
     .eq('organization_id', profile.organization_id)
-  if (error) {
-    // Table not applied yet / query failed → bootstrap open access
-    console.warn('[line-webhook] site_members failed; show all sites', error.message)
-    return all
-  }
+  if (error) throw new Error('site access lookup failed')
   const allowed = new Set((data ?? []).map((r) => String(r.site_id)))
   if (allowed.size > 0) {
     return all.filter((s) => allowed.has(s.id))
@@ -3489,163 +3424,32 @@ async function listSitesForProfile(
     .from('site_members')
     .select('site_id', { count: 'exact', head: true })
     .eq('organization_id', profile.organization_id)
-  if (countError) {
-    console.warn('[line-webhook] site_members count failed', countError.message)
-    return all
-  }
-  if ((count ?? 0) === 0) return all
+  if (countError || count === null) throw new Error('site access count failed')
+  if (count === 0) return all
   return []
 }
 
-async function submitFieldCash(
+export async function submitFieldCash(
   admin: Sb,
   profile: Profile,
   draft: DraftRow,
 ): Promise<LineMessage[]> {
-  const p = draft.draft_payload || {}
-  const kind = String(p.kind || '')
-  const isMisc = Boolean(p.misc) || !p.siteId
-  const siteId = isMisc ? null : String(p.siteId || '')
-  const siteName = isMisc
-    ? '雜項（無工地）'
-    : String(p.siteName || '')
-  const locationText = p.locationText ? String(p.locationText).trim() || null : null
-  const amount = Number(p.amount ?? NaN)
-  if (kind !== 'expense' && kind !== 'receipt') {
-    return [textMsg('類型缺失，請重新開始。')]
+  const { data, error } = await admin.rpc('submit_line_cash_atomic', {
+    p_draft_id: draft.id, p_org: profile.organization_id, p_user: profile.id, p_line_user_id: profile.line_user_id,
+  })
+  if (error || !data || !data.id || !['expense', 'receipt'].includes(data.kind)) {
+    console.warn('[line-webhook] cash submission not confirmed', error?.code)
+    return [textMsg('記帳結果尚未確認，請先查看收支紀錄，再確認原草稿；舊版未完成草稿請聯絡管理員。')]
   }
-  if (!isMisc && (!siteId || !siteName)) return [textMsg('請先選擇工地或雜項。')]
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return [textMsg('金額無效，請重新開始。')]
-  }
-
-  const receiptPhotoPath = p.receiptPhotoPath
-    ? String(p.receiptPhotoPath)
-    : Array.isArray(p.receiptPaths) && p.receiptPaths[0]
-      ? String(p.receiptPaths[0])
-      : null
-
-  let threshold = 3000
-  const { data: settings } = await admin
-    .from('org_spend_settings')
-    .select('report_review_threshold_ntd')
-    .eq('organization_id', profile.organization_id)
-    .maybeSingle()
-  if (settings?.report_review_threshold_ntd != null) {
-    threshold = Number(settings.report_review_threshold_ntd)
-  }
-
   const expensesUri = `${appBaseUrl()}/expenses`
-  const placeLabel = locationText ? `${siteName}（${locationText}）` : siteName
-
-  if (kind === 'expense') {
-    const item = String(p.item || '').trim()
-    if (item.length < 2) return [textMsg('支出項目缺失，請重新開始。')]
-    const needsReview = amount >= threshold
-    const now = new Date().toISOString()
-    const { data, error } = await admin
-      .from('expense_reports')
-      .insert({
-        organization_id: profile.organization_id,
-        site_id: siteId,
-        site_name: siteName,
-        location_text: locationText,
-        item,
-        amount,
-        note: null,
-        receipt_photo_path: receiptPhotoPath,
-        status: needsReview ? 'pending_review' : 'confirmed',
-        reported_by: profile.id,
-        reported_by_name: profile.name || 'LINE',
-        reviewed_by: needsReview ? null : profile.id,
-        reviewed_at: needsReview ? null : now,
-        review_note: needsReview
-          ? null
-          : `小額免審（門檻 NT$${threshold.toLocaleString()}）`,
-      })
-      .select('id, status, amount, item')
-      .single()
-    if (error) {
-      console.warn('[line-webhook] expense insert failed', error.message)
-      return [textMsg('建立支出回報失敗，請稍後再試「確認送出」。')]
-    }
-    if (needsReview) {
-      const { data: bosses } = await admin
-        .from('profiles')
-        .select('id')
-        .eq('organization_id', profile.organization_id)
-        .in('role', ['boss', 'owner'])
-        .neq('id', profile.id)
-      for (const b of bosses ?? []) {
-        await admin.from('notices').insert({
-          organization_id: profile.organization_id,
-          user_id: b.id,
-          kind: 'todo',
-          title: `支出待審核：${item}`,
-          detail: `NT$${amount.toLocaleString()} · ${placeLabel}（LINE）`,
-          status: 'open',
-          unread: true,
-          href: '/expenses',
-        })
-      }
-    }
-    await finalizeDraft(admin, draft.id, 'completed')
-    return [
-      flexMenu({
-        altText: needsReview ? '已送出支出（待審核）' : '已建立支出',
-        eyebrow: '支出回報',
-        title: needsReview ? '已送出（待審核）' : '已建立（小額免審）',
-        body: `「${data.item}」\n金額 NT$${Number(data.amount).toLocaleString()}\n歸屬：${placeLabel}\n狀態：${data.status}`,
-        buttons: [{ label: '查看收支', uri: expensesUri, style: 'primary' }],
-      }),
-    ]
-  }
-
-  const { data, error } = await admin
-    .from('cash_receipt_reports')
-    .insert({
-      organization_id: profile.organization_id,
-      site_id: siteId,
-      site_name: siteName,
-      location_text: locationText,
-      amount,
-      source_note: p.sourceNote ? String(p.sourceNote) : null,
-      proof_photo_path: receiptPhotoPath,
-      status: 'pending_confirm',
-      reported_by: profile.id,
-      reported_by_name: profile.name || 'LINE',
-    })
-    .select('id, status, amount')
-    .single()
-  if (error) {
-    console.warn('[line-webhook] receipt insert failed', error.message)
-    return [textMsg('建立收款回報失敗，請稍後再試「確認送出」。')]
-  }
-  const { data: bosses } = await admin
-    .from('profiles')
-    .select('id')
-    .eq('organization_id', profile.organization_id)
-    .in('role', ['boss', 'owner'])
-    .neq('id', profile.id)
-  for (const b of bosses ?? []) {
-    await admin.from('notices').insert({
-      organization_id: profile.organization_id,
-      user_id: b.id,
-      kind: 'todo',
-      title: `收款待確認：NT$${amount.toLocaleString()}`,
-      detail: `${placeLabel}（LINE）`,
-      status: 'open',
-      unread: true,
-      href: '/expenses',
-    })
-  }
-  await finalizeDraft(admin, draft.id, 'completed')
+  const isExpense = data.kind === 'expense'
+  const needsReview = data.status === 'pending_review'
   return [
     flexMenu({
-      altText: '已送出收款（待確認）',
-      eyebrow: '收款回報',
-      title: '已送出（待管理員確認）',
-      body: `金額 NT$${Number(data.amount).toLocaleString()}\n狀態：${data.status}`,
+      altText: isExpense ? (needsReview ? '已送出支出（待審核）' : '已建立支出') : '已送出收款（待確認）',
+      eyebrow: isExpense ? '支出回報' : '收款回報',
+      title: isExpense ? (needsReview ? '已送出（待審核）' : '已建立（小額免審）') : '已送出（待管理員確認）',
+      body: `${isExpense ? '「'+data.item+'」\n' : ''}金額 NT$${Number(data.amount).toLocaleString()}\n歸屬：${data.placeLabel}\n狀態：${data.status}`,
       buttons: [{ label: '查看收支', uri: expensesUri, style: 'primary' }],
     }),
   ]

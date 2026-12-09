@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export const reportKeys = {
@@ -21,33 +20,46 @@ export function useReports(siteId?: string) {
   })
 
   const createMutation = useMutation({
+    networkMode: 'always',
     mutationFn: async (input: {
       siteId: string
       body?: string
       photoUploadId?: string | null
     }) => {
-      if (!isBrowserOnline()) {
-        if (input.photoUploadId) {
-          throw new Error('離線時無法附已上傳照片，請先只送文字回報，或恢復網路後再附圖')
-        }
-        const item = enqueueOfflineOp({
-          operationType: 'construction_report',
-          payload: {
-            siteId: input.siteId,
-            body: input.body ?? '',
-            photoUploadId: null,
-          },
-        })
-        notifyOfflineQueueChanged()
-        return {
-          queued: true as const,
-          clientOperationId: item.clientOperationId,
-        }
-      }
-      const report = await supabaseRepos.createConstructionReport(input)
+      const report = await runOnlineOperation(assertConnected =>
+        supabaseRepos.createConstructionReport({ ...input, assertConnected }),
+      )
       return { queued: false as const, report }
     },
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: reportKeys.all })
+      void queryClient.invalidateQueries({ queryKey: ['photos'] })
+    },
+  })
+
+  const deleteMutation = useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async (input: {
+      reportId: string
+      withPhoto?: boolean
+      confirm: (hasPhoto: boolean) => boolean
+    }) => runOnlineOperation(async assertConnected => {
+      const preview = await supabaseRepos.getConstructionReportDeletePreview(input.reportId, assertConnected)
+      if (!input.confirm(preview.photoPreserved)) return null
+      await supabaseRepos.deleteConstructionReportConfirmed(input.reportId, preview, assertConnected, input.withPhoto)
+      if (input.withPhoto && preview.photoUploadId) {
+        try {
+          await supabaseRepos.deletePhotoUploads([preview.photoUploadId], assertConnected)
+          return { ...preview, photoPreserved: false, photoCleanupPending: false }
+        } catch {
+          // Report and photo deletion intent already committed; never replay automatically.
+          return { ...preview, photoCleanupPending: true }
+        }
+      }
+      return { ...preview, photoCleanupPending: false }
+    }),
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: reportKeys.all })
       void queryClient.invalidateQueries({ queryKey: ['photos'] })
     },
@@ -57,6 +69,8 @@ export function useReports(siteId?: string) {
     reports: listQuery.data ?? [],
     isLoading: listQuery.isLoading,
     error: listQuery.error ? new Error(toUserMessage(listQuery.error)) : null,
+    deleteReport: deleteMutation.mutateAsync,
+    isDeleting: deleteMutation.isPending,
     createReport: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     createError: createMutation.error

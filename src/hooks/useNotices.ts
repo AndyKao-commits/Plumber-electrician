@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export const noticeKeys = {
@@ -61,6 +62,7 @@ export function useNotices(userId: string | undefined) {
     mutationFn: async (id: string) => {
       if (!userId) throw new Error('尚未登入')
       try {
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再刪除')
         if (formal) await supabaseRepos.deleteNotice(userId, id)
         else localDb.deleteNotice(userId, id)
       } catch (e) {
@@ -74,6 +76,7 @@ export function useNotices(userId: string | undefined) {
     mutationFn: async () => {
       if (!userId) throw new Error('尚未登入')
       try {
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再刪除')
         if (formal) return await supabaseRepos.clearReadNotices(userId)
         return localDb.clearReadNotices(userId)
       } catch (e) {

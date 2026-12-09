@@ -11,11 +11,11 @@ function boss() {
 describe('localDb 追加減', () => {
   it('未接受追加不計合約；接受後加減正確', () => {
     const b = boss()
-    const repair = localDb.getRepairCases()[0]
+    const site = localDb.getSites()[0]
     const quote = localDb.createQuotation({
       createdBy: b.id,
       title: `追加減測試-${Date.now()}`,
-      repairCaseId: repair.id,
+      projectId: site.id,
       taxMode: 'zero',
       customerName: '合約客戶',
     })
@@ -48,7 +48,7 @@ describe('localDb 追加減', () => {
     const q2 = localDb.createQuotation({
       createdBy: b.id,
       title: `未接受不可追加-${Date.now()}`,
-      repairCaseId: repair.id,
+      projectId: site.id,
       taxMode: 'zero',
     })
     expect(() =>
@@ -105,11 +105,11 @@ describe('localDb 追加減', () => {
     const b = boss()
     const m = localDb.getUsers().find((u) => u.role === 'employee')
     if (!m) throw new Error('no member')
-    const repair = localDb.getRepairCases()[0]
+    const site = localDb.getSites()[0]
     const quote = localDb.createQuotation({
       createdBy: b.id,
       title: `Member追加-${Date.now()}`,
-      repairCaseId: repair.id,
+      projectId: site.id,
       taxMode: 'exclusive',
     })
     localDb.addQuotationItem({

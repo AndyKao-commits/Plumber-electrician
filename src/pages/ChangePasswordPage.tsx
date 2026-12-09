@@ -3,6 +3,7 @@ import { Navigate } from 'react-router-dom'
 import { useUser } from '@/hooks/useUser'
 import { toUserMessage } from '@/lib/errors'
 import { isFormalMode } from '@/lib/dataMode'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export function ChangePasswordPage() {
@@ -18,7 +19,12 @@ export function ChangePasswordPage() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
+    if (busy) return
     setError(null)
+    if (!isBrowserOnline()) {
+      setError('目前網路未連線，請重新連線後再操作')
+      return
+    }
     if (password.length < 6) {
       setError('新密碼至少 6 碼')
       return

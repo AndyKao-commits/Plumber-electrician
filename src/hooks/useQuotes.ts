@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { assertOnlineForOp } from '@/domain/offlineOps'
+import { assertOnlineForOp } from '@/lib/onlineOperation'
 import type {
   ChangeOrderKind,
   ChangeOrderStatus,
@@ -13,7 +13,7 @@ import type {
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
 import { permissionRoleOf } from '@/domain/roleGroups'
@@ -55,20 +55,6 @@ export function useQuotes(userId: string | undefined) {
     },
   })
 
-  const repairsQuery = useQuery({
-    queryKey: ['repair-cases'],
-    enabled: Boolean(userId),
-    queryFn: async () => {
-      try {
-        return formal
-          ? await supabaseRepos.listRepairCases()
-          : localDb.getRepairCases()
-      } catch (e) {
-        throw new Error(toUserMessage(e, '無法載入維修案件'))
-      }
-    },
-  })
-
   const changeOrdersQuery = useQuery({
     queryKey: quoteKeys.changeOrders(),
     enabled: Boolean(userId),
@@ -101,7 +87,6 @@ export function useQuotes(userId: string | undefined) {
     mutationFn: async (input: {
       title: string
       projectId?: string | null
-      repairCaseId?: string | null
       taxMode: TaxMode
       customerName?: string
       siteAddress?: string
@@ -125,47 +110,14 @@ export function useQuotes(userId: string | undefined) {
     },
   })
 
-  const createRepairMutation = useMutation({
-    mutationFn: async (input: {
-      problemDescription: string
-      customerName?: string | null
-      siteId?: string | null
-      /** @deprecated */
-      title?: string
-    }) => {
-      if (!user) throw new Error('尚未登入')
-      const payload = {
-        problemDescription:
-          input.problemDescription || input.title || '',
-        customerName: input.customerName || null,
-        siteId: input.siteId || null,
-      }
-      return formal
-        ? supabaseRepos.createRepairCase(user, payload)
-        : localDb.createRepairCase(
-            { id: user.id, name: user.name },
-            payload,
-          )
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['repair-cases'] })
-    },
-  })
-
   return {
     quotes: listQuery.data ?? [],
     changeOrders: changeOrdersQuery.data ?? [],
     billingDocuments: billingQuery.data ?? [],
     isLoading: listQuery.isLoading,
-    repairCases: repairsQuery.data ?? [],
     createQuote: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     createError: createMutation.error,
-    createRepairCase: createRepairMutation.mutateAsync,
-    isCreatingRepair: createRepairMutation.isPending,
-    createRepairError: createRepairMutation.error
-      ? new Error(toUserMessage(createRepairMutation.error))
-      : null,
   }
 }
 
@@ -567,6 +519,16 @@ export function useQuoteDetail(quoteId: string | undefined) {
     onSuccess: invalidateAll,
   })
 
+  const manageBillingRecord = useMutation({
+    mutationFn: async (input: Omit<Parameters<typeof supabaseRepos.manageBillingRecord>[1], 'quotationId'>) => {
+      if (!user || !quoteId) throw new Error('尚未登入')
+      assertOnlineForOp('quote_publish', isBrowserOnline())
+      if (formal) await supabaseRepos.manageBillingRecord(user, { ...input, quotationId: quoteId })
+      else localDb.manageBillingRecord({ id: user.id, role: permissionRoleOf(user) }, { ...input, quotationId: quoteId })
+    },
+    onSuccess: invalidateAll,
+  })
+
   const issueBillingDocument = useMutation({
     mutationFn: async (documentId: string) => {
       if (!user) throw new Error('尚未登入')
@@ -828,6 +790,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     createBillingMilestone: createBillingMilestone.mutateAsync,
     createBillingDocument: createBillingDocument.mutateAsync,
     issueBillingDocument: issueBillingDocument.mutateAsync,
+    manageBillingRecord: manageBillingRecord.mutateAsync,
     createCustomerPayment: createCustomerPayment.mutateAsync,
     allocatePayment: allocatePayment.mutateAsync,
     createCustomerAdvance: createCustomerAdvance.mutateAsync,
@@ -852,6 +815,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
       createBillingMilestone.isPending ||
       createBillingDocument.isPending ||
       issueBillingDocument.isPending ||
+      manageBillingRecord.isPending ||
       createCustomerPayment.isPending ||
       allocatePayment.isPending ||
       createCustomerAdvance.isPending ||

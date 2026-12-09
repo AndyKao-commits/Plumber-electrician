@@ -8,7 +8,10 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "prebuild": "node scripts/prepare-pdf-font.mjs",
+    "predev": "node scripts/prepare-pdf-font.mjs",
+    "pretest": "node scripts/prepare-pdf-font.mjs"
   },
   "dependencies": {
     "@line/liff": "^2.32.0",

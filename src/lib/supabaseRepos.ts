@@ -1,9 +1,10 @@
+import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import {
   assertCanApproveAttendanceCorrection,
-  assertCanApprovePurchase,
   assertCanExportQuote,
   assertCanMarkQuoteAccept,
   assertPermission,
+  canSelfApprove,
   assertSameOrganization,
   hasPermission,
   PERMISSIONS,
@@ -11,19 +12,12 @@ import {
 import { isUuid, optionalUuid, requireUuid } from '@/lib/ids'
 import { safeNotify, safeNotifyApprovers } from '@/lib/lineNotify'
 import {
-  assertEmergencyReserveAllowed,
-  sumOccupiedQuota,
-} from '@/domain/emergencyLimits'
-import { applyInboundMovingAverage } from '@/domain/inventoryCost'
-import {
   assertQuoteAssociation,
   assertQuoteDraftEditable,
-  calcFinalPayable,
   calcQuoteItemAmount,
 } from '@/domain/rules'
 import {
   assertSpendSettingsInput,
-  assertWithinDailyPurchaseLimit,
   defaultOrgSpendSettings,
   requiresBossReview,
   type OrgSpendSettings,
@@ -38,8 +32,8 @@ import {
 } from '@/domain/siteStatus'
 import {
   buildSiteDeleteImpact,
-  deletedSiteFinanceLabel,
 } from '@/domain/siteDeleteImpact'
+import { parseSitePurgePreview, parsePendingSiteCleanups, type SitePurgePreview } from '@/domain/sitePurgePreview'
 import {
   templateToAccessFields,
   withNormalizedFeatures,
@@ -80,74 +74,18 @@ import {
   assertOperatingCostAmount,
 } from '@/domain/financeSummary'
 import {
-  assertCanLinkCustomerToSite,
-  assertContactName,
-  assertCustomerName,
-} from '@/domain/crm'
-import {
-  assertProblemDescription,
-  nextRepairStatusAfterDispatch,
-  nextRepairStatusAfterVisit,
-  visitCreatesAttendance,
-} from '@/domain/repairs'
-import {
-  assertWarrantyAssessmentRationale,
-  isAutoFreeByWarrantyDates,
-} from '@/domain/warranty'
-import {
-  assertComplaintSubject,
-  assertDistinctRelatedCases,
-  assertRelatedCasesAreAssociationOnly,
-} from '@/domain/complaints'
-import {
-  assertNoNegativeStock,
-  assertUsageNotAlreadyPosted,
-  assertUsageQty,
-  computeUsageCost,
-} from '@/domain/materialUsage'
-import {
-  assertAvailableForConsume,
-  assertPositiveQty,
-  assertReservationRelease,
-  assertTransferDoesNotAffectCost,
-} from '@/domain/stockLedger'
-import {
-  assertSerialUniqueInOrg,
-  assertSkuUniqueInOrg,
-  assertUnitFactor,
-  convertMaterialQty,
-} from '@/domain/materialMaster'
-import {
-  applyDisbursementCredit,
-  assertApproveDoesNotCreditBalance,
-  assertCanApprove,
-  assertCanDisburse,
-  assertCanRequest,
-  assertRequestApprovable,
-  assertRequestDisbursable,
-  assertTopUpAmount,
-} from '@/domain/pettyCash'
-import {
-  assertSupplierName,
-  assertWithinCreditLimit,
-  sumSupplierExposure,
-} from '@/domain/suppliers'
-import {
   assertBossCancelFinance,
   assertBossFinalize,
   assertCanCancelExpense,
   assertCanCancelReceipt,
-  assertCanConfirmReceipt,
   assertCanReviewExpense,
   assertExpenseItem,
   assertPositiveMoney,
-  nextSiteReceiptSequence,
 } from '@/domain/fieldFinance'
 import {
   assertAdvanceItem,
   assertCanCancelAdvance,
   assertCanSettleAdvances,
-  buildSettleExpenseItem,
 } from '@/domain/employeeAdvances'
 import {
   assertBossSalaryAction,
@@ -160,7 +98,6 @@ import {
   periodFromDate,
 } from '@/domain/salary'
 import { type AuditAction } from '@/domain/auditLog'
-import { roundMoney } from '@/domain/money'
 import {
   assertCanMarkChangeOrderAccept,
   assertChangeOrderEditable,
@@ -196,23 +133,11 @@ import type {
   ChangeOrderStatus,
   CustomerAdvance,
   CaseOperatingCost,
-  Customer,
-  CustomerContact,
   CustomerCreditNote,
   CustomerPayment,
+  ReceiptPaymentLink,
   CustomerRefund,
-  CustomerSiteLink,
   OperatingCostKind,
-  MaterialSerial,
-  MaterialStock,
-  MaterialUnit,
-  MaterialUsage,
-  PettyCashAccount,
-  PettyCashDisbursement,
-  PettyCashLedgerEntry,
-  PettyCashTopUpRequest,
-  Supplier,
-  StockBalance,
   ExpenseReport,
   EmployeeAdvance,
   EmployeePaySetting,
@@ -223,13 +148,8 @@ import type {
   CashReceiptReport,
   AuditLogEntry,
   PayType,
-  StockLocation,
-  StockMovement,
-  StockReservation,
   PaymentAllocation,
   PaymentMethod,
-  PurchaseMode,
-  PurchaseRecord,
   ConstructionReport,
   DefectSeverity,
   PhotoUpload,
@@ -240,25 +160,33 @@ import type {
   QuoteExportFormat,
   QuoteExportSnapshot,
   QuoteWorkflowStatus,
-  RepairAssignment,
-  RepairCase,
-  RepairCaseStatus,
-  RepairVisit,
   SiteDefect,
   SiteProject,
   TaxMode,
-  Complaint,
-  ComplaintStatus,
-  RelatedRepairCase,
-  Warranty,
-  WarrantyAssessment,
-  WarrantyAssessmentClassification,
   TeamPresence,
   UserRole,
 } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
+
+export type LocationCheckinDeletePreview = {
+  id: string
+  userId: string
+  attendanceId: string | null
+  siteId: string | null
+  recordedAt: string
+  source: string
+  revision: string
+}
+
+export type ConstructionReportDeletePreview = {
+  id: string
+  siteId: string
+  photoUploadId: string | null
+  photoPreserved: boolean
+  revision: string
+}
 
 function sb() {
   if (!supabase) throw new AppError('尚未設定 Supabase，無法使用正式模式')
@@ -299,7 +227,7 @@ function mapCashReceiptRow(row: Record<string, unknown>): CashReceiptReport {
 }
 
 const QUOTE_SELECT =
-  'id, organization_id, project_id, repair_case_id, title, status, workflow_status, quote_number, customer_name, customer_phone, site_address, tax_mode, tax_rate, amount_before_tax, discount, tax_amount, amount_after_tax, notes, construction_notes, payment_terms, valid_until, current_version, last_exported_at, frozen, created_at, updated_at, published_at, created_by, deleted_at, deleted_by, delete_reason'
+  'id, organization_id, project_id, title, status, workflow_status, quote_number, customer_name, customer_phone, site_address, tax_mode, tax_rate, amount_before_tax, discount, tax_amount, amount_after_tax, notes, construction_notes, payment_terms, valid_until, current_version, last_exported_at, frozen, created_at, updated_at, published_at, created_by, deleted_at, deleted_by, delete_reason'
 
 function mapQuotationRow(row: Record<string, unknown>): Quotation {
   const status = row.status as Quotation['status']
@@ -311,7 +239,6 @@ function mapQuotationRow(row: Record<string, unknown>): Quotation {
     id: String(row.id),
     organizationId: String(row.organization_id),
     projectId: (row.project_id as string | null) ?? null,
-    repairCaseId: (row.repair_case_id as string | null) ?? null,
     title: String(row.title),
     status,
     workflowStatus,
@@ -561,231 +488,20 @@ function mapCaseOperatingCostRow(
   }
 }
 
-function mapCustomerRow(row: Record<string, unknown>): Customer {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    name: String(row.name),
-    phone: (row.phone as string | null) ?? null,
-    notes: (row.notes as string | null) ?? null,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-    createdBy: (row.created_by as string | null) ?? null,
-  }
-}
 
-function mapCustomerContactRow(row: Record<string, unknown>): CustomerContact {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    customerId: String(row.customer_id),
-    name: String(row.name),
-    phone: (row.phone as string | null) ?? null,
-    email: (row.email as string | null) ?? null,
-    isPrimary: Boolean(row.is_primary),
-    notes: (row.notes as string | null) ?? null,
-    createdAt: String(row.created_at),
-  }
-}
 
-function mapCustomerSiteLinkRow(
-  row: Record<string, unknown>,
-): CustomerSiteLink {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    customerId: String(row.customer_id),
-    siteId: String(row.site_id),
-    createdAt: String(row.created_at),
-  }
-}
 
-function mapRepairCaseRow(row: Record<string, unknown>): RepairCase {
-  const problem =
-    String(row.problem_description || row.title || '').trim() || '（未填問題）'
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    caseNumber: String(row.case_number || `RC-${String(row.id).slice(0, 8)}`),
-    problemDescription: problem,
-    title: String(row.title || problem),
-    status: (row.status as RepairCaseStatus) || 'pending_schedule',
-    siteId: (row.site_id as string | null) ?? null,
-    customerId: (row.customer_id as string | null) ?? null,
-    customerName: (row.customer_name as string | null) ?? null,
-    createdAt: String(row.created_at),
-    updatedAt: (row.updated_at as string | null) ?? String(row.created_at),
-    createdBy: (row.created_by as string | null) ?? null,
-  }
-}
 
-function mapRepairAssignmentRow(
-  row: Record<string, unknown>,
-): RepairAssignment {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    repairCaseId: String(row.repair_case_id),
-    assigneeUserId: String(row.assignee_user_id),
-    assigneeName: String(row.assignee_name),
-    note: (row.note as string | null) ?? null,
-    assignedAt: String(row.assigned_at),
-    createdBy: String(row.created_by ?? ''),
-  }
-}
 
-function mapRepairVisitRow(row: Record<string, unknown>): RepairVisit {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    repairCaseId: String(row.repair_case_id),
-    visitorUserId: String(row.visitor_user_id),
-    visitorName: String(row.visitor_name),
-    note: (row.note as string | null) ?? null,
-    visitedAt: String(row.visited_at),
-    createdBy: String(row.created_by ?? ''),
-    attendanceCreated: false,
-  }
-}
 
-function mapWarrantyRow(row: Record<string, unknown>): Warranty {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    title: String(row.title),
-    siteId: (row.site_id as string | null) ?? null,
-    repairCaseId: (row.repair_case_id as string | null) ?? null,
-    startsOn: (row.starts_on as string | null) ?? null,
-    endsOn: (row.ends_on as string | null) ?? null,
-    scopeNotes: (row.scope_notes as string | null) ?? null,
-    exclusionNotes: (row.exclusion_notes as string | null) ?? null,
-    createdAt: String(row.created_at),
-    createdBy: String(row.created_by ?? ''),
-  }
-}
 
-function mapWarrantyAssessmentRow(
-  row: Record<string, unknown>,
-): WarrantyAssessment {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    repairCaseId: String(row.repair_case_id),
-    warrantyId: (row.warranty_id as string | null) ?? null,
-    classification: row.classification as WarrantyAssessmentClassification,
-    rationale: String(row.rationale),
-    assessedAt: String(row.assessed_at),
-    assessedBy: String(row.assessed_by),
-    assessedByName: String(row.assessed_by_name),
-  }
-}
 
-function mapComplaintRow(row: Record<string, unknown>): Complaint {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    subject: String(row.subject),
-    detail: (row.detail as string | null) ?? null,
-    status: row.status as ComplaintStatus,
-    siteId: (row.site_id as string | null) ?? null,
-    repairCaseId: (row.repair_case_id as string | null) ?? null,
-    customerName: (row.customer_name as string | null) ?? null,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-    createdBy: String(row.created_by ?? ''),
-  }
-}
 
-function mapRelatedRepairCaseRow(
-  row: Record<string, unknown>,
-): RelatedRepairCase {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    fromRepairCaseId: String(row.from_repair_case_id),
-    toRepairCaseId: String(row.to_repair_case_id),
-    note: (row.note as string | null) ?? null,
-    createdAt: String(row.created_at),
-    createdBy: String(row.created_by ?? ''),
-  }
-}
 
-function mapMaterialUsageRow(row: Record<string, unknown>): MaterialUsage {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    materialId: String(row.material_id),
-    materialName: String(row.material_name),
-    qty: Number(row.qty),
-    unitCost: Number(row.unit_cost),
-    totalCost: Number(row.total_cost),
-    repairCaseId: (row.repair_case_id as string | null) ?? null,
-    siteId: (row.site_id as string | null) ?? null,
-    note: (row.note as string | null) ?? null,
-    clientOperationId: String(row.client_operation_id),
-    postedAt: String(row.posted_at),
-    createdBy: String(row.created_by ?? ''),
-  }
-}
 
-function mapStockLocationRow(row: Record<string, unknown>): StockLocation {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    kind: row.kind as StockLocation['kind'],
-    name: String(row.name),
-    siteId: (row.site_id as string | null) ?? null,
-    isDefault: Boolean(row.is_default),
-    createdAt: String(row.created_at),
-  }
-}
 
-function mapStockBalanceRow(row: Record<string, unknown>): StockBalance {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    materialId: String(row.material_id),
-    locationId: String(row.location_id),
-    qty: Number(row.qty),
-    updatedAt: String(row.updated_at),
-  }
-}
 
-function mapStockMovementRow(row: Record<string, unknown>): StockMovement {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    movementType: row.movement_type as StockMovement['movementType'],
-    materialId: String(row.material_id),
-    materialName: String(row.material_name),
-    qty: Number(row.qty),
-    unitCost: Number(row.unit_cost),
-    fromLocationId: (row.from_location_id as string | null) ?? null,
-    toLocationId: (row.to_location_id as string | null) ?? null,
-    reservationId: (row.reservation_id as string | null) ?? null,
-    note: (row.note as string | null) ?? null,
-    clientOperationId: String(row.client_operation_id),
-    postedAt: String(row.posted_at),
-    createdBy: String(row.created_by ?? ''),
-    reversalOf: (row.reversal_of as string | null) ?? null,
-  }
-}
 
-function mapStockReservationRow(row: Record<string, unknown>): StockReservation {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    materialId: String(row.material_id),
-    locationId: (row.location_id as string | null) ?? null,
-    qty: Number(row.qty),
-    status: row.status as StockReservation['status'],
-    note: (row.note as string | null) ?? null,
-    clientOperationId: String(row.client_operation_id),
-    createdAt: String(row.created_at),
-    createdBy: String(row.created_by ?? ''),
-    releasedAt: (row.released_at as string | null) ?? null,
-  }
-}
 
 const PROFILE_SELECT_CORE =
   'id, organization_id, name, role, email, login_id, phone, pay_type, line_user_id, finance_authorized, nickname, birth_date, job_title, hired_at, account_status, profile_notes, must_change_password, created_at'
@@ -1085,35 +801,19 @@ function mapAttendanceCorrection(row: Record<string, unknown>): AttendanceCorrec
   }
 }
 
-function mapPurchase(row: Record<string, unknown>): PurchaseRecord {
-  return {
-    id: String(row.id),
-    organizationId: String(row.organization_id),
-    userId: String(row.user_id),
-    siteId: (row.site_id as string | null) ?? null,
-    supplierId: (row.supplier_id as string | null) ?? null,
-    mode: row.mode as PurchaseMode,
-    status: row.status as PurchaseRecord['status'],
-    title: String(row.title),
-    goodsAmount: Number(row.goods_amount),
-    discount: Number(row.discount),
-    tax: Number(row.tax),
-    shipping: Number(row.shipping),
-    otherBuyerFees: Number(row.other_buyer_fees),
-    finalPayable: Number(row.final_payable),
-    createdAt: String(row.created_at),
-    businessDate: String(row.business_date),
-    approvedBy: (row.approved_by as string | null) ?? null,
-    approvedAt: (row.approved_at as string | null) ?? null,
-    rejectedReason: (row.rejected_reason as string | null) ?? null,
-    inboundMaterialId: (row.inbound_material_id as string | null) ?? null,
-    inboundQty: row.inbound_qty == null ? null : Number(row.inbound_qty),
-    inboundAt: (row.inbound_at as string | null) ?? null,
-    paidAt: (row.paid_at as string | null) ?? null,
-  }
-}
 
 export const supabaseRepos = {
+  async getQuoteOrganizationName(organizationId: string): Promise<string> {
+    const user = await this.getCurrentUser()
+    if (!user || user.organizationId !== organizationId) {
+      throw new AppError('無權讀取此報價的公司資料')
+    }
+    assertCanExportQuote(permissionRoleOf(user))
+    const { data, error } = await sb().from('organizations').select('name').eq('id', organizationId).single()
+    if (error || !data?.name?.trim()) throw new AppError('無法確認報價公司名稱，請稍後再試')
+    return data.name.trim()
+  },
+
   async getCurrentUser(): Promise<AppUser | null> {
     const client = sb()
     const { data: auth, error: authError } = await client.auth.getUser()
@@ -1124,7 +824,7 @@ export const supabaseRepos = {
 
     const { data, error } = await selectProfileRow(auth.user.id)
     if (error) throw new AppError(toUserMessage(error, '無法讀取個人資料'))
-    if (!data) return null
+    if (!data || data.account_status === 'disabled') return null
     return mapUser({ ...data, email: data.email ?? auth.user.email ?? null })
   },
 
@@ -1147,74 +847,22 @@ export const supabaseRepos = {
       data.user.id,
     )
     if (profileError) throw new AppError(toUserMessage(profileError, '無法讀取個人資料'))
-    if (!profile) throw new AppError('帳號已登入，但尚未建立 profiles 資料列')
+    if (!profile || profile.account_status === 'disabled') {
+      await client.auth.signOut()
+      throw new AppError('帳號未啟用或無法存取，請聯絡管理員')
+    }
     return mapUser({ ...profile, email: profile.email ?? data.user.email ?? null })
   },
 
-  /**
-   * Self-serve signup: Auth user + complete_signup RPC for org/profile.
-   * Account may be a custom login id or a real email.
-   * - organizationName empty → join oldest existing org (or create default)
-   * - organizationName set → create new company; first user becomes Owner
-   */
+  /** Legacy caller compatibility: public account registration is disabled. */
   async signUp(input: {
     name: string
-    /** Custom login id or real email. */
     account: string
     password: string
     organizationName?: string | null
   }): Promise<AppUser> {
-    const client = sb()
-    const name = input.name.trim()
-    if (!name) throw new AppError('請填寫姓名')
-    if (input.password.length < 6) throw new AppError('密碼至少 6 碼')
-
-    let authEmail: string
-    let loginId: string | null
-    try {
-      const resolved = accountToAuthEmail(input.account)
-      authEmail = resolved.authEmail
-      loginId = resolved.loginId
-    } catch (e) {
-      throw new AppError(e instanceof Error ? e.message : '帳號格式無效')
-    }
-
-    const { data, error } = await client.auth.signUp({
-      email: authEmail,
-      password: input.password,
-      options: {
-        data: { name, login_id: loginId },
-      },
-    })
-    if (error) throw new AppError(toUserMessage(error, '建立帳號失敗'))
-    if (!data.user) throw new AppError('建立帳號失敗')
-
-    // Email confirmation enabled → no session yet (custom ids need Confirm email OFF)
-    if (!data.session) {
-      throw new AppError(
-        loginId
-          ? '帳號已建立，但尚需信箱驗證。請在 Supabase Auth 關閉「Confirm email」後再以自訂帳號註冊，或改用真實 Email。'
-          : '帳號已建立，請至信箱完成驗證後再登入（若未收到信，請在 Supabase Auth 關閉「Confirm email」）',
-      )
-    }
-
-    const { data: profile, error: profileError } = await client.rpc('complete_signup', {
-      p_name: name,
-      p_org_name: input.organizationName?.trim() || null,
-      p_login_id: loginId,
-    })
-    if (profileError) {
-      throw new AppError(toUserMessage(profileError, '帳號已建立，但無法建立個人資料'))
-    }
-
-    // rpc may return object or array depending on PostgREST
-    const row = Array.isArray(profile) ? profile[0] : profile
-    if (!row) throw new AppError('帳號已建立，但無法讀取個人資料')
-    return mapUser({
-      ...row,
-      email: row.email ?? data.user.email ?? authEmail,
-      login_id: row.login_id ?? loginId,
-    })
+    void input
+    throw new AppError('本系統不開放自行註冊，請由管理員開通帳號')
   },
 
   async signOut(): Promise<void> {
@@ -1226,14 +874,14 @@ export const supabaseRepos = {
   },
 
   /**
-   * Boss / account-permission holders create a teammate.
+   * Only an effective administrator creates a teammate.
    * Default password = account (phone or custom login id); must_change_password = true.
    */
   async createMemberAccount(
     actor: AppUser,
     input: { name: string; account: string; roleGroupName?: string | null },
   ): Promise<{ user: AppUser; message: string }> {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可建立新帳號')
     const { data, error } = await sb().functions.invoke('admin-create-member', {
       body: {
         name: input.name,
@@ -1305,12 +953,8 @@ export const supabaseRepos = {
       .from('site_members')
       .select('site_id', { count: 'exact', head: true })
       .eq('organization_id', organizationId)
-    if (error) {
-      // Table missing / not applied yet → treat as not configured
-      console.warn('[site_members] count failed', error.message)
-      return false
-    }
-    return (count ?? 0) > 0
+    if (error || count === null) throw new AppError(toUserMessage(error, '無法確認工地授權範圍'))
+    return count > 0
   },
 
   async listSiteMemberIds(siteId: string): Promise<string[]> {
@@ -1329,26 +973,10 @@ export const supabaseRepos = {
   ): Promise<void> {
     if (!isBossLike(actor)) throw new AppError('僅管理員可設定工地權限')
     const sid = requireUuid(siteId, '工地')
-    const { error: delError } = await sb()
-      .from('site_members')
-      .delete()
-      .eq('site_id', sid)
-    if (delError) throw new AppError(toUserMessage(delError, '無法更新工地權限'))
-    const rows = userIds.map((uid) => ({
-      site_id: sid,
-      user_id: requireUuid(uid, '成員'),
-      organization_id: actor.organizationId,
-      created_by: actor.id,
-    }))
-    if (rows.length === 0) return
-    const { error } = await sb().from('site_members').insert(rows)
+    const ids = [...new Set(userIds.map(uid => requireUuid(uid, '成員')))]
+    const { data, error } = await sb().rpc('set_site_members_atomic', { p_site_id: sid, p_user_ids: ids })
     if (error) throw new AppError(toUserMessage(error, '無法更新工地權限'))
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'site_members',
-      targetId: sid,
-      after: { userIds },
-    })
+    if (data !== sid) throw new AppError('未確認工地權限更新，請重新整理確認結果')
   },
 
   async updateProfile(
@@ -1413,7 +1041,8 @@ export const supabaseRepos = {
       .single()
     let row = updated.data
     let updError = updated.error
-    if (updError && /role_group_name|access_template|column/i.test(updError.message)) {
+    if (updError && (updError.code === '42703' || updError.code === 'PGRST204') &&
+      /\b(role_group_name|role_group_id|access_template|features|permission_overrides)\b/.test(updError.message)) {
       const fallback = await sb()
         .from('profiles')
         .update(payload)
@@ -1427,12 +1056,6 @@ export const supabaseRepos = {
       throw new AppError(toUserMessage(updError, '無法更新個人資料'))
     }
     const mapped = mapUser(row)
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'profile',
-      targetId: tid,
-      after: mapped,
-    })
     return mapped
   },
 
@@ -1660,7 +1283,16 @@ export const supabaseRepos = {
     const sid = requireUuid(siteId, '工地')
     const current = await this.getSite(sid, actor)
     if (!current) throw new AppError('找不到工地')
-    const photos = await this.listPhotoUploads(sid)
+    const { count: photoCount, error: photoCountError } = await sb()
+      .from('photo_uploads')
+      .select('id', { count: 'exact', head: true })
+      .neq('status', 'discarded')
+      .neq('source', 'app-receipt')
+      .not('storage_path', 'like', '%/receipt-%')
+      .eq('site_id', sid)
+    if (photoCountError || photoCount == null) {
+      throw new AppError(toUserMessage(photoCountError, '無法確認案件照片數量'))
+    }
     const expenses = (await this.listExpenseReports(actor)).filter(
       (e) => e.siteId === sid,
     )
@@ -1670,18 +1302,24 @@ export const supabaseRepos = {
     const quotes = (await this.listQuotations()).filter(
       (q) => q.projectId === sid && !q.deletedAt,
     )
-    const { data: attRows } = await sb()
+    const { count: attendanceCount, error: attendanceError } = await sb()
       .from('attendance')
-      .select('id')
+      .select('id', { count: 'exact', head: true })
       .eq('site_id', sid)
-    const { data: defectRows } = await sb()
-      .from('defects')
-      .select('id')
+    if (attendanceError || attendanceCount == null) {
+      throw new AppError(toUserMessage(attendanceError, '無法確認案件出勤紀錄'))
+    }
+    const { count: defectCount, error: defectError } = await sb()
+      .from('site_defects')
+      .select('id', { count: 'exact', head: true })
       .eq('site_id', sid)
+    if (defectError || defectCount == null) {
+      throw new AppError(toUserMessage(defectError, '無法確認案件缺失紀錄'))
+    }
     return buildSiteDeleteImpact({
       siteId: sid,
       siteName: current.name,
-      photoCount: photos.length,
+      photoCount,
       pendingExpenseCount: expenses.filter((e) => e.status === 'pending_review')
         .length,
       confirmedExpenseCount: expenses.filter((e) => e.status === 'confirmed')
@@ -1690,89 +1328,59 @@ export const supabaseRepos = {
         .length,
       confirmedReceiptCount: receipts.filter((r) => r.status === 'confirmed')
         .length,
-      attendanceCount: (attRows ?? []).length,
+      attendanceCount,
       quoteCount: quotes.length,
-      defectCount: (defectRows ?? []).length,
+      defectCount,
     })
+  },
+
+  async getSitePurgePreview(actor: AppUser, siteId: string, assertConnected: () => void) {
+    assertFeature(actor, 'site_delete')
+    const id = requireUuid(siteId, '工地')
+    assertConnected()
+    const manager = isBossLike(actor)
+    const { data, error } = await sb().rpc(manager ? 'get_site_purge_inventory' : 'get_empty_site_delete_preview', { p_site_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法取得刪除預覽'))
+    assertConnected()
+    const preview = parseSitePurgePreview(data, id)
+    if (Boolean(preview.limited_scope) === manager) throw new AppError('案件刪除預覽權限不一致，請重新整理')
+    return preview
+  },
+
+  async deleteSitePermanently(actor: AppUser, siteId: string, name: string, preview: SitePurgePreview, assertConnected: () => void) {
+    assertFeature(actor, 'site_delete')
+    const id = requireUuid(siteId, '工地')
+    parseSitePurgePreview(preview, id)
+    const manager = isBossLike(actor)
+    if (Boolean(preview.limited_scope) === manager) throw new AppError('案件刪除預覽權限不一致，請重新整理')
+    if (name !== preview.site_name) throw new AppError('工地名稱確認不符')
+    assertConnected()
+    const { data, error } = await sb().rpc(manager ? 'delete_site_permanently' : 'delete_empty_site_confirmed', {
+      p_site_id: id, p_confirm_name: name, p_expected_inventory: preview,
+    })
+    if (error) throw new AppError(toUserMessage(error, '案件刪除未確認，請重新整理並人工核對'))
+    // A received successful DB result is authoritative even if the network
+    // went offline before Storage cleanup. Do not claim both stages succeeded.
+    if (!data || data.site_id !== id || !Number.isSafeInteger(data.storage_pending) || data.storage_pending < 0) {
+      throw new AppError('案件刪除結果未確認，請重新整理並人工核對')
+    }
+    return { siteId: id, storagePending: data.storage_pending as number }
+  },
+
+  async listPendingSitePurgeCleanups(actor: AppUser, assertConnected: () => void) {
+    assertFeature(actor, 'site_delete')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可查閱待清除附件')
+    assertConnected()
+    const { data, error } = await sb().rpc('list_pending_site_purge_cleanups')
+    if (error) throw new AppError(toUserMessage(error, '無法取得待清除附件'))
+    assertConnected()
+    return parsePendingSiteCleanups(data)
   },
 
   async deleteSite(actor: AppUser, siteId: string): Promise<void> {
     assertFeature(actor, 'site_delete')
-    const sid = requireUuid(siteId, '工地')
-    const impact = await this.getSiteDeleteImpact(actor, sid)
-    if (impact.blocked) {
-      throw new AppError(impact.blockReason || '不可刪除案件')
-    }
-    const current = await this.getSite(sid, actor)
-    if (!current) throw new AppError('找不到工地')
-
-    // Photos first — if this fails, site remains intact for retry.
-    const photos = await this.listPhotoUploads(sid)
-    if (photos.length > 0) {
-      await this.deletePhotoUploads(photos.map((p) => p.id))
-    }
-
-    const label = deletedSiteFinanceLabel(current.name)
-    const { error: expenseUnlinkError } = await sb()
-      .from('expense_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (
-      expenseUnlinkError &&
-      !/column|relation|schema cache/i.test(expenseUnlinkError.message)
-    ) {
-      throw new AppError(
-        toUserMessage(expenseUnlinkError, '無法解除支出與工地關聯'),
-      )
-    }
-    const { error: receiptUnlinkError } = await sb()
-      .from('cash_receipt_reports')
-      .update({ site_id: null, site_name: label })
-      .eq('site_id', sid)
-    if (
-      receiptUnlinkError &&
-      !/column|relation|schema cache/i.test(receiptUnlinkError.message)
-    ) {
-      throw new AppError(
-        toUserMessage(receiptUnlinkError, '無法解除收款與工地關聯'),
-      )
-    }
-
-    const quotes = (await this.listQuotations()).filter(
-      (q) => q.projectId === sid && !q.deletedAt,
-    )
-    for (const q of quotes) {
-      await this.softDeleteQuotation(actor, q.id, '刪除工地案件')
-    }
-    // Always unlink — including quotes already soft-deleted earlier — or
-    // quotations_project_id_fkey (ON DELETE RESTRICT) blocks site delete.
-    const { error: unlinkError } = await sb()
-      .from('quotations')
-      .update({ project_id: null })
-      .eq('project_id', sid)
-    if (unlinkError) {
-      throw new AppError(
-        toUserMessage(unlinkError, '無法解除報價與工地關聯，請先處理報價後再刪'),
-      )
-    }
-
-    await sb().from('site_members').delete().eq('site_id', sid)
-
-    const { error } = await sb().from('sites').delete().eq('id', sid)
-    if (error) {
-      throw new AppError(
-        toUserMessage(
-          error,
-          '照片可能已刪除，但案件刪除失敗。請重試或改用結案封存。',
-        ),
-      )
-    }
-    await this.appendAuditLog(actor, {
-      action: 'site.delete',
-      targetType: 'site',
-      targetId: sid,
-      before: current,
-    })
+    requireUuid(siteId, '工地')
+    throw new AppError('請先取得新版案件刪除預覽並確認名稱')
   },
 
   async listRoleGroups(actor: AppUser) {
@@ -1804,7 +1412,8 @@ export const supabaseRepos = {
       features?: import('@/domain/featureAccess').FeatureMap
     },
   ) {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可管理身分及權限')
+    if (input.template === 'finance') throw new AppError('財務身分已停用')
     const name = input.name.trim()
     if (!name) throw new AppError('請輸入身分組名稱')
     const features =
@@ -1815,7 +1424,7 @@ export const supabaseRepos = {
         organization_id: actor.organizationId,
         name,
         template: input.template,
-        finance_authorized: Boolean(input.financeAuthorized),
+        finance_authorized: input.template === 'owner',
         permissions: features,
         created_by: actor.id,
       })
@@ -1836,7 +1445,7 @@ export const supabaseRepos = {
     groupId: string,
     features: import('@/domain/featureAccess').FeatureMap,
   ) {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可管理身分及權限')
     const { data, error } = await sb()
       .from('org_role_groups')
       .update({ permissions: features })
@@ -1868,7 +1477,7 @@ export const supabaseRepos = {
       > | null
     },
   ): Promise<AppUser> {
-    assertFeature(actor, 'account')
+    if (!isBossLike(actor)) throw new AppError('僅管理員可管理身分及權限')
     if (input.accessTemplate === 'owner' && !isBossLike(actor)) {
       throw new AppError('僅管理員可授予管理員等級權限')
     }
@@ -1877,7 +1486,7 @@ export const supabaseRepos = {
       p_target_user_id: tid,
       p_role_group_name: input.roleGroupName,
       p_access_template: input.accessTemplate,
-      p_finance_authorized: input.financeAuthorized,
+      p_finance_authorized: input.accessTemplate === 'owner',
       p_role_group_id: input.roleGroupId ?? null,
       p_features: input.features ?? null,
       p_permission_overrides: input.permissionOverrides ?? null,
@@ -1898,12 +1507,6 @@ export const supabaseRepos = {
     }
     if (!data) throw new AppError('無法設定權限')
     const mapped = mapUser(data as Parameters<typeof mapUser>[0])
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'profile',
-      targetId: tid,
-      after: mapped,
-    })
     return mapped
   },
 
@@ -1941,7 +1544,8 @@ export const supabaseRepos = {
   },
 
   /** Create in-app notices for sites with warranty ending within daysAhead. */
-  async ensureWarrantyNotices(actor: AppUser, daysAhead = 30): Promise<number> {
+  async ensureWarrantyNotices(actor: AppUser, daysAhead = 30, assertConnected?: () => void): Promise<number> {
+    assertConnected?.()
     const today = taipeiDateString()
     const until = new Date()
     until.setDate(until.getDate() + daysAhead)
@@ -1957,14 +1561,17 @@ export const supabaseRepos = {
 
     let created = 0
     for (const site of sites ?? []) {
+      assertConnected?.()
       const title = `保固即將到期：${site.name}`
-      const { data: existing } = await sb()
+      const { data: existing, error: existingError } = await sb()
         .from('notices')
         .select('id')
         .eq('user_id', actor.id)
         .eq('title', title)
         .eq('status', 'open')
         .limit(1)
+      assertConnected?.()
+      if (existingError) throw new AppError(toUserMessage(existingError, '無法確認保固通知'))
       if (existing && existing.length > 0) continue
 
       const { error: noticeError } = await sb().rpc('create_org_notices', {
@@ -1975,19 +1582,22 @@ export const supabaseRepos = {
         p_href: `/sites/${site.id}`,
         p_as_todo: true,
       })
-      if (!noticeError) created += 1
+      if (noticeError) throw new AppError(toUserMessage(noticeError, '無法建立保固通知'))
+      created += 1
     }
     return created
   },
 
-  async getOpenAttendance(userId: string): Promise<AttendanceRecord | null> {
+  async getOpenAttendance(userId: string, assertConnected?: () => void): Promise<AttendanceRecord | null> {
     requireUuid(userId, '使用者')
+    assertConnected?.()
     const { error: autoCloseError } = await sb().rpc(
       'auto_close_my_expired_attendance',
     )
     if (autoCloseError) {
       throw new AppError(toUserMessage(autoCloseError, '無法檢查跨日出勤'))
     }
+    assertConnected?.()
     const { data, error } = await sb()
       .from('attendance')
       .select(
@@ -2080,52 +1690,12 @@ export const supabaseRepos = {
       throw new AppError('基本薪資需為 0 以上整數')
     }
     const effectiveFrom = input.effectiveFrom.slice(0, 10)
-    const now = new Date().toISOString()
-    const { data: existing } = await sb()
-      .from('employee_pay_settings')
-      .select('id')
-      .eq('user_id', uid)
-      .eq('effective_from', effectiveFrom)
-      .maybeSingle()
-
-    const payload = {
-      user_id: uid,
-      pay_type: payType,
-      base_amount: baseAmount,
-      effective_from: effectiveFrom,
-      note: input.note?.trim() || null,
-      updated_by: actor.id,
-      updated_at: now,
-    }
-
-    const query = existing?.id
-      ? sb()
-          .from('employee_pay_settings')
-          .update(payload)
-          .eq('id', existing.id)
-          .select(
-            'id, organization_id, user_id, pay_type, base_amount, effective_from, note, updated_by, created_at, updated_at',
-          )
-          .single()
-      : sb()
-          .from('employee_pay_settings')
-          .insert(payload)
-          .select(
-            'id, organization_id, user_id, pay_type, base_amount, effective_from, note, updated_by, created_at, updated_at',
-          )
-          .single()
-
-    const { data, error } = await query
-    if (error) throw new AppError(toUserMessage(error, '無法儲存薪資設定'))
-    const row = mapPaySetting(data)
-    await this.appendAuditLog(actor, {
-      action: 'salary.setting',
-      targetType: 'employee_pay_settings',
-      targetId: row.id,
-      after: row,
+    const { data, error } = await sb().rpc('upsert_employee_pay_setting_atomic', {
+      p_user_id: uid, p_pay_type: payType, p_base_amount: baseAmount,
+      p_effective_from: effectiveFrom, p_note: input.note?.trim() || null,
     })
-    // keep profiles.pay_type in sync for display
-    await sb().from('profiles').update({ pay_type: payType }).eq('id', uid)
+    if (error || !data) throw new AppError(toUserMessage(error, '無法儲存薪資設定'))
+    const row = mapPaySetting(data)
     return row
   },
 
@@ -2133,14 +1703,15 @@ export const supabaseRepos = {
     actor: AppUser,
     input: { year: number; month: number; userId?: string },
   ): Promise<SalaryEntry[]> {
-    const run = async (cols: string) => {
+    const run = async (cols: string, offset: number) => {
       let q = sb()
         .from('salary_entries')
         .select(cols)
         .eq('period_year', input.year)
         .eq('period_month', input.month)
         .order('entry_date', { ascending: true })
-        .limit(500)
+        .order('id', { ascending: true })
+        .range(offset, offset + 99)
       if (input.userId) {
         const uid = requireUuid(input.userId, '使用者')
         if (!isBossLike(actor) && actor.id !== uid) {
@@ -2152,14 +1723,18 @@ export const supabaseRepos = {
       }
       return q
     }
-    let { data, error } = await run(SALARY_ENTRY_COLS)
-    if (error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
-      ;({ data, error } = await run(SALARY_ENTRY_COLS_LEGACY))
+    const rows: SalaryEntry[] = []
+    let cols = SALARY_ENTRY_COLS
+    for (let offset = 0; ; offset += 100) {
+      let {data,error} = await run(cols,offset)
+      if (offset === 0 && error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
+        cols = SALARY_ENTRY_COLS_LEGACY
+        ;({data,error} = await run(cols,offset))
+      }
+      if (error) throw new AppError(toUserMessage(error,'無法載入薪資明細'))
+      rows.push(...(data ?? []).map(row=>mapSalaryEntry(row as unknown as Record<string,unknown>)))
+      if (!data || data.length < 100) return rows
     }
-    if (error) throw new AppError(toUserMessage(error, '無法載入薪資明細'))
-    return (data ?? []).map((row) =>
-      mapSalaryEntry(row as unknown as Record<string, unknown>),
-    )
   },
 
   async createSalaryEntry(
@@ -2178,6 +1753,7 @@ export const supabaseRepos = {
       source?: SalaryEntry['source']
       attendanceDate?: string | null
       dayFraction?: number | null
+      assertConnected?: () => void
     },
   ): Promise<SalaryEntry> {
     assertBossSalaryAction(actor)
@@ -2207,29 +1783,28 @@ export const supabaseRepos = {
       attendance_date: input.attendanceDate?.slice(0, 10) || null,
       day_fraction: input.dayFraction ?? null,
     }
+    input.assertConnected?.()
     let { data, error } = await sb()
       .from('salary_entries')
       .insert(payload)
       .select(SALARY_ENTRY_COLS)
       .single()
-    if (error && /source|attendance_date|day_fraction|column/i.test(error.message)) {
+    if (error && input.source !== 'attendance_daily' && isLegacySalaryColumnError(error)) {
       delete payload.source
       delete payload.attendance_date
       delete payload.day_fraction
+      input.assertConnected?.()
       ;({ data, error } = await sb()
         .from('salary_entries')
         .insert(payload)
         .select(SALARY_ENTRY_COLS_LEGACY)
         .single())
     }
+    if (error && input.source === 'attendance_daily' && (isDailyWageConflict(error) || (error.code === '23505' && /\bdeleted_daily_wage_dates_pkey\b/.test(error.message ?? '')))) {
+      throw new DailyWageAlreadyExistsError()
+    }
     if (error) throw new AppError(toUserMessage(error, '無法新增薪資項目'))
     const row = mapSalaryEntry(data as Record<string, unknown>)
-    await this.appendAuditLog(actor, {
-      action: 'salary.entry.create',
-      targetType: 'salary_entry',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -2237,13 +1812,16 @@ export const supabaseRepos = {
     actor: AppUser,
     input: { year: number; month: number; employeeId?: string },
   ): Promise<SalaryPayment[]> {
+    const rows: SalaryPayment[] = []
+    for (let offset = 0; ; offset += 100) {
     let q = sb()
       .from('salary_payments')
       .select(SALARY_PAYMENT_COLS)
       .eq('settlement_year', input.year)
       .eq('settlement_month', input.month)
       .order('paid_on', { ascending: true })
-      .limit(200)
+      .order('id', { ascending: true })
+      .range(offset,offset+99)
     if (input.employeeId) {
       const uid = requireUuid(input.employeeId, '使用者')
       if (!isBossLike(actor) && actor.id !== uid) {
@@ -2255,12 +1833,11 @@ export const supabaseRepos = {
     }
     const { data, error } = await q
     if (error) {
-      if (/salary_payments|schema cache|relation/i.test(error.message)) {
-        return []
-      }
       throw new AppError(toUserMessage(error, '無法載入付款紀錄'))
     }
-    return (data ?? []).map((row) => mapSalaryPayment(row as Record<string, unknown>))
+    rows.push(...(data ?? []).map(row=>mapSalaryPayment(row as Record<string,unknown>)))
+    if (!data || data.length < 100) return rows
+    }
   },
 
   async createSalaryPayment(
@@ -2305,12 +1882,6 @@ export const supabaseRepos = {
       throw new AppError(toUserMessage(error, '無法新增付款'))
     }
     const row = mapSalaryPayment(data as Record<string, unknown>)
-    await this.appendAuditLog(actor, {
-      action: 'salary.payment.create',
-      targetType: 'salary_payment',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -2321,15 +1892,17 @@ export const supabaseRepos = {
       userName: string
       year: number
       month: number
+      assertConnected?: () => void
     },
   ): Promise<{ created: number }> {
+    input.assertConnected?.()
     assertBossSalaryAction(actor)
     const uid = requireUuid(input.userId, '使用者')
     const setting = await this.getEmployeePaySetting(actor, uid)
     if (!setting || setting.payType !== 'daily') {
       return { created: 0 }
     }
-    const [attendance, existing] = await Promise.all([
+    const [attendance, existing, deletedDates] = await Promise.all([
       this.listAttendanceForMonth(actor, {
         userId: uid,
         year: input.year,
@@ -2340,17 +1913,22 @@ export const supabaseRepos = {
         month: input.month,
         userId: uid,
       }),
+      sb().rpc('list_deleted_daily_wage_dates', { p_employee: uid, p_year: input.year, p_month: input.month }),
     ])
+    if (deletedDates.error) throw new AppError(toUserMessage(deletedDates.error, '無法確認已刪除日薪日期'))
+    if (!Array.isArray(deletedDates.data) || deletedDates.data.some((date: unknown) => typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))) throw new AppError('無法確認已刪除日薪日期')
+    const excluded = new Set<string>(deletedDates.data)
     const { buildDailyWageDrafts } = await import('@/domain/salaryDailyWage')
     // dynamic import keeps cold path light
     const drafts = buildDailyWageDrafts({
       attendance,
       dailyRate: setting.baseAmount,
       existingEntries: existing,
-    })
-    let created = 0
-    for (const d of drafts) {
+    }).filter(draft => !excluded.has(draft.attendanceDate))
+    const created = await createMissingDailyWages(drafts, async (d) => {
+      input.assertConnected?.()
       await this.createSalaryEntry(actor, {
+        assertConnected: input.assertConnected,
         userId: uid,
         userName: input.userName,
         entryDate: d.attendanceDate,
@@ -2363,8 +1941,7 @@ export const supabaseRepos = {
         attendanceDate: d.attendanceDate,
         dayFraction: d.dayFraction,
       })
-      created += 1
-    }
+    })
     return { created }
   },
 
@@ -2419,19 +1996,13 @@ export const supabaseRepos = {
       .from('salary_entries')
       .update(patch)
       .eq('id', id)
+      .eq('updated_at', current.updated_at)
       .select(
         SALARY_ENTRY_COLS,
       )
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法更新薪資狀態'))
     const row = mapSalaryEntry(data)
-    await this.appendAuditLog(actor, {
-      action: `salary.entry.${input.status}`,
-      targetType: 'salary_entry',
-      targetId: row.id,
-      before,
-      after: row,
-    })
     return row
   },
 
@@ -2463,42 +2034,13 @@ export const supabaseRepos = {
       throw new AppError('僅已確認／已支付項目需走更正流程')
     }
     const amount = assertSalaryAmount(input.amount, before.category)
-    const patch = {
-      amount,
-      title: input.title?.trim() || before.title,
-      note: input.note !== undefined ? input.note?.trim() || null : before.note,
-      updated_at: new Date().toISOString(),
-    }
-    const { data, error } = await sb()
-      .from('salary_entries')
-      .update(patch)
-      .eq('id', id)
-      .select(
-        SALARY_ENTRY_COLS,
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法更正薪資'))
-    const after = mapSalaryEntry(data)
-    const { error: corrError } = await sb()
-      .from('salary_entry_corrections')
-      .insert({
-        salary_entry_id: id,
-        before_json: JSON.stringify(before),
-        after_json: JSON.stringify(after),
-        reason,
-        corrected_by: actor.id,
-      })
-    if (corrError) {
-      throw new AppError(toUserMessage(corrError, '更正紀錄寫入失敗'))
-    }
-    await this.appendAuditLog(actor, {
-      action: 'salary.entry.correct',
-      targetType: 'salary_entry',
-      targetId: id,
-      before,
-      after,
-      message: reason,
+    const { data, error } = await sb().rpc('correct_salary_entry_atomic', {
+      p_id: id, p_amount: amount, p_title: input.title?.trim() || null,
+      p_note: input.note?.trim() || null, p_note_provided: input.note !== undefined,
+      p_reason: reason, p_expected_updated_at: current.updated_at,
     })
+    if (error || !data) throw new AppError(toUserMessage(error, '無法更正薪資'))
+    const after = mapSalaryEntry(data)
     return after
   },
 
@@ -2506,11 +2048,14 @@ export const supabaseRepos = {
     userId: string
     latitude?: number | null
     longitude?: number | null
+    assertConnected?: () => void
   }): Promise<AttendanceRecord> {
     const userId = requireUuid(input.userId, '使用者')
-    const open = await this.getOpenAttendance(userId)
+    input.assertConnected?.()
+    const open = await this.getOpenAttendance(userId, input.assertConnected)
     if (open) throw new AppError('目前已在上班中，請先下班')
 
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('attendance')
       .insert({
@@ -2536,11 +2081,13 @@ export const supabaseRepos = {
     return record
   },
 
-  async clockOut(userId: string): Promise<AttendanceRecord> {
+  async clockOut(userId: string, assertConnected?: () => void): Promise<AttendanceRecord> {
     const uid = requireUuid(userId, '使用者')
-    const open = await this.getOpenAttendance(uid)
+    assertConnected?.()
+    const open = await this.getOpenAttendance(uid, assertConnected)
     if (!open) throw new AppError('目前沒有進行中的班次')
 
+    assertConnected?.()
     const { data, error } = await sb()
       .from('attendance')
       .update({
@@ -2568,41 +2115,10 @@ export const supabaseRepos = {
   async assignSite(userId: string, siteId: string): Promise<AttendanceRecord> {
     const uid = requireUuid(userId, '使用者')
     const sid = requireUuid(siteId, '工地')
-    const open = await this.getOpenAttendance(uid)
-    if (!open) throw new AppError('請先上班再選擇工地')
-
-    const { data, error } = await sb()
-      .from('attendance')
-      .update({ site_id: sid, job_type: 'project' })
-      .eq('id', open.id)
-      .eq('user_id', uid)
-      .select(
-        'id, organization_id, user_id, status, clock_in_at, clock_out_at, site_id, job_type, latitude, longitude, note',
-      )
-      .single()
+    const { data, error } = await sb().rpc('assign_attendance_site_atomic', { p_site_id: sid })
     if (error) throw new AppError(toUserMessage(error, '無法更新目前工地'))
-    const record = mapAttendance(data)
-
-    // Each site pick appends a visit row (do not only overwrite attendance.site_id).
-    const { data: siteRow } = await sb()
-      .from('sites')
-      .select('name')
-      .eq('id', sid)
-      .maybeSingle()
-    const siteName = siteRow?.name ? String(siteRow.name) : null
-    const { error: visitError } = await sb().from('location_checkins').insert({
-      organization_id: record.organizationId,
-      user_id: uid,
-      recorded_at: new Date().toISOString(),
-      source: 'attendance_site',
-      site_id: sid,
-      label: siteName,
-      attendance_id: open.id,
-    })
-    if (visitError) {
-      console.warn('[assignSite] visit insert failed', visitError.message)
-    }
-    return record
+    if (!data || data.user_id !== uid || data.site_id !== sid) throw new AppError('未確認工地指派，請重新整理確認結果')
+    return mapAttendance(data)
   },
 
   async listAttendanceCorrections(actor: AppUser): Promise<AttendanceCorrection[]> {
@@ -2646,16 +2162,14 @@ export const supabaseRepos = {
       .filter(
         (c) =>
           c.userId !== actor.id ||
-          hasPermission(
-            permissionRoleOf(actor),
-            PERMISSIONS.PURCHASE_SELF_APPROVE,
-          ),
+          canSelfApprove(permissionRoleOf(actor)),
       )
   },
 
   async applyAttendanceCorrection(
     actor: AppUser,
     input: {
+      clientOperationId?: string | null
       attendanceId?: string | null
       proposedClockInAt: string
       proposedClockOutAt?: string | null
@@ -2681,6 +2195,27 @@ export const supabaseRepos = {
 
     const attendanceId = optionalUuid(input.attendanceId ?? '', '出勤')
     const proposedSiteId = optionalUuid(input.proposedSiteId ?? '', '工地')
+
+    const operationId = optionalUuid(input.clientOperationId ?? '', '操作識別碼')
+    const readExisting = async (): Promise<AttendanceCorrection | null> => {
+      if (!operationId) return null
+      const { data: existing, error: lookupError } = await sb().from('attendance_corrections')
+        .select(ATTENDANCE_CORRECTION_COLS)
+        .eq('organization_id', actor.organizationId)
+        .eq('user_id', actor.id)
+        .eq('client_operation_id', operationId)
+        .maybeSingle()
+      if (lookupError) throw new AppError(toUserMessage(lookupError, '無法確認既有補打卡申請'))
+      if (!existing) return null
+      if ((existing.attendance_id ?? null) !== attendanceId ||
+          new Date(String(existing.proposed_clock_in_at)).toISOString() !== clockIn.toISOString() ||
+          (existing.proposed_clock_out_at ? new Date(String(existing.proposed_clock_out_at)).toISOString() : null) !== clockOutIso ||
+          (existing.proposed_site_id ?? null) !== proposedSiteId ||
+          String(existing.reason) !== reason) throw new AppError('相同操作識別碼對應不同申請內容，請確認原有申請')
+      return mapAttendanceCorrection(existing)
+    }
+    const existing = await readExisting()
+    if (existing) return existing
 
     let originalClockInAt: string | null = null
     let originalClockOutAt: string | null = null
@@ -2708,6 +2243,7 @@ export const supabaseRepos = {
     const { data, error } = await sb()
       .from('attendance_corrections')
       .insert({
+        ...(operationId ? { client_operation_id: operationId } : {}),
         organization_id: actor.organizationId,
         user_id: actor.id,
         attendance_id: attendanceId,
@@ -2722,6 +2258,10 @@ export const supabaseRepos = {
       })
       .select(ATTENDANCE_CORRECTION_COLS)
       .single()
+    if (error?.code === '23505' && operationId) {
+      const duplicate = await readExisting()
+      if (duplicate) return duplicate
+    }
     if (error) throw new AppError(toUserMessage(error, '補打卡申請失敗'))
 
     const correction = mapAttendanceCorrection(data)
@@ -2755,61 +2295,13 @@ export const supabaseRepos = {
       requesterId: String(current.user_id),
     })
 
-    const effectiveIn = String(current.proposed_clock_in_at)
-    const effectiveOut = (current.proposed_clock_out_at as string | null) ?? null
-    const effectiveSite =
-      (current.proposed_site_id as string | null) ?? null
-    const attendanceId = (current.attendance_id as string | null) ?? null
-
-    // Approve → overwrite linked attendance (or create one if 漏打補登).
-    if (attendanceId) {
-      const { error: attError } = await sb()
-        .from('attendance')
-        .update({
-          clock_in_at: effectiveIn,
-          clock_out_at: effectiveOut,
-          site_id: effectiveSite,
-          status: effectiveOut ? 'clocked_out' : 'clocked_in',
-        })
-        .eq('id', attendanceId)
-        .eq('organization_id', actor.organizationId)
-      if (attError) {
-        throw new AppError(toUserMessage(attError, '核准後無法覆蓋出勤'))
-      }
-    } else {
-      const { error: createError } = await sb()
-        .from('attendance')
-        .insert({
-          organization_id: actor.organizationId,
-          user_id: current.user_id,
-          clock_in_at: effectiveIn,
-          clock_out_at: effectiveOut,
-          site_id: effectiveSite,
-          status: effectiveOut ? 'clocked_out' : 'clocked_in',
-          job_type: 'project',
-        })
-      if (createError) {
-        throw new AppError(toUserMessage(createError, '核准後無法建立出勤'))
-      }
-    }
-
     const { data, error } = await sb()
-      .from('attendance_corrections')
-      .update({
-        status: 'approved',
-        effective_clock_in_at: effectiveIn,
-        effective_clock_out_at: effectiveOut,
-        effective_site_id: effectiveSite,
-        reviewed_by: actor.id,
-        reviewed_at: new Date().toISOString(),
-      })
-      .eq('id', id)
-      .eq('status', 'pending')
-      .select(ATTENDANCE_CORRECTION_COLS)
+      .rpc('approve_attendance_correction_atomic', { p_correction_id: id })
       .single()
     if (error) throw new AppError(toUserMessage(error, '核准補打卡失敗'))
+    if (!data) throw new AppError('核准補打卡未回傳結果')
 
-    const correction = mapAttendanceCorrection(data)
+    const correction = mapAttendanceCorrection(data as Record<string, unknown>)
     void safeNotify({
       recipientIds: [correction.userId],
       eventType: 'attendance.correction_approved',
@@ -2871,358 +2363,6 @@ export const supabaseRepos = {
     return correction
   },
 
-  async listPurchases(actor: AppUser): Promise<PurchaseRecord[]> {
-    let query = sb()
-      .from('purchases')
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .order('created_at', { ascending: false })
-
-    if (!hasPermission(permissionRoleOf(actor), PERMISSIONS.PURCHASE_APPROVE)) {
-      query = query.eq('user_id', actor.id)
-    }
-
-    const { data, error } = await query
-    if (error) throw new AppError(toUserMessage(error, '無法載入採購列表'))
-    return (data ?? []).map((row) => mapPurchase(row))
-  },
-
-  async listPendingPurchases(actor: AppUser): Promise<PurchaseRecord[]> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.PURCHASE_APPROVE, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const { data, error } = await sb()
-      .from('purchases')
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .eq('status', 'pending_approval')
-      .order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入待核准採購'))
-    return (data ?? [])
-      .map((row) => mapPurchase(row))
-      .filter((p) => {
-        try {
-          assertSameOrganization(actor.organizationId, p.organizationId)
-          return true
-        } catch {
-          return false
-        }
-      })
-  },
-
-  async emergencyUsedToday(userId: string, businessDate?: string): Promise<number> {
-    requireUuid(userId, '使用者')
-    const day = businessDate ?? formatTaipei(new Date(), 'yyyy-MM-dd')
-    const { data, error } = await sb()
-      .from('emergency_limit_events')
-      .select('amount_delta')
-      .eq('employee_id', userId)
-      .eq('business_date', day)
-    if (error) throw new AppError(toUserMessage(error, '無法讀取緊急額度'))
-    return sumOccupiedQuota(
-      (data ?? []).map((row, i) => ({
-        id: String(i),
-        organizationId: '',
-        employeeId: userId,
-        businessDate: day,
-        type: 'RESERVE',
-        amountDelta: Number(row.amount_delta),
-        createdAt: '',
-        createdBy: '',
-      })),
-    )
-  },
-
-  async createPurchase(
-    actor: AppUser,
-    input: {
-      title: string
-      mode: PurchaseMode
-      siteId?: string
-      goodsAmount: number
-      discount?: number
-      tax?: number
-      shipping?: number
-      otherBuyerFees?: number
-    },
-  ): Promise<PurchaseRecord> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.PURCHASE_CREATE, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const siteId = optionalUuid(input.siteId, '工地')
-    const finalPayable = calcFinalPayable(input)
-    const businessDate = formatTaipei(new Date(), 'yyyy-MM-dd')
-    const settings = await this.getOrgSpendSettings(actor)
-    const needsApproval =
-      input.mode === 'normal' &&
-      requiresBossReview(finalPayable, settings.reportReviewThresholdNtd)
-
-    const dayPurchases = (await this.listPurchases(actor)).filter(
-      (p) =>
-        p.userId === actor.id &&
-        p.businessDate === businessDate &&
-        p.status !== 'rejected' &&
-        p.status !== 'cancelled',
-    )
-    const usedToday = dayPurchases.reduce((s, p) => s + p.finalPayable, 0)
-    assertWithinDailyPurchaseLimit({
-      usedTodayNtd: usedToday,
-      nextAmount: finalPayable,
-      dailyPurchaseLimitNtd: settings.dailyPurchaseLimitNtd,
-    })
-
-    if (input.mode === 'emergency') {
-      const used = await this.emergencyUsedToday(actor.id, businessDate)
-      assertEmergencyReserveAllowed({
-        eventsForDay: [
-          {
-            id: 'sum',
-            organizationId: actor.organizationId,
-            employeeId: actor.id,
-            businessDate,
-            type: 'RESERVE',
-            amountDelta: used,
-            createdAt: '',
-            createdBy: actor.id,
-          },
-        ],
-        reserveAmount: finalPayable,
-        singleLimit: settings.emergencySingleLimitNtd,
-        dailyLimit: settings.emergencyDailyLimitNtd,
-      })
-    }
-
-    const { data, error } = await sb()
-      .from('purchases')
-      .insert({
-        user_id: actor.id,
-        site_id: siteId,
-        mode: input.mode,
-        status: needsApproval ? 'pending_approval' : 'purchased',
-        title: input.title.trim(),
-        goods_amount: input.goodsAmount,
-        discount: input.discount ?? 0,
-        tax: input.tax ?? 0,
-        shipping: input.shipping ?? 0,
-        other_buyer_fees: input.otherBuyerFees ?? 0,
-        final_payable: finalPayable,
-        business_date: businessDate,
-      })
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立採購'))
-
-    const purchase = mapPurchase(data)
-
-    if (input.mode === 'emergency') {
-      const { error: eventError } = await sb().from('emergency_limit_events').insert({
-        employee_id: actor.id,
-        business_date: businessDate,
-        event_type: 'RESERVE',
-        amount_delta: finalPayable,
-        purchase_id: purchase.id,
-        reason: '緊急採購占額',
-        created_by: actor.id,
-      })
-      if (eventError) {
-        throw new AppError(toUserMessage(eventError, '緊急額度占額失敗'))
-      }
-    }
-
-    if (needsApproval) {
-      void safeNotifyApprovers({
-        eventType: 'purchase.pending',
-        title: `採購待核准：${purchase.title}`,
-        detail: `最終應付 NT$${finalPayable.toLocaleString()}`,
-        href: '/purchases',
-        asTodo: true,
-      })
-    }
-
-    return purchase
-  },
-
-  async approvePurchase(actor: AppUser, purchaseId: string): Promise<PurchaseRecord> {
-    const pid = requireUuid(purchaseId, '採購')
-    const { data: current, error: loadError } = await sb()
-      .from('purchases')
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .eq('id', pid)
-      .maybeSingle()
-    if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取採購'))
-    if (!current) throw new AppError('找不到採購')
-    if (current.status !== 'pending_approval') throw new AppError('此採購不在待核准狀態')
-    assertSameOrganization(actor.organizationId, String(current.organization_id))
-
-    assertCanApprovePurchase({
-      actorRole: permissionRoleOf(actor),
-      actorId: actor.id,
-      requesterId: String(current.user_id),
-    })
-
-    const { data, error } = await sb()
-      .from('purchases')
-      .update({
-        status: 'approved',
-        approved_by: actor.id,
-        approved_at: new Date().toISOString(),
-      })
-      .eq('id', pid)
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '核准失敗'))
-    const purchase = mapPurchase(data)
-    void safeNotify({
-      recipientIds: [purchase.userId],
-      eventType: 'purchase.approved',
-      title: `採購已核准：${purchase.title}`,
-      detail: `最終應付 NT$${purchase.finalPayable.toLocaleString()}`,
-      href: '/purchases',
-      asTodo: false,
-    })
-    return purchase
-  },
-
-  async rejectPurchase(
-    actor: AppUser,
-    purchaseId: string,
-    reason: string,
-  ): Promise<PurchaseRecord> {
-    const pid = requireUuid(purchaseId, '採購')
-    const { data: current, error: loadError } = await sb()
-      .from('purchases')
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .eq('id', pid)
-      .maybeSingle()
-    if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取採購'))
-    if (!current) throw new AppError('找不到採購')
-    if (current.status !== 'pending_approval') throw new AppError('此採購不在待核准狀態')
-    assertSameOrganization(actor.organizationId, String(current.organization_id))
-
-    assertCanApprovePurchase({
-      actorRole: permissionRoleOf(actor),
-      actorId: actor.id,
-      requesterId: String(current.user_id),
-    })
-
-    const trimmed = reason.trim()
-    if (!trimmed) throw new AppError('駁回必須填寫原因')
-
-    const { data, error } = await sb()
-      .from('purchases')
-      .update({
-        status: 'rejected',
-        rejected_reason: trimmed,
-        approved_by: actor.id,
-        approved_at: new Date().toISOString(),
-      })
-      .eq('id', pid)
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '駁回失敗'))
-
-    if (current.mode === 'emergency') {
-      const { error: eventError } = await sb().from('emergency_limit_events').insert({
-        employee_id: current.user_id,
-        business_date: current.business_date,
-        event_type: 'RELEASE',
-        amount_delta: -Number(current.final_payable),
-        purchase_id: pid,
-        reason: `駁回釋放：${trimmed}`,
-        created_by: actor.id,
-      })
-      if (eventError) throw new AppError(toUserMessage(eventError, '額度釋放失敗'))
-    }
-
-    const purchase = mapPurchase(data)
-    void safeNotify({
-      recipientIds: [purchase.userId],
-      eventType: 'purchase.rejected',
-      title: `採購已駁回：${purchase.title}`,
-      detail: trimmed,
-      href: '/purchases',
-      asTodo: false,
-    })
-    return purchase
-  },
-
-  async cancelEmergencyPurchase(
-    actor: AppUser,
-    purchaseId: string,
-    reason: string,
-  ): Promise<PurchaseRecord> {
-    const pid = requireUuid(purchaseId, '採購')
-    const { data: current, error: loadError } = await sb()
-      .from('purchases')
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .eq('id', pid)
-      .maybeSingle()
-    if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取採購'))
-    if (!current) throw new AppError('找不到採購')
-    assertSameOrganization(actor.organizationId, String(current.organization_id))
-    if (current.mode !== 'emergency') throw new AppError('僅緊急採購可走額度釋放')
-    if (current.status === 'cancelled') throw new AppError('已取消')
-    if (
-      !hasPermission(permissionRoleOf(actor), PERMISSIONS.PURCHASE_APPROVE) &&
-      actor.id !== current.user_id
-    ) {
-      throw new AppError('無權取消此緊急採購')
-    }
-
-    const { data, error } = await sb()
-      .from('purchases')
-      .update({
-        status: 'cancelled',
-        rejected_reason: reason,
-      })
-      .eq('id', pid)
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '取消失敗'))
-
-    const { error: eventError } = await sb().from('emergency_limit_events').insert({
-      employee_id: current.user_id,
-      business_date: current.business_date,
-      event_type: 'RELEASE',
-      amount_delta: -Number(current.final_payable),
-      purchase_id: pid,
-      reason,
-      created_by: actor.id,
-    })
-    if (eventError) throw new AppError(toUserMessage(eventError, '額度釋放失敗'))
-
-    return mapPurchase(data)
-  },
-
-  async listRepairCases(): Promise<RepairCase[]> {
-    const { data, error } = await sb()
-      .from('repair_cases')
-      .select(
-        'id, organization_id, case_number, problem_description, title, status, site_id, customer_id, customer_name, created_at, updated_at, created_by',
-      )
-      .order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入維修案件'))
-    return (data ?? []).map((row) =>
-      mapRepairCaseRow(row as Record<string, unknown>),
-    )
-  },
-
   async listQuotations(): Promise<Quotation[]> {
     const { data, error } = await sb()
       .from('quotations')
@@ -3253,7 +2393,6 @@ export const supabaseRepos = {
     input: {
       title: string
       projectId?: string | null
-      repairCaseId?: string | null
       taxMode: TaxMode
       customerName?: string
       siteAddress?: string
@@ -3267,8 +2406,7 @@ export const supabaseRepos = {
       financeAuthorized: actor.financeAuthorized,
     })
     const projectId = optionalUuid(input.projectId, '工程')
-    const repairCaseId = optionalUuid(input.repairCaseId, '維修案件')
-    assertQuoteAssociation({ projectId, repairCaseId })
+    assertQuoteAssociation({ projectId })
     if (!input.taxMode) throw new AppError('建立報價必須選擇稅務模式（REV-03）')
     const taxRate = input.taxMode === 'zero' ? 0 : 0.05
     const quoteNumber = `Q-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
@@ -3277,7 +2415,6 @@ export const supabaseRepos = {
       .from('quotations')
       .insert({
         project_id: projectId,
-        repair_case_id: repairCaseId,
         title: input.title.trim(),
         status: 'draft',
         workflow_status: 'editing',
@@ -3744,6 +2881,24 @@ export const supabaseRepos = {
     return mapChangeOrderRow(data as Record<string, unknown>)
   },
 
+  async manageBillingRecord(actor: AppUser, input: {
+    quotationId: string
+    id: string
+    action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone'
+    title?: string
+    amount?: number
+  }): Promise<void> {
+    assertCanManageBilling(permissionRoleOf(actor))
+    const { error } = await sb().rpc('manage_billing_record', {
+      p_quote: requireUuid(input.quotationId, '報價'),
+      p_id: requireUuid(input.id, '請款'),
+      p_action: input.action,
+      p_title: input.title ?? null,
+      p_amount: input.amount ?? null,
+    })
+    if (error) throw new AppError(toUserMessage(error, '無法處理請款紀錄'))
+  },
+
   async listBillingMilestones(quotationId: string): Promise<BillingMilestone[]> {
     const qid = requireUuid(quotationId, '報價')
     const { data, error } = await sb()
@@ -4015,6 +3170,56 @@ export const supabaseRepos = {
       .update({ status: 'billed' })
       .eq('id', milestone.id)
     return mapBillingDocumentRow(data as Record<string, unknown>)
+  },
+
+  async listReceiptPaymentLinks(actor: AppUser): Promise<ReceiptPaymentLink[]> {
+    if (!isBossLike(actor)) return []
+    const { data, error } = await sb()
+      .from('receipt_payment_links')
+      .select('receipt_id, payment_id, organization_id, linked_by, linked_at')
+      .eq('organization_id', actor.organizationId)
+    if (error) throw new AppError(toUserMessage(error, '無法載入收款帳務關聯'))
+    return (data ?? []).map((row) => ({
+      receiptId: String(row.receipt_id),
+      paymentId: String(row.payment_id),
+      organizationId: String(row.organization_id),
+      linkedBy: String(row.linked_by),
+      linkedAt: String(row.linked_at),
+    }))
+  },
+
+  async linkReceiptPayment(
+    actor: AppUser,
+    input: { receiptId: string; paymentId?: string | null; method?: PaymentMethod },
+  ): Promise<ReceiptPaymentLink> {
+    if (!isBossLike(actor)) throw new AppError('僅管理員可整合收款')
+    const { data, error } = await sb().rpc('link_receipt_payment', {
+      p_receipt: requireUuid(input.receiptId, '現場收款'),
+      p_payment: input.paymentId ? requireUuid(input.paymentId, '帳務收款') : null,
+      p_method: input.method ?? 'other',
+    })
+    if (error || !data) throw new AppError(toUserMessage(error, '無法建立收款帳務關聯'))
+    return {
+      receiptId: String(data.receipt_id),
+      paymentId: String(data.payment_id),
+      organizationId: String(data.organization_id),
+      linkedBy: String(data.linked_by),
+      linkedAt: String(data.linked_at),
+    }
+  },
+
+  async voidLinkedReceiptPayment(
+    actor: AppUser,
+    receiptId: string,
+    reason: string,
+  ): Promise<void> {
+    if (!isBossLike(actor)) throw new AppError('僅管理員可作廢關聯收款')
+    if (!reason.trim()) throw new AppError('請填寫作廢原因')
+    const { error } = await sb().rpc('void_linked_receipt_payment', {
+      p_receipt: requireUuid(receiptId, '現場收款'),
+      p_reason: reason.trim(),
+    })
+    if (error) throw new AppError(toUserMessage(error, '無法作廢關聯收款'))
   },
 
   async listCustomerPayments(quotationId: string): Promise<CustomerPayment[]> {
@@ -4450,10 +3655,7 @@ export const supabaseRepos = {
       warrantyFree?: boolean
     },
   ): Promise<CaseOperatingCost> {
-    assertCanRecordOperatingCost(
-      actor.role,
-      Boolean(actor.financeAuthorized),
-    )
+    assertCanRecordOperatingCost(permissionRoleOf(actor), false)
     assertOperatingCostAmount(input.amount)
     const quote = await this.getQuotation(input.quotationId)
     assertSameOrganization(actor.organizationId, quote.organizationId)
@@ -4475,134 +3677,6 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法登錄營運成本'))
     return mapCaseOperatingCostRow(data as Record<string, unknown>)
-  },
-
-  async listCustomers(): Promise<Customer[]> {
-    const { data, error } = await sb()
-      .from('customers')
-      .select(
-        'id, organization_id, name, phone, notes, created_at, updated_at, created_by',
-      )
-      .order('name', { ascending: true })
-    if (error) throw new AppError(toUserMessage(error, '無法載入客戶'))
-    return (data ?? []).map((row) =>
-      mapCustomerRow(row as Record<string, unknown>),
-    )
-  },
-
-  async createCustomer(
-    actor: AppUser,
-    input: { name: string; phone?: string | null; notes?: string | null },
-  ): Promise<Customer> {
-    const name = assertCustomerName(input.name)
-    const { data, error } = await sb()
-      .from('customers')
-      .insert({
-        name,
-        phone: input.phone?.trim() || null,
-        notes: input.notes?.trim() || null,
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, name, phone, notes, created_at, updated_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立客戶'))
-    return mapCustomerRow(data as Record<string, unknown>)
-  },
-
-  async listCustomerContacts(customerId: string): Promise<CustomerContact[]> {
-    const cid = requireUuid(customerId, '客戶')
-    const { data, error } = await sb()
-      .from('customer_contacts')
-      .select(
-        'id, organization_id, customer_id, name, phone, email, is_primary, notes, created_at',
-      )
-      .eq('customer_id', cid)
-      .order('is_primary', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入聯絡人'))
-    return (data ?? []).map((row) =>
-      mapCustomerContactRow(row as Record<string, unknown>),
-    )
-  },
-
-  async addCustomerContact(
-    actor: AppUser,
-    input: {
-      customerId: string
-      name: string
-      phone?: string | null
-      email?: string | null
-      isPrimary?: boolean
-      notes?: string | null
-    },
-  ): Promise<CustomerContact> {
-    const cid = requireUuid(input.customerId, '客戶')
-    const name = assertContactName(input.name)
-    if (input.isPrimary) {
-      await sb()
-        .from('customer_contacts')
-        .update({ is_primary: false })
-        .eq('customer_id', cid)
-    }
-    const { data, error } = await sb()
-      .from('customer_contacts')
-      .insert({
-        customer_id: cid,
-        name,
-        phone: input.phone?.trim() || null,
-        email: input.email?.trim() || null,
-        is_primary: Boolean(input.isPrimary),
-        notes: input.notes?.trim() || null,
-      })
-      .select(
-        'id, organization_id, customer_id, name, phone, email, is_primary, notes, created_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法新增聯絡人'))
-    void actor
-    return mapCustomerContactRow(data as Record<string, unknown>)
-  },
-
-  async listCustomerSiteLinks(
-    customerId?: string,
-  ): Promise<CustomerSiteLink[]> {
-    let q = sb()
-      .from('customer_site_links')
-      .select('id, organization_id, customer_id, site_id, created_at')
-    if (customerId) {
-      q = q.eq('customer_id', requireUuid(customerId, '客戶'))
-    }
-    const { data, error } = await q.order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入客戶地址關聯'))
-    return (data ?? []).map((row) =>
-      mapCustomerSiteLinkRow(row as Record<string, unknown>),
-    )
-  },
-
-  async linkCustomerToSite(
-    actor: AppUser,
-    input: { customerId: string; siteId: string },
-  ): Promise<CustomerSiteLink> {
-    const cid = requireUuid(input.customerId, '客戶')
-    const sid = requireUuid(input.siteId, '工地')
-    const existing = await this.listCustomerSiteLinks()
-    assertCanLinkCustomerToSite({
-      customerId: cid,
-      siteId: sid,
-      existingLinks: existing,
-    })
-    const { data, error } = await sb()
-      .from('customer_site_links')
-      .insert({
-        customer_id: cid,
-        site_id: sid,
-      })
-      .select('id, organization_id, customer_id, site_id, created_at')
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法關聯客戶與地址'))
-    void actor
-    return mapCustomerSiteLinkRow(data as Record<string, unknown>)
   },
 
   async listQuotationItems(quotationId: string): Promise<QuotationItem[]> {
@@ -4911,749 +3985,6 @@ export const supabaseRepos = {
     }
   },
 
-  async listMaterials(actor?: AppUser): Promise<MaterialStock[]> {
-    if (actor) {
-      assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_READ, {
-        financeAuthorized: actor.financeAuthorized,
-      })
-    }
-    const { data, error } = await sb()
-      .from('materials')
-      .select(
-        'id, organization_id, name, unit, qty, unit_cost, sku, tracking_mode, base_unit_code, updated_at',
-      )
-      .order('name', { ascending: true })
-    if (error) throw new AppError(toUserMessage(error, '無法載入庫存'))
-    const { data: reservations } = await sb()
-      .from('stock_reservations')
-      .select('material_id, qty, status')
-      .eq('status', 'active')
-    const reservedByMaterial = new Map<string, number>()
-    for (const r of reservations ?? []) {
-      const mid = String(r.material_id)
-      reservedByMaterial.set(
-        mid,
-        roundMoney((reservedByMaterial.get(mid) || 0) + Number(r.qty), 4),
-      )
-    }
-    return (data ?? []).map((row) => {
-      const qty = Number(row.qty)
-      const reservedQty = reservedByMaterial.get(String(row.id)) || 0
-      return {
-        id: String(row.id),
-        organizationId: String(row.organization_id),
-        name: String(row.name),
-        unit: String(row.unit),
-        qty,
-        unitCost: Number(row.unit_cost),
-        sku: row.sku ? String(row.sku) : undefined,
-        trackingMode: (row.tracking_mode as MaterialStock['trackingMode']) || 'quantity',
-        baseUnitCode: row.base_unit_code
-          ? String(row.base_unit_code)
-          : String(row.unit),
-        reservedQty,
-        availableQty: roundMoney(qty - reservedQty, 4),
-        updatedAt: String(row.updated_at),
-      }
-    })
-  },
-
-  async listMaterialUnits(materialId?: string): Promise<MaterialUnit[]> {
-    let q = sb()
-      .from('material_units')
-      .select(
-        'id, organization_id, material_id, code, label, factor_to_base, is_base',
-      )
-    if (materialId) q = q.eq('material_id', requireUuid(materialId, '材料'))
-    const { data, error } = await q.order('is_base', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入單位'))
-    return (data ?? []).map((row) => ({
-      id: String(row.id),
-      organizationId: String(row.organization_id),
-      materialId: String(row.material_id),
-      code: String(row.code),
-      label: String(row.label),
-      factorToBase: Number(row.factor_to_base),
-      isBase: Boolean(row.is_base),
-    }))
-  },
-
-  async listMaterialSerials(materialId?: string): Promise<MaterialSerial[]> {
-    let q = sb()
-      .from('material_serials')
-      .select(
-        'id, organization_id, material_id, serial_number, status, unit_cost, location_id, created_at, created_by',
-      )
-    if (materialId) q = q.eq('material_id', requireUuid(materialId, '材料'))
-    const { data, error } = await q.order('serial_number', { ascending: true })
-    if (error) throw new AppError(toUserMessage(error, '無法載入序號'))
-    return (data ?? []).map((row) => ({
-      id: String(row.id),
-      organizationId: String(row.organization_id),
-      materialId: String(row.material_id),
-      serialNumber: String(row.serial_number),
-      status: row.status as MaterialSerial['status'],
-      unitCost: Number(row.unit_cost),
-      locationId: (row.location_id as string | null) ?? null,
-      createdAt: String(row.created_at),
-      createdBy: String(row.created_by ?? ''),
-    }))
-  },
-
-  async addMaterialUnit(
-    actor: AppUser,
-    input: {
-      materialId: string
-      code: string
-      label: string
-      factorToBase: number
-    },
-  ): Promise<MaterialUnit> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_ADJUST, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const materialId = requireUuid(input.materialId, '材料')
-    const code = input.code.trim()
-    if (!code) throw new AppError('單位代碼必填')
-    const factor = assertUnitFactor(input.factorToBase)
-    const { data, error } = await sb()
-      .from('material_units')
-      .insert({
-        material_id: materialId,
-        code,
-        label: input.label.trim() || code,
-        factor_to_base: factor,
-        is_base: false,
-      })
-      .select(
-        'id, organization_id, material_id, code, label, factor_to_base, is_base',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法新增單位'))
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      materialId: String(data.material_id),
-      code: String(data.code),
-      label: String(data.label),
-      factorToBase: Number(data.factor_to_base),
-      isBase: Boolean(data.is_base),
-    }
-  },
-
-  async registerMaterialSerial(
-    actor: AppUser,
-    input: {
-      materialId: string
-      serialNumber: string
-      unitCost: number
-      locationId?: string | null
-    },
-  ): Promise<MaterialSerial> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_INBOUND, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const materials = await this.listMaterials(actor)
-    const mat = materials.find((m) => m.id === input.materialId)
-    if (!mat) throw new AppError('找不到材料')
-    if ((mat.trackingMode || 'quantity') !== 'serial') {
-      throw new AppError('僅序號追蹤材料可登錄序號')
-    }
-    const existing = await this.listMaterialSerials()
-    const serial = assertSerialUniqueInOrg({
-      serial: input.serialNumber,
-      existingSerials: existing.map((s) => s.serialNumber),
-    })
-    const locationId =
-      input.locationId || (await this.ensureDefaultWarehouse(actor))
-    const unitCost = roundMoney(Number(input.unitCost) || 0, 4)
-    const { data, error } = await sb()
-      .from('material_serials')
-      .insert({
-        material_id: requireUuid(mat.id, '材料'),
-        serial_number: serial,
-        status: 'in_stock',
-        unit_cost: unitCost,
-        location_id: requireUuid(locationId, '庫位'),
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, material_id, serial_number, status, unit_cost, location_id, created_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法登錄序號'))
-    await this.upsertStockBalanceDelta({
-      materialId: mat.id,
-      locationId,
-      delta: 1,
-    })
-    const { error: updError } = await sb()
-      .from('materials')
-      .update({
-        qty: roundMoney(mat.qty + 1, 4),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', mat.id)
-    if (updError) throw new AppError(toUserMessage(updError, '無法更新庫存'))
-    await this.appendStockMovement(actor, {
-      movementType: 'inbound',
-      materialId: mat.id,
-      materialName: mat.name,
-      qty: 1,
-      unitCost,
-      toLocationId: locationId,
-      note: `序號 ${serial}`,
-      clientOperationId: `serial-in-${String(data.id)}`,
-    })
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      materialId: String(data.material_id),
-      serialNumber: String(data.serial_number),
-      status: data.status as MaterialSerial['status'],
-      unitCost: Number(data.unit_cost),
-      locationId: (data.location_id as string | null) ?? null,
-      createdAt: String(data.created_at),
-      createdBy: String(data.created_by ?? ''),
-    }
-  },
-
-  convertMaterialQty(
-    units: MaterialUnit[],
-    qty: number,
-    fromCode: string,
-    toCode: string,
-  ): number {
-    const from = units.find((u) => u.code === fromCode)
-    const to = units.find((u) => u.code === toCode)
-    if (!from || !to) throw new AppError('找不到單位設定')
-    return convertMaterialQty({
-      qty,
-      fromFactorToBase: from.factorToBase,
-      toFactorToBase: to.factorToBase,
-    })
-  },
-
-  async listStockLocations(): Promise<StockLocation[]> {
-    const { data, error } = await sb()
-      .from('stock_locations')
-      .select('id, organization_id, kind, name, site_id, is_default, created_at')
-      .order('name', { ascending: true })
-    if (error) throw new AppError(toUserMessage(error, '無法載入庫位'))
-    return (data ?? []).map((row) =>
-      mapStockLocationRow(row as Record<string, unknown>),
-    )
-  },
-
-  async listStockBalances(materialId?: string): Promise<StockBalance[]> {
-    let q = sb()
-      .from('stock_balances')
-      .select('id, organization_id, material_id, location_id, qty, updated_at')
-    if (materialId) q = q.eq('material_id', requireUuid(materialId, '材料'))
-    const { data, error } = await q
-    if (error) throw new AppError(toUserMessage(error, '無法載入庫位餘額'))
-    return (data ?? []).map((row) =>
-      mapStockBalanceRow(row as Record<string, unknown>),
-    )
-  },
-
-  async listStockMovements(materialId?: string): Promise<StockMovement[]> {
-    let q = sb()
-      .from('stock_movements')
-      .select(
-        'id, organization_id, movement_type, material_id, material_name, qty, unit_cost, from_location_id, to_location_id, reservation_id, note, client_operation_id, posted_at, created_by, reversal_of',
-      )
-    if (materialId) q = q.eq('material_id', requireUuid(materialId, '材料'))
-    const { data, error } = await q.order('posted_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入流水帳'))
-    return (data ?? []).map((row) =>
-      mapStockMovementRow(row as Record<string, unknown>),
-    )
-  },
-
-  async listStockReservations(materialId?: string): Promise<StockReservation[]> {
-    let q = sb()
-      .from('stock_reservations')
-      .select(
-        'id, organization_id, material_id, location_id, qty, status, note, client_operation_id, created_at, created_by, released_at',
-      )
-    if (materialId) q = q.eq('material_id', requireUuid(materialId, '材料'))
-    const { data, error } = await q.order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入預留'))
-    return (data ?? []).map((row) =>
-      mapStockReservationRow(row as Record<string, unknown>),
-    )
-  },
-
-  async ensureDefaultWarehouse(actor: AppUser): Promise<string> {
-    const locs = await this.listStockLocations()
-    const existing =
-      locs.find((l) => l.isDefault) || locs.find((l) => l.kind === 'warehouse')
-    if (existing) return existing.id
-    const { data, error } = await sb()
-      .from('stock_locations')
-      .insert({
-        kind: 'warehouse',
-        name: '總倉',
-        is_default: true,
-        site_id: null,
-      })
-      .select('id')
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立預設倉庫'))
-    void actor
-    return String(data.id)
-  },
-
-  async upsertStockBalanceDelta(input: {
-    materialId: string
-    locationId: string
-    delta: number
-  }): Promise<void> {
-    const materialId = requireUuid(input.materialId, '材料')
-    const locationId = requireUuid(input.locationId, '庫位')
-    const { data: existing } = await sb()
-      .from('stock_balances')
-      .select('id, qty')
-      .eq('material_id', materialId)
-      .eq('location_id', locationId)
-      .maybeSingle()
-    const nextQty = roundMoney(Number(existing?.qty || 0) + input.delta, 4)
-    if (nextQty < -0.0001) throw new AppError('禁止負庫存')
-    if (existing) {
-      const { error } = await sb()
-        .from('stock_balances')
-        .update({ qty: Math.max(0, nextQty), updated_at: new Date().toISOString() })
-        .eq('id', existing.id)
-      if (error) throw new AppError(toUserMessage(error, '無法更新庫位餘額'))
-      return
-    }
-    const { error } = await sb().from('stock_balances').insert({
-      material_id: materialId,
-      location_id: locationId,
-      qty: Math.max(0, nextQty),
-    })
-    if (error) throw new AppError(toUserMessage(error, '無法建立庫位餘額'))
-  },
-
-  async appendStockMovement(
-    actor: AppUser,
-    input: {
-      movementType: StockMovement['movementType']
-      materialId: string
-      materialName: string
-      qty: number
-      unitCost: number
-      fromLocationId?: string | null
-      toLocationId?: string | null
-      reservationId?: string | null
-      note?: string | null
-      clientOperationId: string
-    },
-  ): Promise<StockMovement> {
-    const { data, error } = await sb()
-      .from('stock_movements')
-      .insert({
-        movement_type: input.movementType,
-        material_id: requireUuid(input.materialId, '材料'),
-        material_name: input.materialName,
-        qty: input.qty,
-        unit_cost: input.unitCost,
-        from_location_id: optionalUuid(input.fromLocationId, '來源庫位'),
-        to_location_id: optionalUuid(input.toLocationId, '目的庫位'),
-        reservation_id: optionalUuid(input.reservationId, '預留'),
-        note: input.note?.trim() || null,
-        client_operation_id: input.clientOperationId.trim(),
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, movement_type, material_id, material_name, qty, unit_cost, from_location_id, to_location_id, reservation_id, note, client_operation_id, posted_at, created_by, reversal_of',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法寫入流水帳'))
-    return mapStockMovementRow(data as Record<string, unknown>)
-  },
-
-  async transferStock(
-    actor: AppUser,
-    input: {
-      materialId: string
-      qty: number
-      fromLocationId: string
-      toLocationId: string
-      note?: string | null
-      clientOperationId: string
-    },
-  ): Promise<StockMovement> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_ADJUST, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const qty = assertPositiveQty(input.qty, '調撥數量')
-    if (input.fromLocationId === input.toLocationId) {
-      throw new AppError('調撥來源與目的庫位不可相同')
-    }
-    const materials = await this.listMaterials(actor)
-    const mat = materials.find((m) => m.id === input.materialId)
-    if (!mat) throw new AppError('找不到材料')
-    assertAvailableForConsume({
-      onHand: mat.qty,
-      reserved: mat.reservedQty || 0,
-      qty,
-      label: '調撥數量',
-    })
-    await this.upsertStockBalanceDelta({
-      materialId: mat.id,
-      locationId: input.fromLocationId,
-      delta: -qty,
-    })
-    await this.upsertStockBalanceDelta({
-      materialId: mat.id,
-      locationId: input.toLocationId,
-      delta: qty,
-    })
-    assertTransferDoesNotAffectCost({
-      beforeUnitCost: mat.unitCost,
-      afterUnitCost: mat.unitCost,
-      beforeOrgQty: mat.qty,
-      afterOrgQty: mat.qty,
-    })
-    return this.appendStockMovement(actor, {
-      movementType: 'transfer',
-      materialId: mat.id,
-      materialName: mat.name,
-      qty,
-      unitCost: mat.unitCost,
-      fromLocationId: input.fromLocationId,
-      toLocationId: input.toLocationId,
-      note: input.note,
-      clientOperationId: input.clientOperationId,
-    })
-  },
-
-  async reserveStock(
-    actor: AppUser,
-    input: {
-      materialId: string
-      qty: number
-      locationId?: string | null
-      note?: string | null
-      clientOperationId: string
-    },
-  ): Promise<StockReservation> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_ADJUST, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const qty = assertPositiveQty(input.qty, '預留數量')
-    const materials = await this.listMaterials(actor)
-    const mat = materials.find((m) => m.id === input.materialId)
-    if (!mat) throw new AppError('找不到材料')
-    assertAvailableForConsume({
-      onHand: mat.qty,
-      reserved: mat.reservedQty || 0,
-      qty,
-      label: '預留數量',
-    })
-    const locationId =
-      input.locationId || (await this.ensureDefaultWarehouse(actor))
-    const { data, error } = await sb()
-      .from('stock_reservations')
-      .insert({
-        material_id: requireUuid(mat.id, '材料'),
-        location_id: requireUuid(locationId, '庫位'),
-        qty,
-        status: 'active',
-        note: input.note?.trim() || null,
-        client_operation_id: input.clientOperationId.trim(),
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, material_id, location_id, qty, status, note, client_operation_id, created_at, created_by, released_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立預留'))
-    const row = mapStockReservationRow(data as Record<string, unknown>)
-    await this.appendStockMovement(actor, {
-      movementType: 'reserve',
-      materialId: mat.id,
-      materialName: mat.name,
-      qty,
-      unitCost: mat.unitCost,
-      fromLocationId: locationId,
-      reservationId: row.id,
-      note: row.note,
-      clientOperationId: `mv-${input.clientOperationId}`,
-    })
-    return row
-  },
-
-  async releaseReservation(
-    actor: AppUser,
-    input: { reservationId: string; clientOperationId: string },
-  ): Promise<StockReservation> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_ADJUST, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const rid = requireUuid(input.reservationId, '預留')
-    const { data: current, error: loadError } = await sb()
-      .from('stock_reservations')
-      .select(
-        'id, organization_id, material_id, location_id, qty, status, note, client_operation_id, created_at, created_by, released_at',
-      )
-      .eq('id', rid)
-      .maybeSingle()
-    if (loadError || !current) {
-      throw new AppError(toUserMessage(loadError, '找不到預留'))
-    }
-    const mapped = mapStockReservationRow(current as Record<string, unknown>)
-    assertReservationRelease({
-      status: mapped.status,
-      releaseQty: mapped.qty,
-      reservedQty: mapped.qty,
-    })
-    const { data, error } = await sb()
-      .from('stock_reservations')
-      .update({
-        status: 'released',
-        released_at: new Date().toISOString(),
-      })
-      .eq('id', rid)
-      .select(
-        'id, organization_id, material_id, location_id, qty, status, note, client_operation_id, created_at, created_by, released_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法釋放預留'))
-    const materials = await this.listMaterials(actor)
-    const mat = materials.find((m) => m.id === mapped.materialId)
-    await this.appendStockMovement(actor, {
-      movementType: 'release',
-      materialId: mapped.materialId,
-      materialName: mat?.name || mapped.materialId,
-      qty: mapped.qty,
-      unitCost: mat?.unitCost || 0,
-      fromLocationId: mapped.locationId,
-      reservationId: mapped.id,
-      clientOperationId: input.clientOperationId,
-    })
-    return mapStockReservationRow(data as Record<string, unknown>)
-  },
-
-  async listMaterialUsages(repairCaseId?: string): Promise<MaterialUsage[]> {
-    let q = sb()
-      .from('material_usages')
-      .select(
-        'id, organization_id, material_id, material_name, qty, unit_cost, total_cost, repair_case_id, site_id, note, client_operation_id, posted_at, created_by',
-      )
-    if (repairCaseId) {
-      q = q.eq('repair_case_id', requireUuid(repairCaseId, '維修案件'))
-    }
-    const { data, error } = await q.order('posted_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入耗用'))
-    return (data ?? []).map((row) =>
-      mapMaterialUsageRow(row as Record<string, unknown>),
-    )
-  },
-
-  async postMaterialUsage(
-    actor: AppUser,
-    input: {
-      materialId: string
-      qty: number
-      repairCaseId?: string | null
-      siteId?: string | null
-      note?: string | null
-      clientOperationId: string
-    },
-  ): Promise<MaterialUsage> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_ADJUST, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const qty = assertUsageQty(input.qty)
-    const materialId = requireUuid(input.materialId, '材料')
-    const existing = await this.listMaterialUsages()
-    assertUsageNotAlreadyPosted({
-      clientOperationId: input.clientOperationId,
-      existingOperationIds: existing.map((u) => u.clientOperationId),
-    })
-    const { data: material, error: loadError } = await sb()
-      .from('materials')
-      .select('id, organization_id, name, unit, qty, unit_cost, updated_at')
-      .eq('id', materialId)
-      .maybeSingle()
-    if (loadError || !material) {
-      throw new AppError(toUserMessage(loadError, '找不到材料'))
-    }
-    assertSameOrganization(actor.organizationId, String(material.organization_id))
-    const listed = await this.listMaterials(actor)
-    const withReserve = listed.find((m) => m.id === materialId)
-    const reservedQty = withReserve?.reservedQty || 0
-    assertAvailableForConsume({
-      onHand: Number(material.qty),
-      reserved: reservedQty,
-      qty,
-      label: '耗用數量',
-    })
-    assertNoNegativeStock({
-      availableQty: Number(material.qty) - reservedQty,
-      usageQty: qty,
-    })
-    const unitCost = Number(material.unit_cost)
-    const totalCost = computeUsageCost({ qty, unitCost })
-    const nextQty = roundMoney(Number(material.qty) - qty, 4)
-    const locationId = await this.ensureDefaultWarehouse(actor)
-    await this.upsertStockBalanceDelta({
-      materialId,
-      locationId,
-      delta: -qty,
-    })
-    const { error: updError } = await sb()
-      .from('materials')
-      .update({ qty: nextQty, updated_at: new Date().toISOString() })
-      .eq('id', materialId)
-    if (updError) throw new AppError(toUserMessage(updError, '無法扣減庫存'))
-    const { data, error } = await sb()
-      .from('material_usages')
-      .insert({
-        material_id: materialId,
-        material_name: String(material.name),
-        qty,
-        unit_cost: unitCost,
-        total_cost: totalCost,
-        repair_case_id: optionalUuid(input.repairCaseId, '維修案件'),
-        site_id: optionalUuid(input.siteId, '工地'),
-        note: input.note?.trim() || null,
-        client_operation_id: input.clientOperationId.trim(),
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, material_id, material_name, qty, unit_cost, total_cost, repair_case_id, site_id, note, client_operation_id, posted_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法過帳耗用'))
-    await this.appendStockMovement(actor, {
-      movementType: 'usage',
-      materialId,
-      materialName: String(material.name),
-      qty,
-      unitCost,
-      fromLocationId: locationId,
-      note: input.note,
-      clientOperationId: `mv-usage-${input.clientOperationId.trim()}`,
-    })
-    return mapMaterialUsageRow(data as Record<string, unknown>)
-  },
-
-  async createQuoteFromRepairUsages(
-    actor: AppUser,
-    input: {
-      repairCaseId: string
-      title?: string
-      taxMode?: TaxMode
-    },
-  ): Promise<Quotation> {
-    const rid = requireUuid(input.repairCaseId, '維修案件')
-    const cases = await this.listRepairCases()
-    const repair = cases.find((c) => c.id === rid)
-    if (!repair) throw new AppError('找不到維修案件')
-    const usages = await this.listMaterialUsages(rid)
-    if (usages.length === 0) throw new AppError('尚無耗用可轉報價')
-    const quote = await this.createQuotation(actor, {
-      title: input.title || `維修報價 · ${repair.problemDescription}`,
-      repairCaseId: rid,
-      projectId: null,
-      taxMode: input.taxMode || 'zero',
-      customerName: repair.customerName || '',
-    })
-    for (const u of usages) {
-      await this.addQuotationItem(actor, {
-        quotationId: quote.id,
-        kind: 'material',
-        description: `${u.materialName}（耗用）`,
-        qty: u.qty,
-        unitPrice: u.unitCost,
-      })
-    }
-    return this.getQuotation(quote.id)
-  },
-
-  async inboundMaterial(
-    actor: AppUser,
-    input: {
-      materialId: string
-      qty: number
-      unitCost: number
-      locationId?: string | null
-      clientOperationId?: string
-    },
-  ): Promise<MaterialStock> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_INBOUND, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const materialId = requireUuid(input.materialId, '材料')
-    const inboundQty = assertPositiveQty(input.qty, '入庫數量')
-    if (input.unitCost < 0) throw new AppError('入庫單價不可為負')
-
-    const { data: current, error: loadError } = await sb()
-      .from('materials')
-      .select('id, organization_id, name, unit, qty, unit_cost, updated_at')
-      .eq('id', materialId)
-      .maybeSingle()
-    if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取材料'))
-    if (!current) throw new AppError('找不到材料')
-    assertSameOrganization(actor.organizationId, String(current.organization_id))
-
-    const next = applyInboundMovingAverage({
-      oldQty: Number(current.qty),
-      oldUnitCost: Number(current.unit_cost),
-      inboundQty,
-      inboundUnitCost: input.unitCost,
-    })
-    if (next.qty < 0) throw new AppError('禁止負庫存')
-
-    const locationId =
-      input.locationId || (await this.ensureDefaultWarehouse(actor))
-    await this.upsertStockBalanceDelta({
-      materialId,
-      locationId,
-      delta: inboundQty,
-    })
-
-    const { data, error } = await sb()
-      .from('materials')
-      .update({
-        qty: next.qty,
-        unit_cost: next.unitCost,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', materialId)
-      .select('id, organization_id, name, unit, qty, unit_cost, updated_at')
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '入庫失敗'))
-    await this.appendStockMovement(actor, {
-      movementType: 'inbound',
-      materialId,
-      materialName: String(current.name),
-      qty: inboundQty,
-      unitCost: roundMoney(input.unitCost, 4),
-      toLocationId: locationId,
-      clientOperationId:
-        input.clientOperationId?.trim() || `inbound-${crypto.randomUUID()}`,
-    })
-    const reserved = (await this.listMaterials(actor)).find(
-      (m) => m.id === materialId,
-    )
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      name: String(data.name),
-      unit: String(data.unit),
-      qty: Number(data.qty),
-      unitCost: Number(data.unit_cost),
-      reservedQty: reserved?.reservedQty || 0,
-      availableQty: reserved?.availableQty ?? Number(data.qty),
-      updatedAt: String(data.updated_at),
-    }
-  },
-
   async listNotices(userId: string): Promise<AppNotice[]> {
     const uid = requireUuid(userId, '使用者')
     const { data, error } = await sb()
@@ -5680,31 +4011,37 @@ export const supabaseRepos = {
 
   async markNoticeRead(id: string): Promise<void> {
     const nid = requireUuid(id, '通知')
-    const { error } = await sb()
+    const { data, error } = await sb()
       .from('notices')
       .update({ unread: false })
       .eq('id', nid)
-    if (error) throw new AppError(toUserMessage(error, '無法標記已讀'))
+      .select('id')
+      .single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法標記已讀'))
   },
 
   async completeNotice(id: string): Promise<void> {
     const nid = requireUuid(id, '通知')
-    const { error } = await sb()
+    const { data, error } = await sb()
       .from('notices')
       .update({ unread: false, status: 'done' })
       .eq('id', nid)
-    if (error) throw new AppError(toUserMessage(error, '無法完成待辦'))
+      .select('id')
+      .single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法完成待辦'))
   },
 
   async deleteNotice(userId: string, id: string): Promise<void> {
     const uid = requireUuid(userId, '使用者')
     const nid = requireUuid(id, '通知')
-    const { error } = await sb()
+    const { data, error } = await sb()
       .from('notices')
       .delete()
       .eq('id', nid)
       .eq('user_id', uid)
-    if (error) throw new AppError(toUserMessage(error, '無法刪除通知'))
+      .select('id')
+      .single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法刪除通知'))
   },
 
   async clearReadNotices(userId: string): Promise<number> {
@@ -5923,6 +4260,34 @@ export const supabaseRepos = {
     return (data ?? []).map((row) => mapLocationCheckin(row, siteNames))
   },
 
+  async getLocationCheckinDeletePreview(locationId: string, assertConnected: () => void): Promise<LocationCheckinDeletePreview> {
+    const id = requireUuid(locationId, '施工地點')
+    assertConnected()
+    const { data, error } = await sb().rpc('get_location_checkin_delete_preview', { p_location_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法確認地點刪除範圍'))
+    const preview = data as LocationCheckinDeletePreview | null
+    if (!preview || preview.id !== id || typeof preview.userId !== 'string' || !isUuid(preview.userId)
+      || (preview.attendanceId !== null && (typeof preview.attendanceId !== 'string' || !isUuid(preview.attendanceId)))
+      || (preview.siteId !== null && (typeof preview.siteId !== 'string' || !isUuid(preview.siteId)))
+      || typeof preview.recordedAt !== 'string' || !Number.isFinite(Date.parse(preview.recordedAt))
+      || typeof preview.source !== 'string' || !preview.source
+      || typeof preview.revision !== 'string' || !/^[0-9a-f]{32}$/.test(preview.revision)) {
+      throw new AppError('地點刪除範圍未確認，請重新整理')
+    }
+    return preview
+  },
+
+  async deleteLocationCheckinConfirmed(locationId: string, preview: LocationCheckinDeletePreview, assertConnected: () => void): Promise<void> {
+    const id = requireUuid(locationId, '施工地點')
+    if (preview.id !== id) throw new AppError('地點與確認資料不符')
+    assertConnected()
+    const { data, error } = await sb().rpc('delete_location_checkin_confirmed', { p_location_id: id, p_preview: preview })
+    if (error) throw new AppError(toUserMessage(error, '無法刪除地點紀錄'))
+    if (!data || data.id !== id || data.revision !== preview.revision) {
+      throw new AppError('地點刪除結果未確認，請重新整理後人工核對')
+    }
+  },
+
   async createLocationCheckin(
     actor: AppUser,
     input: {
@@ -5933,16 +4298,46 @@ export const supabaseRepos = {
       longitude?: number | null
       note?: string | null
       source?: LocationCheckin['source']
+      expectedAttendanceId?: string
+      assertConnected?: () => void
+      recordedAt?: string
     },
   ): Promise<LocationCheckin> {
-    const open = await this.getOpenAttendance(actor.id)
+    input.assertConnected?.()
+    const open = await this.getOpenAttendance(actor.id, input.assertConnected)
+    input.assertConnected?.()
+    if (!open) throw new AppError('請先上班打卡，再紀錄施工地點')
+    if (input.expectedAttendanceId && open.id !== input.expectedAttendanceId) throw new AppError('原始定位班次已變更，請人工確認草稿')
+    const recordedAt = input.recordedAt ?? new Date().toISOString()
+    const stamp = Date.parse(recordedAt)
+    if (!Number.isFinite(stamp) || stamp > Date.now() || stamp < Date.parse(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString(open.clockInAt) || taipeiDateString(recordedAt) !== taipeiDateString()) throw new AppError('定位時間不屬於目前班次，請人工確認草稿')
     const source = input.source ?? 'manual'
+    if (source === 'web_gps') {
+      const { data: recent, error: recentError } = await sb()
+        .from('location_checkins')
+        .select('id, organization_id, user_id, recorded_at, source, site_id, label, address, latitude, longitude, note, attendance_id')
+        .eq('user_id', actor.id)
+        .eq('attendance_id', open.id)
+        .eq('source', 'web_gps')
+        .gte('recorded_at', new Date(stamp - 60_000).toISOString())
+        .lte('recorded_at', new Date(stamp + 60_000).toISOString())
+        .order('recorded_at', { ascending: false })
+        .limit(5)
+      input.assertConnected?.()
+      if (recentError) throw new AppError(toUserMessage(recentError, '無法檢查重複定位'))
+      const duplicate = recent?.find(row => row.latitude != null && row.longitude != null &&
+        input.latitude != null && input.longitude != null &&
+        Math.abs(Number(row.latitude) - input.latitude) < 0.0001 &&
+        Math.abs(Number(row.longitude) - input.longitude) < 0.0001)
+      if (duplicate) return mapLocationCheckin(duplicate, new Map())
+    }
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('location_checkins')
       .insert({
         organization_id: actor.organizationId,
         user_id: actor.id,
-        recorded_at: new Date().toISOString(),
+        recorded_at: recordedAt,
         source,
         site_id: input.siteId || null,
         label: input.label?.trim() || null,
@@ -5967,6 +4362,9 @@ export const supabaseRepos = {
         'id, organization_id, uploaded_by, site_id, photo_type, storage_path, content_type, byte_size, source, status, created_at',
       )
       .neq('status', 'discarded')
+      // Finance attachments must not appear in construction galleries or reports.
+      .neq('source', 'app-receipt')
+      .not('storage_path', 'like', '%/receipt-%')
       .order('created_at', { ascending: false })
       .limit(200)
     if (siteId) {
@@ -6072,31 +4470,59 @@ export const supabaseRepos = {
     if (error) throw new AppError(toUserMessage(error, '無法捨棄照片'))
   },
 
-  async deletePhotoUploads(photoIds: string[]): Promise<number> {
+  // Explicit user-initiated cleanup of an already committed site deletion.
+  // No automatic retry; missing objects can be confirmed on a new manual action.
+  async confirmSiteMediaCleanup(siteId: string, assertConnected: () => void): Promise<number> {
+    const id = requireUuid(siteId, '工地')
+    assertConnected()
+    const { data, error } = await sb().rpc('get_site_purge_cleanup', { p_site_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法確認工地附件清除範圍'))
+    const rows = data as Array<{ storage_path: string; object_exists: boolean }> | null
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.storage_path !== 'string' || !row.storage_path || typeof row.object_exists !== 'boolean')
+      || new Set(rows.map(row => row.storage_path)).size !== rows.length) {
+      throw new AppError('附件清除狀態未確認，請人工核對')
+    }
+    try {
+      assertConnected()
+      const paths = rows.filter(row => row.object_exists).map(row => row.storage_path)
+      if (paths.length) {
+        const { error: storageError } = await sb().storage.from('site-photos').remove(paths)
+        if (storageError) throw new AppError(toUserMessage(storageError, '附件清除失敗'))
+      }
+      assertConnected()
+      const { data: confirmed, error: confirmError } = await sb().rpc('confirm_site_purge_cleanup', { p_site_id: id })
+      if (confirmError || confirmed !== rows.length) throw new AppError('附件清除尚未確認完成')
+      return confirmed
+    } catch {
+      throw new AppError('工地資料已刪除，附件可能尚未全部清除。請人工確認後主動重新操作；不會自動補送。')
+    }
+  },
+
+  async deletePhotoUploads(photoIds: string[], assertConnected?: () => void): Promise<number> {
     const ids = [...new Set(photoIds.map((id) => requireUuid(id, '照片')))]
     if (ids.length === 0) return 0
-
-    const { data: rows, error: loadError } = await sb()
-      .from('photo_uploads')
-      .select('id, storage_path')
-      .in('id', ids)
-    if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取照片'))
-    const paths = (rows ?? [])
-      .map((r) => String(r.storage_path || ''))
-      .filter(Boolean)
-
-    if (paths.length > 0) {
-      const { error: storageError } = await sb()
-        .storage.from('site-photos')
-        .remove(paths)
-      if (storageError) {
-        throw new AppError(toUserMessage(storageError, '無法刪除照片檔案'))
-      }
+    assertConnected?.()
+    const { data, error } = await sb().rpc('prepare_construction_photo_delete', { p_ids: ids })
+    if (error) throw new AppError(toUserMessage(error, '無法確認照片刪除權限'))
+    const rows = data as Array<{ id: string; storage_path: string; object_exists: boolean }> | null
+    if (!Array.isArray(rows) || rows.length !== ids.length || new Set(rows.map(row => row.id)).size !== ids.length
+      || rows.some(row => !ids.includes(row.id) || !row.storage_path || typeof row.object_exists !== 'boolean')) {
+      throw new AppError('照片刪除狀態未確認，請重新整理後再操作')
     }
-
-    const { error } = await sb().from('photo_uploads').delete().in('id', ids)
-    if (error) throw new AppError(toUserMessage(error, '無法刪除照片紀錄'))
-    return ids.length
+    try {
+      assertConnected?.()
+      const paths = rows.filter(row => row.object_exists).map(row => row.storage_path)
+      if (paths.length) {
+        const { error: storageError } = await sb().storage.from('site-photos').remove(paths)
+        if (storageError) throw new AppError(toUserMessage(storageError, '無法刪除照片檔案'))
+      }
+      assertConnected?.()
+      const { data: deleted, error: confirmError } = await sb().rpc('confirm_construction_photo_delete', { p_ids: ids })
+      if (confirmError || deleted !== ids.length) throw new AppError('照片刪除尚未確認完成')
+      return deleted
+    } catch {
+      throw new AppError('照片刪除尚未確認完成，可能已有部分檔案移除。請重新整理後人工確認，再決定是否重新操作；不會自動補送。')
+    }
   },
 
   async downloadPhotoBlobs(
@@ -6124,6 +4550,7 @@ export const supabaseRepos = {
 
   async uploadAppPhoto(input: {
     file: File
+    assertConnected?: () => void
     siteId?: string | null
     photoType?: string | null
   }): Promise<PhotoUpload> {
@@ -6139,10 +4566,13 @@ export const supabaseRepos = {
     if (!siteId) {
       throw new AppError('請先選擇工地，再上傳照片（工地檔案只顯示該工地）')
     }
+    const allowedSites = await this.listSites(me)
+    if (!allowedSites.some(site => site.id === siteId)) throw new AppError('無權存取此工地')
     const mime = input.file.type || 'image/jpeg'
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/${crypto.randomUUID()}.${ext}`
 
+    input.assertConnected?.()
     const { error: uploadError } = await sb().storage.from('site-photos').upload(path, input.file, {
       contentType: mime,
       upsert: false,
@@ -6151,6 +4581,11 @@ export const supabaseRepos = {
       throw new AppError(toUserMessage(uploadError, '無法上傳照片'))
     }
 
+    // Storage may already have accepted the file. Do not resume the metadata write
+    // after a connection interruption; report the incomplete upload for manual review.
+    try { input.assertConnected?.() } catch {
+      throw new AppError('上傳期間網路中斷，附件可能已上傳但未建立紀錄，請聯絡管理員確認後再操作')
+    }
     const { data, error } = await sb()
       .from('photo_uploads')
       .insert({
@@ -6168,7 +4603,11 @@ export const supabaseRepos = {
         'id, organization_id, uploaded_by, site_id, photo_type, storage_path, content_type, byte_size, source, status, created_at',
       )
       .single()
-    if (error) throw new AppError(toUserMessage(error, '無法寫入照片紀錄'))
+    if (error) {
+      const { error: cleanupError } = await sb().storage.from('site-photos').remove([path])
+      if (cleanupError) throw new AppError('照片資料寫入失敗，且暫存檔清理失敗，請聯絡管理員')
+      throw new AppError(toUserMessage(error, '無法寫入照片紀錄，請重新上傳'))
+    }
 
     return {
       id: String(data.id),
@@ -6259,11 +4698,49 @@ export const supabaseRepos = {
     })
   },
 
+  async getConstructionReportDeletePreview(reportId: string, assertConnected: () => void): Promise<ConstructionReportDeletePreview> {
+    const id = requireUuid(reportId, '施工回報')
+    assertConnected()
+    const { data, error } = await sb().rpc('get_construction_report_delete_preview', { p_report_id: id })
+    if (error) throw new AppError(toUserMessage(error, '無法確認施工回報刪除範圍'))
+    const preview = data as ConstructionReportDeletePreview | null
+    if (!preview || preview.id !== id || (typeof preview.siteId !== 'string' || !isUuid(preview.siteId))
+      || (preview.photoUploadId !== null && (typeof preview.photoUploadId !== 'string' || !isUuid(preview.photoUploadId)))
+      || preview.photoPreserved !== (preview.photoUploadId !== null)
+      || typeof preview.revision !== 'string' || !/^[0-9a-f]{32}$/.test(preview.revision)) {
+      throw new AppError('施工回報刪除範圍未確認，請重新整理')
+    }
+    return preview
+  },
+
+  async deleteConstructionReportConfirmed(
+    reportId: string,
+    preview: ConstructionReportDeletePreview,
+    assertConnected: () => void,
+    withPhoto = false,
+  ): Promise<void> {
+    const id = requireUuid(reportId, '施工回報')
+    if (preview.id !== id) throw new AppError('施工回報與確認資料不符')
+    if (withPhoto && !preview.photoUploadId) throw new AppError('沒有可清除的回報照片')
+    assertConnected()
+    const rpc = withPhoto ? 'delete_construction_report_with_photo_confirmed' : 'delete_construction_report_confirmed'
+    const { data, error } = await sb().rpc(rpc, {
+      p_report_id: id,
+      p_preview: preview,
+    })
+    if (error) throw new AppError(toUserMessage(error, '無法刪除施工回報'))
+    if (!data || data.id !== id || data.revision !== preview.revision) {
+      throw new AppError('施工回報刪除結果未確認，請重新整理後人工核對')
+    }
+  },
+
   async createConstructionReport(input: {
     siteId: string
     body?: string
     photoUploadId?: string | null
+    assertConnected?: () => void
   }): Promise<ConstructionReport> {
+    input.assertConnected?.()
     const me = await this.getCurrentUser()
     if (!me) throw new AppError('尚未登入')
 
@@ -6273,6 +4750,8 @@ export const supabaseRepos = {
       throw new AppError('請填寫文字或附上照片')
     }
 
+    // The database links the pending photo in the same transaction as this insert.
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('construction_reports')
       .insert({
@@ -6285,14 +4764,6 @@ export const supabaseRepos = {
       .select('id, organization_id, site_id, author_id, body, photo_upload_id, created_at')
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法建立施工回報'))
-
-    if (photoUploadId) {
-      await sb()
-        .from('photo_uploads')
-        .update({ site_id: requireUuid(input.siteId, '工地'), status: 'linked' })
-        .eq('id', photoUploadId)
-        .eq('status', 'pending')
-    }
 
     return {
       id: String(data.id),
@@ -6316,15 +4787,10 @@ export const supabaseRepos = {
     const title = input.title.trim()
     if (!title) throw new AppError('請填寫待辦標題')
 
-    const { error } = await sb().rpc('create_org_notices', {
-      p_recipient_ids: [me.id],
-      p_kind: 'todo',
-      p_title: title,
-      p_detail: input.detail?.trim() || '',
-      p_href: input.href ?? null,
-      p_as_todo: true,
+    const { data, error } = await sb().rpc('create_assigned_todo_atomic', {
+      p_assignee: me.id, p_title: title, p_detail: input.detail?.trim() || '', p_href: input.href ?? '/todos',
     })
-    if (error) throw new AppError(toUserMessage(error, '無法新增待辦'))
+    if (error || !data) throw new AppError(toUserMessage(error, '無法新增待辦'))
   },
 
   async createAssignedTodo(
@@ -6339,21 +4805,11 @@ export const supabaseRepos = {
     const title = input.title.trim()
     if (!title) throw new AppError('請填寫待辦標題')
     const assignee = requireUuid(input.assigneeUserId, '指派對象')
-    const { error } = await sb().rpc('create_org_notices', {
-      p_recipient_ids: [assignee],
-      p_kind: 'todo',
-      p_title: title,
-      p_detail: input.detail?.trim() || `由 ${actor.name} 指派`,
-      p_href: input.href ?? '/todos',
-      p_as_todo: true,
+    if (!actor.id) throw new AppError('尚未登入')
+    const { data, error } = await sb().rpc('create_assigned_todo_atomic', {
+      p_assignee: assignee, p_title: title, p_detail: input.detail?.trim() || '', p_href: input.href ?? '/todos',
     })
-    if (error) throw new AppError(toUserMessage(error, '無法指派待辦'))
-    await this.appendAuditLog(actor, {
-      action: 'todo.assign',
-      targetType: 'todo',
-      targetId: assignee,
-      after: { title, assigneeUserId: assignee },
-    })
+    if (error || !data) throw new AppError(toUserMessage(error, '無法指派待辦'))
   },
 
   async appendAuditLog(
@@ -6368,7 +4824,13 @@ export const supabaseRepos = {
       message?: string
     },
   ): Promise<void> {
-    await sb().from('audit_logs').insert({
+    // Legacy post-commit audit only. A failed audit must not invite a duplicate business submission.
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        console.warn('[audit] post-commit audit skipped while offline', input.action)
+        return
+      }
+      const { error } = await sb().from('audit_logs').insert({
       action: input.action,
       actor_id: actor.id,
       actor_name: actor.name,
@@ -6378,7 +4840,11 @@ export const supabaseRepos = {
       after_json: input.after == null ? null : JSON.stringify(input.after),
       result: input.result || 'ok',
       message: input.message || null,
-    })
+      })
+      if (error) console.warn('[audit] post-commit audit failed', input.action, error.code)
+    } catch {
+      console.warn('[audit] post-commit audit failed', input.action)
+    }
   },
 
   async listAuditLogs(): Promise<AuditLogEntry[]> {
@@ -6410,7 +4876,7 @@ export const supabaseRepos = {
     const { data, error } = await sb()
       .from('org_spend_settings')
       .select(
-        'organization_id, report_review_threshold_ntd, emergency_single_limit_ntd, emergency_daily_limit_ntd, daily_purchase_limit_ntd, updated_at, updated_by',
+        'organization_id, report_review_threshold_ntd, updated_at, updated_by',
       )
       .eq('organization_id', actor.organizationId)
       .maybeSingle()
@@ -6423,9 +4889,6 @@ export const supabaseRepos = {
     return {
       organizationId: String(data.organization_id),
       reportReviewThresholdNtd: Number(data.report_review_threshold_ntd),
-      emergencySingleLimitNtd: Number(data.emergency_single_limit_ntd),
-      emergencyDailyLimitNtd: Number(data.emergency_daily_limit_ntd),
-      dailyPurchaseLimitNtd: Number(data.daily_purchase_limit_ntd),
       updatedAt: String(data.updated_at),
       updatedBy: (data.updated_by as string | null) ?? null,
     }
@@ -6435,9 +4898,6 @@ export const supabaseRepos = {
     actor: AppUser,
     input: {
       reportReviewThresholdNtd: number
-      emergencySingleLimitNtd: number
-      emergencyDailyLimitNtd: number
-      dailyPurchaseLimitNtd: number
     },
   ): Promise<OrgSpendSettings> {
     if (!isBossLike(actor)) {
@@ -6447,9 +4907,6 @@ export const supabaseRepos = {
     const payload = {
       organization_id: actor.organizationId,
       report_review_threshold_ntd: next.reportReviewThresholdNtd,
-      emergency_single_limit_ntd: next.emergencySingleLimitNtd,
-      emergency_daily_limit_ntd: next.emergencyDailyLimitNtd,
-      daily_purchase_limit_ntd: next.dailyPurchaseLimitNtd,
       updated_at: new Date().toISOString(),
       updated_by: actor.id,
     }
@@ -6457,25 +4914,16 @@ export const supabaseRepos = {
       .from('org_spend_settings')
       .upsert(payload, { onConflict: 'organization_id' })
       .select(
-        'organization_id, report_review_threshold_ntd, emergency_single_limit_ntd, emergency_daily_limit_ntd, daily_purchase_limit_ntd, updated_at, updated_by',
+        'organization_id, report_review_threshold_ntd, updated_at, updated_by',
       )
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法儲存額度設定'))
     const row: OrgSpendSettings = {
       organizationId: String(data.organization_id),
       reportReviewThresholdNtd: Number(data.report_review_threshold_ntd),
-      emergencySingleLimitNtd: Number(data.emergency_single_limit_ntd),
-      emergencyDailyLimitNtd: Number(data.emergency_daily_limit_ntd),
-      dailyPurchaseLimitNtd: Number(data.daily_purchase_limit_ntd),
       updatedAt: String(data.updated_at),
       updatedBy: (data.updated_by as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action: 'permission.update',
-      targetType: 'org_spend_settings',
-      targetId: actor.organizationId,
-      after: row,
-    })
     return row
   },
 
@@ -6512,6 +4960,7 @@ export const supabaseRepos = {
 
   async uploadReceiptPhoto(input: {
     file: File
+    assertConnected?: () => void
     siteId?: string | null
   }): Promise<string> {
     const me = await this.getCurrentUser()
@@ -6520,13 +4969,19 @@ export const supabaseRepos = {
     const mime = input.file.type || 'image/jpeg'
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/receipt-${crypto.randomUUID()}.${ext}`
+    input.assertConnected?.()
     const { error: uploadError } = await sb()
       .storage.from('site-photos')
       .upload(path, input.file, { contentType: mime, upsert: false })
     if (uploadError) {
       throw new AppError(toUserMessage(uploadError, '無法上傳收據照片'))
     }
-    await sb().from('photo_uploads').insert({
+    // Storage may already have accepted the file. Do not resume the metadata write
+    // after a connection interruption; report the incomplete upload for manual review.
+    try { input.assertConnected?.() } catch {
+      throw new AppError('上傳期間網路中斷，附件可能已上傳但未建立紀錄，請聯絡管理員確認後再操作')
+    }
+    const { error: insertError } = await sb().from('photo_uploads').insert({
       organization_id: me.organizationId,
       uploaded_by: me.id,
       site_id: siteId,
@@ -6537,6 +4992,11 @@ export const supabaseRepos = {
       source: 'app-receipt',
       status: siteId ? 'linked' : 'pending',
     })
+    if (insertError) {
+      const { error: cleanupError } = await sb().storage.from('site-photos').remove([path])
+      if (cleanupError) throw new AppError('收據資料寫入失敗，且暫存檔清理失敗，請聯絡管理員')
+      throw new AppError(toUserMessage(insertError, '收據資料寫入失敗，請重新上傳'))
+    }
     return path
   },
 
@@ -6553,8 +5013,10 @@ export const supabaseRepos = {
       locationText?: string | null
       receiptPhotoPath?: string | null
       misc?: boolean
+      assertConnected?: () => void
     },
   ): Promise<ExpenseReport> {
+    input.assertConnected?.()
     let target: {
       siteId: string | null
       siteName: string | null
@@ -6593,6 +5055,7 @@ export const supabaseRepos = {
       settings.reportReviewThresholdNtd,
     )
     const now = new Date().toISOString()
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('expense_reports')
       .insert({
@@ -6640,12 +5103,6 @@ export const supabaseRepos = {
       reviewedAt: (data.reviewed_at as string | null) ?? null,
       reviewNote: (data.review_note as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action: 'expense.create',
-      targetType: 'expense_report',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -6681,6 +5138,7 @@ export const supabaseRepos = {
         review_note: input.note?.trim() || null,
       })
       .eq('id', id)
+      .eq('status', current.status)
       .select(
         'id, organization_id, site_id, site_name, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
       )
@@ -6703,18 +5161,6 @@ export const supabaseRepos = {
       reviewedAt: (data.reviewed_at as string | null) ?? null,
       reviewNote: (data.review_note as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action:
-        input.decision === 'confirm'
-          ? 'expense.confirm'
-          : input.decision === 'return'
-            ? 'expense.return'
-            : 'expense.cancel',
-      targetType: 'expense_report',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     if (input.decision === 'return' || input.decision === 'cancel') {
       const reason = input.note?.trim() || ''
       void safeNotify({
@@ -6754,6 +5200,7 @@ export const supabaseRepos = {
         review_note: note,
       })
       .eq('id', id)
+      .eq('status', current.status)
       .select(
         'id, organization_id, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
       )
@@ -6777,13 +5224,6 @@ export const supabaseRepos = {
       reviewedAt: (data.reviewed_at as string | null) ?? null,
       reviewNote: (data.review_note as string | null) ?? null,
     }
-    await this.appendAuditLog(actor, {
-      action: 'expense.cancel',
-      targetType: 'expense_report',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     void safeNotify({
       recipientIds: [current.reportedBy],
       eventType: 'expense.cancelled',
@@ -6807,16 +5247,8 @@ export const supabaseRepos = {
     if (current.status !== 'cancelled') {
       throw new AppError('僅已取消（作廢）的支出可永久刪除')
     }
-    const { error } = await sb().from('expense_reports').delete().eq('id', id)
+    const { error } = await sb().from('expense_reports').delete().eq('id', id).eq('status', 'cancelled').select('id').single()
     if (error) throw new AppError(toUserMessage(error, '無法永久刪除支出'))
-    await this.appendAuditLog(actor, {
-      action: 'expense.cancel',
-      targetType: 'expense_report',
-      targetId: id,
-      before: current,
-      after: { purged: true },
-      message: '永久刪除已作廢支出',
-    })
   },
 
   async listEmployeeAdvances(actor: AppUser): Promise<EmployeeAdvance[]> {
@@ -6846,8 +5278,10 @@ export const supabaseRepos = {
       locationText?: string | null
       receiptPhotoPath?: string | null
       misc?: boolean
+      assertConnected?: () => void
     },
   ): Promise<EmployeeAdvance> {
+    input.assertConnected?.()
     let target: {
       siteId: string | null
       siteName: string | null
@@ -6875,6 +5309,7 @@ export const supabaseRepos = {
       throw new AppError('正式工地與暫存地點只能擇一')
     }
     const amount = assertPositiveMoney(input.amount, '代墊金額')
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('employee_advances')
       .insert({
@@ -6896,102 +5331,25 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法登記代墊'))
     const row = mapEmployeeAdvance(data)
-    await this.appendAuditLog(actor, {
-      action: 'advance.create',
-      targetType: 'employee_advance',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
   async batchSettleEmployeeAdvances(
     actor: AppUser,
     input: { advanceIds: string[]; note?: string | null },
-  ): Promise<{ expense: ExpenseReport; advances: EmployeeAdvance[] }> {
-    assertCanSettleAdvances({
-      actorRole: permissionRoleOf(actor),
-      selectedIds: input.advanceIds,
+  ): Promise<{ expense: ExpenseReport; expenses: ExpenseReport[]; advances: EmployeeAdvance[] }> {
+    assertCanSettleAdvances({ actorRole: permissionRoleOf(actor), selectedIds: input.advanceIds })
+    const ids = input.advanceIds.map(id => requireUuid(id, '代墊'))
+    const { data, error } = await sb().rpc('settle_employee_advances_atomic', {
+      p_ids: ids, p_note: input.note?.trim() || null,
     })
-    const ids = input.advanceIds.map((id) => requireUuid(id, '代墊'))
-    const all = await this.listEmployeeAdvances(actor)
-    const selected = all.filter((a) => ids.includes(a.id) && a.status === 'open')
-    if (selected.length === 0) throw new AppError('沒有可核銷的代墊')
-    const total = selected.reduce((s, a) => s + a.amount, 0)
-    const names = [...new Set(selected.map((a) => a.employeeName))].join('、')
-    const now = new Date().toISOString()
-    const { data: expData, error: expError } = await sb()
-      .from('expense_reports')
-      .insert({
-        site_id: null,
-        site_name: '代墊核銷',
-        location_text: null,
-        item: buildSettleExpenseItem(selected.length),
-        amount: total,
-        note:
-          input.note?.trim() ||
-          `核銷 ${selected.length} 筆代墊（${names}）`,
-        receipt_photo_path: null,
-        status: 'confirmed',
-        reported_by: actor.id,
-        reported_by_name: actor.name,
-        reviewed_by: actor.id,
-        reviewed_at: now,
-        review_note: '代墊批量核銷',
-      })
-      .select(
-        'id, organization_id, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_by, reported_by_name, reported_at, reviewed_by, reviewed_at, review_note',
-      )
-      .single()
-    if (expError) {
-      throw new AppError(toUserMessage(expError, '無法建立核銷支出'))
-    }
-    const expense: ExpenseReport = {
-      id: String(expData.id),
-      organizationId: String(expData.organization_id),
-      siteId: expData.site_id ? String(expData.site_id) : null,
-      siteName: String(expData.site_name),
-      locationText: (expData.location_text as string | null) ?? null,
-      item: String(expData.item),
-      amount: Number(expData.amount),
-      note: (expData.note as string | null) ?? null,
-      receiptPhotoPath: (expData.receipt_photo_path as string | null) ?? null,
-      status: expData.status as ExpenseReport['status'],
-      reportedBy: String(expData.reported_by),
-      reportedByName: String(expData.reported_by_name),
-      reportedAt: String(expData.reported_at),
-      reviewedBy: (expData.reviewed_by as string | null) ?? null,
-      reviewedAt: (expData.reviewed_at as string | null) ?? null,
-      reviewNote: (expData.review_note as string | null) ?? null,
-    }
-
-    const { error: updError } = await sb()
-      .from('employee_advances')
-      .update({
-        status: 'settled',
-        settled_at: now,
-        settled_by: actor.id,
-        expense_report_id: expense.id,
-      })
-      .in(
-        'id',
-        selected.map((a) => a.id),
-      )
-      .eq('status', 'open')
-    if (updError) {
-      throw new AppError(toUserMessage(updError, '代墊核銷狀態更新失敗'))
-    }
-
-    const advances = (await this.listEmployeeAdvances(actor)).filter((a) =>
-      selected.some((s) => s.id === a.id),
-    )
-    await this.appendAuditLog(actor, {
-      action: 'advance.settle',
-      targetType: 'employee_advance',
-      targetId: expense.id,
-      after: { expenseId: expense.id, advanceIds: selected.map((a) => a.id), total },
-    })
-    return { expense, advances }
+    if (error) throw new AppError(toUserMessage(error, '無法核銷代墊'))
+    const expenseIds = Array.isArray(data) ? data.map(String) : []
+    const expenses = (await this.listExpenseReports(actor)).filter(e => expenseIds.includes(e.id))
+    const advances = (await this.listEmployeeAdvances(actor)).filter(a => ids.includes(a.id))
+    const expense = expenses[0]
+    if (!expense || expenses.length !== ids.length || advances.length !== ids.length) throw new AppError('核銷已送出，請重新整理確認結果，勿重複提交')
+    return { expense, expenses, advances }
   },
 
   async cancelEmployeeAdvance(
@@ -6999,45 +5357,26 @@ export const supabaseRepos = {
     input: { id: string; note?: string | null },
   ): Promise<EmployeeAdvance> {
     const id = requireUuid(input.id, '代墊')
-    const current = (await this.listEmployeeAdvances(actor)).find((a) => a.id === id)
+    const current = (await this.listEmployeeAdvances(actor)).find(a => a.id === id)
     if (!current) throw new AppError('找不到代墊')
     assertCanCancelAdvance({ actorRole: permissionRoleOf(actor), status: current.status })
-
-    if (current.status === 'settled' && current.expenseReportId) {
-      const linked = (await this.listExpenseReports(actor)).find(
-        (e) => e.id === current.expenseReportId,
-      )
-      if (linked && linked.status !== 'cancelled') {
-        await this.cancelExpenseReport(actor, {
-          id: linked.id,
-          note: input.note?.trim() || '取消代墊核銷連帶取消支出',
-        })
-      }
-    }
-
-    const { data, error } = await sb()
-      .from('employee_advances')
-      .update({
-        status: 'cancelled',
-        note:
-          input.note?.trim() ||
-          current.note ||
-          (current.status === 'settled' ? '管理員取消已核銷代墊' : '管理員取消代墊'),
-      })
-      .eq('id', id)
-      .select(
-        'id, organization_id, employee_id, employee_name, site_id, site_name, location_text, item, amount, note, receipt_photo_path, status, reported_at, settled_at, settled_by, expense_report_id',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法取消代墊'))
-    const row = mapEmployeeAdvance(data)
-    await this.appendAuditLog(actor, {
-      action: 'advance.cancel',
-      targetType: 'employee_advance',
-      targetId: row.id,
-      before: current,
-      after: row,
+    const linked = current.expenseReportId
+      ? (await this.listExpenseReports(actor)).find(e => e.id === current.expenseReportId)
+      : undefined
+    const { error } = await sb().rpc('cancel_employee_advance_atomic', {
+      p_id: id, p_note: input.note?.trim() || null,
     })
+    if (error) throw new AppError(toUserMessage(error, '無法取消代墊'))
+    const row = (await this.listEmployeeAdvances(actor)).find(a => a.id === id)
+    if (!row || row.status !== 'cancelled') throw new AppError('取消已送出，請重新整理確認')
+    if (linked && linked.status !== 'cancelled' && current.status === 'settled') {
+      void safeNotify({
+        recipientIds: [linked.reportedBy], eventType: 'expense.cancelled',
+        title: `支出已取消（作廢）：${linked.item}`,
+        detail: `NT$${linked.amount.toLocaleString()} · ${linked.siteName} · 取消代墊核銷`,
+        href: '/expenses', asTodo: false,
+      })
+    }
     return row
   },
 
@@ -7063,8 +5402,10 @@ export const supabaseRepos = {
       misc?: boolean
       quotationId?: string | null
       receivedOn?: string | null
+      assertConnected?: () => void
     },
   ): Promise<CashReceiptReport> {
+    input.assertConnected?.()
     let target: {
       siteId: string | null
       siteName: string | null
@@ -7103,6 +5444,7 @@ export const supabaseRepos = {
       (input.receivedOn && /^\d{4}-\d{2}-\d{2}$/.test(input.receivedOn)
         ? input.receivedOn
         : null) || taipeiDateString()
+    input.assertConnected?.()
     const { data, error } = await sb()
       .from('cash_receipt_reports')
       .insert({
@@ -7123,12 +5465,6 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法建立收款'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action: 'receipt.create',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      after: row,
-    })
     return row
   },
 
@@ -7141,57 +5477,15 @@ export const supabaseRepos = {
     },
   ): Promise<CashReceiptReport> {
     const id = requireUuid(input.id, '收款')
-    // Boss needs all site rows to compute sequence (not only own reports).
-    const { data: siteRows, error: listErr } = await sb()
-      .from('cash_receipt_reports')
-      .select(CASH_RECEIPT_SELECT)
-      .order('reported_at', { ascending: false })
-    if (listErr) throw new AppError(toUserMessage(listErr, '無法載入收款'))
-    const all = (siteRows ?? []).map((row) => mapCashReceiptRow(row))
-    const current = all.find((e) => e.id === id)
-    if (!current) throw new AppError('找不到收款回報')
-    assertBossFinalize({
-      actorRole: permissionRoleOf(actor),
-      actorId: actor.id,
-      reporterId: current.reportedBy,
+    if (!isBossLike(actor)) throw new AppError('僅管理員可確認收款')
+    const { data, error } = await sb().rpc('review_cash_receipt_atomic', {
+      p_id: id,
+      p_decision: input.decision,
+      p_note: input.note?.trim() || null,
     })
-    assertCanConfirmReceipt(current.status)
-    const status =
-      input.decision === 'confirm'
-        ? 'confirmed'
-        : input.decision === 'return'
-          ? 'returned'
-          : 'cancelled'
-    const siteSequenceNo =
-      status === 'confirmed' && current.siteId
-        ? nextSiteReceiptSequence(all, current.siteId)
-        : current.siteSequenceNo ?? null
-    const { data, error } = await sb()
-      .from('cash_receipt_reports')
-      .update({
-        status,
-        site_sequence_no: siteSequenceNo,
-        confirmed_by: actor.id,
-        confirmed_at: new Date().toISOString(),
-        confirm_note: input.note?.trim() || null,
-      })
-      .eq('id', id)
-      .select(CASH_RECEIPT_SELECT)
-      .single()
     if (error) throw new AppError(toUserMessage(error, '無法確認收款'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action:
-        input.decision === 'confirm'
-          ? 'receipt.confirm'
-          : input.decision === 'return'
-            ? 'receipt.return'
-            : 'receipt.cancel',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
+    const current = row
     if (input.decision === 'return' || input.decision === 'cancel') {
       const reason = input.note?.trim() || ''
       void safeNotify({
@@ -7232,17 +5526,11 @@ export const supabaseRepos = {
       .from('cash_receipt_reports')
       .update({ quotation_id: quotationId })
       .eq('id', id)
+      .eq('status', current.status)
       .select(CASH_RECEIPT_SELECT)
       .single()
     if (error) throw new AppError(toUserMessage(error, '無法關聯報價'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action: 'receipt.link_quote',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     return row
   },
 
@@ -7258,26 +5546,11 @@ export const supabaseRepos = {
     const note =
       input.note?.trim() ||
       (current.status === 'confirmed' ? '管理員刪除已確認收款' : '管理員刪除收款')
-    const { data, error } = await sb()
-      .from('cash_receipt_reports')
-      .update({
-        status: 'cancelled',
-        confirmed_by: actor.id,
-        confirmed_at: new Date().toISOString(),
-        confirm_note: note,
-      })
-      .eq('id', id)
-      .select(CASH_RECEIPT_SELECT)
-      .single()
+    const { data, error } = await sb().rpc('review_cash_receipt_atomic', {
+      p_id: id, p_decision: 'cancel', p_note: note,
+    })
     if (error) throw new AppError(toUserMessage(error, '無法刪除收款'))
     const row = mapCashReceiptRow(data)
-    await this.appendAuditLog(actor, {
-      action: 'receipt.cancel',
-      targetType: 'cash_receipt',
-      targetId: row.id,
-      before: current,
-      after: row,
-    })
     void safeNotify({
       recipientIds: [current.reportedBy],
       eventType: 'receipt.cancelled',
@@ -7305,883 +5578,10 @@ export const supabaseRepos = {
       .from('cash_receipt_reports')
       .delete()
       .eq('id', id)
+      .eq('status', 'cancelled')
+      .select('id')
+      .single()
     if (error) throw new AppError(toUserMessage(error, '無法永久刪除收款'))
-    await this.appendAuditLog(actor, {
-      action: 'receipt.cancel',
-      targetType: 'cash_receipt',
-      targetId: id,
-      before: current,
-      after: { purged: true },
-      message: '永久刪除已作廢收款',
-    })
-  },
-
-  async listSuppliers(): Promise<Supplier[]> {
-    const { data, error } = await sb()
-      .from('suppliers')
-      .select(
-        'id, organization_id, name, credit_limit, payment_terms_days, notes, created_at, updated_at',
-      )
-      .order('name', { ascending: true })
-    if (error) throw new AppError(toUserMessage(error, '無法載入供應商'))
-    return (data ?? []).map((row) => ({
-      id: String(row.id),
-      organizationId: String(row.organization_id),
-      name: String(row.name),
-      creditLimit:
-        row.credit_limit == null ? null : Number(row.credit_limit),
-      paymentTermsDays: Number(row.payment_terms_days),
-      notes: (row.notes as string | null) ?? null,
-      createdAt: String(row.created_at),
-      updatedAt: String(row.updated_at),
-    }))
-  },
-
-  async createSupplier(
-    actor: AppUser,
-    input: {
-      name: string
-      creditLimit?: number | null
-      paymentTermsDays?: number
-      notes?: string | null
-    },
-  ): Promise<Supplier> {
-    void actor
-    const { data, error } = await sb()
-      .from('suppliers')
-      .insert({
-        name: assertSupplierName(input.name),
-        credit_limit:
-          input.creditLimit == null || Number(input.creditLimit) <= 0
-            ? null
-            : roundMoney(Number(input.creditLimit)),
-        payment_terms_days: Math.max(0, Number(input.paymentTermsDays) || 30),
-        notes: input.notes?.trim() || null,
-      })
-      .select(
-        'id, organization_id, name, credit_limit, payment_terms_days, notes, created_at, updated_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立供應商'))
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      name: String(data.name),
-      creditLimit: data.credit_limit == null ? null : Number(data.credit_limit),
-      paymentTermsDays: Number(data.payment_terms_days),
-      notes: (data.notes as string | null) ?? null,
-      createdAt: String(data.created_at),
-      updatedAt: String(data.updated_at),
-    }
-  },
-
-  async linkPurchaseSupplier(
-    actor: AppUser,
-    input: { purchaseId: string; supplierId: string },
-  ): Promise<PurchaseRecord> {
-    const purchaseId = requireUuid(input.purchaseId, '採購')
-    const supplierId = requireUuid(input.supplierId, '供應商')
-    const suppliers = await this.listSuppliers()
-    const supplier = suppliers.find((s) => s.id === supplierId)
-    if (!supplier) throw new AppError('找不到供應商')
-    const purchases = await this.listPurchases(actor)
-    const purchase = purchases.find((p) => p.id === purchaseId)
-    if (!purchase) throw new AppError('找不到採購')
-    const related = purchases.filter((p) => p.supplierId === supplierId)
-    const exposure = sumSupplierExposure(related)
-    const nextAmount =
-      purchase.supplierId === supplierId ? 0 : purchase.finalPayable
-    assertWithinCreditLimit({
-      creditLimit: supplier.creditLimit,
-      exposure: exposure.exposure,
-      nextAmount,
-    })
-    const { data, error } = await sb()
-      .from('purchases')
-      .update({ supplier_id: supplierId })
-      .eq('id', purchaseId)
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法關聯供應商'))
-    return mapPurchase(data as Record<string, unknown>)
-  },
-
-  async markPurchasePaid(
-    actor: AppUser,
-    purchaseId: string,
-  ): Promise<PurchaseRecord> {
-    const pid = requireUuid(purchaseId, '採購')
-    const purchase = (await this.listPurchases(actor)).find((p) => p.id === pid)
-    if (!purchase) throw new AppError('找不到採購')
-    if (!purchase.inboundAt) throw new AppError('僅已收貨應付可標記付款')
-    if (purchase.paidAt) throw new AppError('此採購已標記付款')
-    const { data, error } = await sb()
-      .from('purchases')
-      .update({ paid_at: new Date().toISOString() })
-      .eq('id', pid)
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法標記付款'))
-    return mapPurchase(data as Record<string, unknown>)
-  },
-
-  async listPettyCashAccounts(): Promise<PettyCashAccount[]> {
-    const { data, error } = await sb()
-      .from('petty_cash_accounts')
-      .select(
-        'id, organization_id, custodian_user_id, label, balance, updated_at',
-      )
-      .order('label', { ascending: true })
-    if (error) throw new AppError(toUserMessage(error, '無法載入零用金帳戶'))
-    return (data ?? []).map((row) => ({
-      id: String(row.id),
-      organizationId: String(row.organization_id),
-      custodianUserId: String(row.custodian_user_id),
-      label: String(row.label),
-      balance: Number(row.balance),
-      updatedAt: String(row.updated_at),
-    }))
-  },
-
-  async listPettyCashRequests(): Promise<PettyCashTopUpRequest[]> {
-    const { data, error } = await sb()
-      .from('petty_cash_top_up_requests')
-      .select(
-        'id, organization_id, account_id, amount, reason, status, requested_by, requested_at, approved_by, approved_at, rejected_reason, disbursement_id',
-      )
-      .order('requested_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入補充申請'))
-    return (data ?? []).map((row) => ({
-      id: String(row.id),
-      organizationId: String(row.organization_id),
-      accountId: String(row.account_id),
-      amount: Number(row.amount),
-      reason: String(row.reason),
-      status: row.status as PettyCashTopUpRequest['status'],
-      requestedBy: String(row.requested_by),
-      requestedAt: String(row.requested_at),
-      approvedBy: (row.approved_by as string | null) ?? null,
-      approvedAt: (row.approved_at as string | null) ?? null,
-      rejectedReason: (row.rejected_reason as string | null) ?? null,
-      disbursementId: (row.disbursement_id as string | null) ?? null,
-    }))
-  },
-
-  async listPettyCashLedger(accountId?: string): Promise<PettyCashLedgerEntry[]> {
-    let q = sb()
-      .from('petty_cash_ledger_entries')
-      .select(
-        'id, organization_id, account_id, entry_type, amount, balance_after, source_type, source_id, note, posted_at, created_by',
-      )
-    if (accountId) q = q.eq('account_id', requireUuid(accountId, '帳戶'))
-    const { data, error } = await q.order('posted_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入零用金流水'))
-    return (data ?? []).map((row) => ({
-      id: String(row.id),
-      organizationId: String(row.organization_id),
-      accountId: String(row.account_id),
-      entryType: row.entry_type as PettyCashLedgerEntry['entryType'],
-      amount: Number(row.amount),
-      balanceAfter: Number(row.balance_after),
-      sourceType: row.source_type as PettyCashLedgerEntry['sourceType'],
-      sourceId: String(row.source_id),
-      note: (row.note as string | null) ?? null,
-      postedAt: String(row.posted_at),
-      createdBy: String(row.created_by ?? ''),
-    }))
-  },
-
-  async requestPettyCashTopUp(
-    actor: AppUser,
-    input: { accountId: string; amount: number; reason: string },
-  ): Promise<PettyCashTopUpRequest> {
-    assertCanRequest(actor.role)
-    const amount = assertTopUpAmount(input.amount)
-    const reason = input.reason.trim()
-    if (!reason) throw new AppError('請填寫補充原因')
-    const { data, error } = await sb()
-      .from('petty_cash_top_up_requests')
-      .insert({
-        account_id: requireUuid(input.accountId, '帳戶'),
-        amount,
-        reason,
-        status: 'pending_approval',
-        requested_by: actor.id,
-      })
-      .select(
-        'id, organization_id, account_id, amount, reason, status, requested_by, requested_at, approved_by, approved_at, rejected_reason, disbursement_id',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法送出申請'))
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      accountId: String(data.account_id),
-      amount: Number(data.amount),
-      reason: String(data.reason),
-      status: data.status as PettyCashTopUpRequest['status'],
-      requestedBy: String(data.requested_by),
-      requestedAt: String(data.requested_at),
-      approvedBy: (data.approved_by as string | null) ?? null,
-      approvedAt: (data.approved_at as string | null) ?? null,
-      rejectedReason: (data.rejected_reason as string | null) ?? null,
-      disbursementId: (data.disbursement_id as string | null) ?? null,
-    }
-  },
-
-  async approvePettyCashTopUp(
-    actor: AppUser,
-    requestId: string,
-  ): Promise<PettyCashTopUpRequest> {
-    assertCanApprove(permissionRoleOf(actor))
-    const rid = requireUuid(requestId, '申請')
-    const requests = await this.listPettyCashRequests()
-    const current = requests.find((r) => r.id === rid)
-    if (!current) throw new AppError('找不到申請')
-    assertRequestApprovable(current.status)
-    const accounts = await this.listPettyCashAccounts()
-    const account = accounts.find((a) => a.id === current.accountId)
-    if (!account) throw new AppError('找不到零用金帳戶')
-    const balanceBefore = account.balance
-    const { data, error } = await sb()
-      .from('petty_cash_top_up_requests')
-      .update({
-        status: 'approved',
-        approved_by: actor.id,
-        approved_at: new Date().toISOString(),
-      })
-      .eq('id', rid)
-      .select(
-        'id, organization_id, account_id, amount, reason, status, requested_by, requested_at, approved_by, approved_at, rejected_reason, disbursement_id',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法核准'))
-    const afterAccounts = await this.listPettyCashAccounts()
-    const after = afterAccounts.find((a) => a.id === current.accountId)
-    assertApproveDoesNotCreditBalance({
-      balanceBefore,
-      balanceAfterApprove: after?.balance ?? balanceBefore,
-    })
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      accountId: String(data.account_id),
-      amount: Number(data.amount),
-      reason: String(data.reason),
-      status: data.status as PettyCashTopUpRequest['status'],
-      requestedBy: String(data.requested_by),
-      requestedAt: String(data.requested_at),
-      approvedBy: (data.approved_by as string | null) ?? null,
-      approvedAt: (data.approved_at as string | null) ?? null,
-      rejectedReason: (data.rejected_reason as string | null) ?? null,
-      disbursementId: (data.disbursement_id as string | null) ?? null,
-    }
-  },
-
-  async rejectPettyCashTopUp(
-    actor: AppUser,
-    input: { requestId: string; reason: string },
-  ): Promise<PettyCashTopUpRequest> {
-    assertCanApprove(permissionRoleOf(actor))
-    const rid = requireUuid(input.requestId, '申請')
-    const current = (await this.listPettyCashRequests()).find((r) => r.id === rid)
-    if (!current) throw new AppError('找不到申請')
-    assertRequestApprovable(current.status)
-    const { data, error } = await sb()
-      .from('petty_cash_top_up_requests')
-      .update({
-        status: 'rejected',
-        approved_by: actor.id,
-        approved_at: new Date().toISOString(),
-        rejected_reason: input.reason.trim() || '駁回',
-      })
-      .eq('id', rid)
-      .select(
-        'id, organization_id, account_id, amount, reason, status, requested_by, requested_at, approved_by, approved_at, rejected_reason, disbursement_id',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法駁回'))
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      accountId: String(data.account_id),
-      amount: Number(data.amount),
-      reason: String(data.reason),
-      status: data.status as PettyCashTopUpRequest['status'],
-      requestedBy: String(data.requested_by),
-      requestedAt: String(data.requested_at),
-      approvedBy: (data.approved_by as string | null) ?? null,
-      approvedAt: (data.approved_at as string | null) ?? null,
-      rejectedReason: (data.rejected_reason as string | null) ?? null,
-      disbursementId: (data.disbursement_id as string | null) ?? null,
-    }
-  },
-
-  async disbursePettyCashTopUp(
-    actor: AppUser,
-    input: { requestId: string; note?: string | null },
-  ): Promise<PettyCashDisbursement> {
-    assertCanDisburse(permissionRoleOf(actor))
-    const rid = requireUuid(input.requestId, '申請')
-    const request = (await this.listPettyCashRequests()).find((r) => r.id === rid)
-    if (!request) throw new AppError('找不到申請')
-    assertRequestDisbursable(request.status)
-    const accounts = await this.listPettyCashAccounts()
-    const account = accounts.find((a) => a.id === request.accountId)
-    if (!account) throw new AppError('找不到零用金帳戶')
-    const nextBalance = applyDisbursementCredit({
-      balance: account.balance,
-      amount: request.amount,
-    })
-    const { data: disbursement, error: dError } = await sb()
-      .from('petty_cash_disbursements')
-      .insert({
-        request_id: rid,
-        account_id: requireUuid(account.id, '帳戶'),
-        amount: request.amount,
-        disbursed_by: actor.id,
-        note: input.note?.trim() || null,
-      })
-      .select(
-        'id, organization_id, request_id, account_id, amount, disbursed_by, disbursed_at, note',
-      )
-      .single()
-    if (dError) throw new AppError(toUserMessage(dError, '無法撥款'))
-    const { error: balError } = await sb()
-      .from('petty_cash_accounts')
-      .update({
-        balance: nextBalance,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', account.id)
-    if (balError) throw new AppError(toUserMessage(balError, '無法更新餘額'))
-    const { error: reqError } = await sb()
-      .from('petty_cash_top_up_requests')
-      .update({
-        status: 'disbursed',
-        disbursement_id: disbursement.id,
-      })
-      .eq('id', rid)
-    if (reqError) throw new AppError(toUserMessage(reqError, '無法更新申請狀態'))
-    const { error: ledError } = await sb().from('petty_cash_ledger_entries').insert({
-      account_id: account.id,
-      entry_type: 'top_up',
-      amount: request.amount,
-      balance_after: nextBalance,
-      source_type: 'disbursement',
-      source_id: disbursement.id,
-      note: input.note?.trim() || `補充申請 ${rid}`,
-      created_by: actor.id,
-    })
-    if (ledError) throw new AppError(toUserMessage(ledError, '無法寫入流水'))
-    return {
-      id: String(disbursement.id),
-      organizationId: String(disbursement.organization_id),
-      requestId: String(disbursement.request_id),
-      accountId: String(disbursement.account_id),
-      amount: Number(disbursement.amount),
-      disbursedBy: String(disbursement.disbursed_by),
-      disbursedAt: String(disbursement.disbursed_at),
-      note: (disbursement.note as string | null) ?? null,
-    }
-  },
-
-  async createMaterial(
-    actor: AppUser,
-    input: {
-      name: string
-      unit: string
-      sku?: string
-      trackingMode?: MaterialStock['trackingMode']
-    },
-  ): Promise<MaterialStock> {
-    assertPermission(permissionRoleOf(actor), PERMISSIONS.INVENTORY_INBOUND, {
-      financeAuthorized: actor.financeAuthorized,
-    })
-    const name = input.name.trim()
-    const unit = input.unit.trim() || '式'
-    if (!name) throw new AppError('請填寫材料名稱')
-    const existing = await this.listMaterials(actor)
-    const sku = assertSkuUniqueInOrg({
-      sku: input.sku || name.slice(0, 12),
-      existingSkus: existing.map((m) => m.sku || '').filter(Boolean),
-    })
-    const trackingMode = input.trackingMode || 'quantity'
-    const { data, error } = await sb()
-      .from('materials')
-      .insert({
-        organization_id: actor.organizationId,
-        name,
-        unit,
-        qty: 0,
-        unit_cost: 0,
-        sku,
-        tracking_mode: trackingMode,
-        base_unit_code: unit,
-      })
-      .select(
-        'id, organization_id, name, unit, qty, unit_cost, sku, tracking_mode, base_unit_code, updated_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立材料'))
-    await sb().from('material_units').insert({
-      material_id: data.id,
-      code: unit,
-      label: unit,
-      factor_to_base: 1,
-      is_base: true,
-    })
-    return {
-      id: String(data.id),
-      organizationId: String(data.organization_id),
-      name: String(data.name),
-      unit: String(data.unit),
-      qty: Number(data.qty),
-      unitCost: Number(data.unit_cost),
-      sku: data.sku ? String(data.sku) : sku,
-      trackingMode:
-        (data.tracking_mode as MaterialStock['trackingMode']) || trackingMode,
-      baseUnitCode: data.base_unit_code
-        ? String(data.base_unit_code)
-        : unit,
-      reservedQty: 0,
-      availableQty: 0,
-      updatedAt: String(data.updated_at),
-    }
-  },
-
-  async purchaseInbound(
-    actor: AppUser,
-    input: {
-      purchaseId: string
-      materialId: string
-      qty: number
-      unitCost?: number
-    },
-  ): Promise<PurchaseRecord> {
-    const pid = requireUuid(input.purchaseId, '採購')
-    const { data: current, error: loadError } = await sb()
-      .from('purchases')
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .eq('id', pid)
-      .maybeSingle()
-    if (loadError) throw new AppError(toUserMessage(loadError, '無法讀取採購'))
-    if (!current) throw new AppError('找不到採購')
-    assertSameOrganization(actor.organizationId, String(current.organization_id))
-    if (!['approved', 'purchased'].includes(String(current.status))) {
-      throw new AppError('僅已核准／已採購單可入庫')
-    }
-    if (current.inbound_at) throw new AppError('此採購已入庫，不可重複入庫')
-
-    const qty = input.qty
-    if (qty <= 0) throw new AppError('入庫數量必須大於 0')
-    const unitCost =
-      input.unitCost != null && input.unitCost >= 0
-        ? input.unitCost
-        : Number(current.goods_amount) / qty
-
-    await this.inboundMaterial(actor, {
-      materialId: input.materialId,
-      qty,
-      unitCost,
-    })
-
-    const { data, error } = await sb()
-      .from('purchases')
-      .update({
-        status: 'purchased',
-        inbound_material_id: requireUuid(input.materialId, '材料'),
-        inbound_qty: qty,
-        inbound_at: new Date().toISOString(),
-      })
-      .eq('id', pid)
-      .select(
-        'id, organization_id, user_id, site_id, supplier_id, mode, status, title, goods_amount, discount, tax, shipping, other_buyer_fees, final_payable, created_at, business_date, approved_by, approved_at, rejected_reason, inbound_material_id, inbound_qty, inbound_at, paid_at',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '入庫標記失敗'))
-    return mapPurchase(data)
-  },
-
-  async createRepairCase(
-    actor: AppUser,
-    input: {
-      problemDescription: string
-      customerName?: string | null
-      customerId?: string | null
-      siteId?: string | null
-      /** @deprecated use problemDescription */
-      title?: string
-    },
-  ): Promise<RepairCase> {
-    const problemDescription = assertProblemDescription(
-      input.problemDescription || input.title || '',
-    )
-    const caseNumber = `RC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`
-    const { data, error } = await sb()
-      .from('repair_cases')
-      .insert({
-        organization_id: actor.organizationId,
-        case_number: caseNumber,
-        problem_description: problemDescription,
-        title: problemDescription,
-        status: 'pending_schedule',
-        customer_name: input.customerName?.trim() || null,
-        customer_id: optionalUuid(input.customerId, '客戶'),
-        site_id: optionalUuid(input.siteId, '工地'),
-        created_by: actor.id,
-        updated_at: new Date().toISOString(),
-      })
-      .select(
-        'id, organization_id, case_number, problem_description, title, status, site_id, customer_id, customer_name, created_at, updated_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立維修案件'))
-    return mapRepairCaseRow(data as Record<string, unknown>)
-  },
-
-  async listRepairAssignments(
-    repairCaseId: string,
-  ): Promise<RepairAssignment[]> {
-    const rid = requireUuid(repairCaseId, '維修案件')
-    const { data, error } = await sb()
-      .from('repair_assignments')
-      .select(
-        'id, organization_id, repair_case_id, assignee_user_id, assignee_name, note, assigned_at, created_by',
-      )
-      .eq('repair_case_id', rid)
-      .order('assigned_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入派工'))
-    return (data ?? []).map((row) =>
-      mapRepairAssignmentRow(row as Record<string, unknown>),
-    )
-  },
-
-  async assignRepair(
-    actor: AppUser,
-    input: {
-      repairCaseId: string
-      assigneeUserId: string
-      assigneeName: string
-      note?: string | null
-    },
-  ): Promise<RepairAssignment> {
-    const rid = requireUuid(input.repairCaseId, '維修案件')
-    const cases = await this.listRepairCases()
-    const repair = cases.find((c) => c.id === rid)
-    if (!repair) throw new AppError('找不到維修案件')
-    const { data, error } = await sb()
-      .from('repair_assignments')
-      .insert({
-        repair_case_id: rid,
-        assignee_user_id: requireUuid(input.assigneeUserId, '指派人員'),
-        assignee_name: input.assigneeName.trim() || '未命名',
-        note: input.note?.trim() || null,
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, repair_case_id, assignee_user_id, assignee_name, note, assigned_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法派工'))
-    const next = nextRepairStatusAfterDispatch(repair.status)
-    if (next !== repair.status) {
-      await sb()
-        .from('repair_cases')
-        .update({ status: next, updated_at: new Date().toISOString() })
-        .eq('id', rid)
-    }
-    return mapRepairAssignmentRow(data as Record<string, unknown>)
-  },
-
-  async listRepairVisits(repairCaseId: string): Promise<RepairVisit[]> {
-    const rid = requireUuid(repairCaseId, '維修案件')
-    const { data, error } = await sb()
-      .from('repair_visits')
-      .select(
-        'id, organization_id, repair_case_id, visitor_user_id, visitor_name, note, visited_at, created_by, attendance_created',
-      )
-      .eq('repair_case_id', rid)
-      .order('visited_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入到場紀錄'))
-    return (data ?? []).map((row) =>
-      mapRepairVisitRow(row as Record<string, unknown>),
-    )
-  },
-
-  async recordRepairVisit(
-    actor: AppUser,
-    input: {
-      repairCaseId: string
-      note?: string | null
-      visitedAt?: string
-    },
-  ): Promise<RepairVisit> {
-    if (visitCreatesAttendance()) {
-      throw new AppError('內部錯誤：到場不得建立出勤')
-    }
-    const rid = requireUuid(input.repairCaseId, '維修案件')
-    const cases = await this.listRepairCases()
-    const repair = cases.find((c) => c.id === rid)
-    if (!repair) throw new AppError('找不到維修案件')
-    const { data, error } = await sb()
-      .from('repair_visits')
-      .insert({
-        repair_case_id: rid,
-        visitor_user_id: actor.id,
-        visitor_name: actor.name,
-        note: input.note?.trim() || null,
-        visited_at: input.visitedAt || new Date().toISOString(),
-        created_by: actor.id,
-        attendance_created: false,
-      })
-      .select(
-        'id, organization_id, repair_case_id, visitor_user_id, visitor_name, note, visited_at, created_by, attendance_created',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法記錄到場'))
-    const next = nextRepairStatusAfterVisit(repair.status)
-    if (next !== repair.status) {
-      await sb()
-        .from('repair_cases')
-        .update({ status: next, updated_at: new Date().toISOString() })
-        .eq('id', rid)
-    }
-    return mapRepairVisitRow(data as Record<string, unknown>)
-  },
-
-  async setRepairCaseStatus(
-    actor: AppUser,
-    repairCaseId: string,
-    status: RepairCaseStatus,
-  ): Promise<void> {
-    const rid = requireUuid(repairCaseId, '維修案件')
-    const { error } = await sb()
-      .from('repair_cases')
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq('id', rid)
-    if (error) throw new AppError(toUserMessage(error, '無法更新維修狀態'))
-    void actor
-  },
-
-  async listWarranties(): Promise<Warranty[]> {
-    const { data, error } = await sb()
-      .from('warranties')
-      .select(
-        'id, organization_id, title, site_id, repair_case_id, starts_on, ends_on, scope_notes, exclusion_notes, created_at, created_by',
-      )
-      .order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入保固'))
-    return (data ?? []).map((row) =>
-      mapWarrantyRow(row as Record<string, unknown>),
-    )
-  },
-
-  async createWarranty(
-    actor: AppUser,
-    input: {
-      title: string
-      siteId?: string | null
-      repairCaseId?: string | null
-      startsOn?: string | null
-      endsOn?: string | null
-      scopeNotes?: string | null
-      exclusionNotes?: string | null
-    },
-  ): Promise<Warranty> {
-    const title = input.title.trim()
-    if (!title) throw new AppError('保固標題為必填')
-    const { data, error } = await sb()
-      .from('warranties')
-      .insert({
-        title,
-        site_id: optionalUuid(input.siteId, '工地'),
-        repair_case_id: optionalUuid(input.repairCaseId, '維修案件'),
-        starts_on: input.startsOn || null,
-        ends_on: input.endsOn || null,
-        scope_notes: input.scopeNotes?.trim() || null,
-        exclusion_notes: input.exclusionNotes?.trim() || null,
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, title, site_id, repair_case_id, starts_on, ends_on, scope_notes, exclusion_notes, created_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立保固'))
-    return mapWarrantyRow(data as Record<string, unknown>)
-  },
-
-  async listWarrantyAssessments(
-    repairCaseId: string,
-  ): Promise<WarrantyAssessment[]> {
-    const rid = requireUuid(repairCaseId, '維修案件')
-    const { data, error } = await sb()
-      .from('warranty_assessments')
-      .select(
-        'id, organization_id, repair_case_id, warranty_id, classification, rationale, assessed_at, assessed_by, assessed_by_name',
-      )
-      .eq('repair_case_id', rid)
-      .order('assessed_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入保固判定'))
-    return (data ?? []).map((row) =>
-      mapWarrantyAssessmentRow(row as Record<string, unknown>),
-    )
-  },
-
-  async createWarrantyAssessment(
-    actor: AppUser,
-    input: {
-      repairCaseId: string
-      warrantyId?: string | null
-      classification: WarrantyAssessmentClassification
-      rationale: string
-    },
-  ): Promise<WarrantyAssessment> {
-    const rid = requireUuid(input.repairCaseId, '維修案件')
-    const warranties = await this.listWarranties()
-    const warranty = input.warrantyId
-      ? warranties.find((w) => w.id === input.warrantyId)
-      : null
-    if (
-      isAutoFreeByWarrantyDates({
-        now: new Date().toISOString(),
-        warrantyStart: warranty?.startsOn,
-        warrantyEnd: warranty?.endsOn,
-      })
-    ) {
-      throw new AppError('不可依保固日期自動免費')
-    }
-    const rationale = assertWarrantyAssessmentRationale(input.rationale)
-    const { data, error } = await sb()
-      .from('warranty_assessments')
-      .insert({
-        repair_case_id: rid,
-        warranty_id: optionalUuid(input.warrantyId, '保固'),
-        classification: input.classification,
-        rationale,
-        assessed_by: actor.id,
-        assessed_by_name: actor.name,
-      })
-      .select(
-        'id, organization_id, repair_case_id, warranty_id, classification, rationale, assessed_at, assessed_by, assessed_by_name',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法登錄保固判定'))
-    return mapWarrantyAssessmentRow(data as Record<string, unknown>)
-  },
-
-  async listComplaints(): Promise<Complaint[]> {
-    const { data, error } = await sb()
-      .from('complaints')
-      .select(
-        'id, organization_id, subject, detail, status, site_id, repair_case_id, customer_name, created_at, updated_at, created_by',
-      )
-      .order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入客訴'))
-    return (data ?? []).map((row) =>
-      mapComplaintRow(row as Record<string, unknown>),
-    )
-  },
-
-  async createComplaint(
-    actor: AppUser,
-    input: {
-      subject: string
-      detail?: string | null
-      siteId?: string | null
-      repairCaseId?: string | null
-      customerName?: string | null
-    },
-  ): Promise<Complaint> {
-    const subject = assertComplaintSubject(input.subject)
-    const { data, error } = await sb()
-      .from('complaints')
-      .insert({
-        subject,
-        detail: input.detail?.trim() || null,
-        status: 'open',
-        site_id: optionalUuid(input.siteId, '工地'),
-        repair_case_id: optionalUuid(input.repairCaseId, '維修案件'),
-        customer_name: input.customerName?.trim() || null,
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, subject, detail, status, site_id, repair_case_id, customer_name, created_at, updated_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法建立客訴'))
-    return mapComplaintRow(data as Record<string, unknown>)
-  },
-
-  async setComplaintStatus(
-    actor: AppUser,
-    complaintId: string,
-    status: ComplaintStatus,
-  ): Promise<void> {
-    const cid = requireUuid(complaintId, '客訴')
-    const { error } = await sb()
-      .from('complaints')
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq('id', cid)
-    if (error) throw new AppError(toUserMessage(error, '無法更新客訴狀態'))
-    void actor
-  },
-
-  async listRelatedRepairCases(
-    repairCaseId: string,
-  ): Promise<RelatedRepairCase[]> {
-    const rid = requireUuid(repairCaseId, '維修案件')
-    const { data, error } = await sb()
-      .from('related_repair_cases')
-      .select(
-        'id, organization_id, from_repair_case_id, to_repair_case_id, note, created_at, created_by',
-      )
-      .or(`from_repair_case_id.eq.${rid},to_repair_case_id.eq.${rid}`)
-      .order('created_at', { ascending: false })
-    if (error) throw new AppError(toUserMessage(error, '無法載入關聯案件'))
-    return (data ?? []).map((row) =>
-      mapRelatedRepairCaseRow(row as Record<string, unknown>),
-    )
-  },
-
-  async linkRelatedRepairCases(
-    actor: AppUser,
-    input: {
-      fromRepairCaseId: string
-      toRepairCaseId: string
-      note?: string | null
-    },
-  ): Promise<RelatedRepairCase> {
-    const fromId = requireUuid(input.fromRepairCaseId, '來源維修')
-    const toId = requireUuid(input.toRepairCaseId, '目標維修')
-    assertDistinctRelatedCases(fromId, toId)
-    const policy = assertRelatedCasesAreAssociationOnly({
-      fromRepairCaseId: fromId,
-      toRepairCaseId: toId,
-    })
-    if (policy.mergesCases || policy.deletesCases) {
-      throw new AppError('禁止合併或刪除原始維修案件')
-    }
-    const { data, error } = await sb()
-      .from('related_repair_cases')
-      .insert({
-        from_repair_case_id: fromId,
-        to_repair_case_id: toId,
-        note: input.note?.trim() || null,
-        created_by: actor.id,
-      })
-      .select(
-        'id, organization_id, from_repair_case_id, to_repair_case_id, note, created_at, created_by',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '無法關聯維修案件'))
-    return mapRelatedRepairCaseRow(data as Record<string, unknown>)
   },
 
   async listSiteDefects(siteId: string): Promise<SiteDefect[]> {
@@ -8330,109 +5730,7 @@ export const supabaseRepos = {
    * Same client_operation_id + same hash → alreadyDone.
    * Same id + different hash → conflict.
    */
-  async claimSyncOperation(input: {
-    clientOperationId: string
-    operationType: string
-    requestHash: string
-    payload: Record<string, unknown>
-  }): Promise<{ alreadyDone: boolean; serverResourceId: string | null }> {
-    const me = await this.getCurrentUser()
-    if (!me) throw new AppError('尚未登入')
-    const clientOperationId = input.clientOperationId.trim()
-    if (!clientOperationId) throw new AppError('缺少操作識別碼')
 
-    const { data: existing, error: loadError } = await sb()
-      .from('sync_operations')
-      .select(
-        'id, client_operation_id, request_hash, status, server_resource_id',
-      )
-      .eq('user_id', me.id)
-      .eq('client_operation_id', clientOperationId)
-      .maybeSingle()
-    if (loadError) {
-      throw new AppError(toUserMessage(loadError, '無法讀取同步紀錄'))
-    }
-    if (existing) {
-      if (String(existing.request_hash) !== input.requestHash) {
-        throw new AppError('相同操作識別碼對應不同內容（IDEMPOTENCY_KEY_REUSED）')
-      }
-      // Only skip when a prior attempt already produced a server resource.
-      if (existing.server_resource_id) {
-        return {
-          alreadyDone: true,
-          serverResourceId: String(existing.server_resource_id),
-        }
-      }
-      await sb()
-        .from('sync_operations')
-        .update({
-          status: 'accepted',
-          error_message: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-      return { alreadyDone: false, serverResourceId: null }
-    }
-
-    const { error: insertError } = await sb().from('sync_operations').insert({
-      organization_id: me.organizationId,
-      user_id: me.id,
-      client_operation_id: clientOperationId,
-      operation_type: input.operationType,
-      request_hash: input.requestHash,
-      status: 'accepted',
-      payload: input.payload,
-    })
-    if (insertError) {
-      // Race: another tab inserted — re-read
-      if (String(insertError.code) === '23505') {
-        const { data: raced } = await sb()
-          .from('sync_operations')
-          .select('request_hash, server_resource_id')
-          .eq('user_id', me.id)
-          .eq('client_operation_id', clientOperationId)
-          .maybeSingle()
-        if (raced && String(raced.request_hash) !== input.requestHash) {
-          throw new AppError(
-            '相同操作識別碼對應不同內容（IDEMPOTENCY_KEY_REUSED）',
-          )
-        }
-        if (raced?.server_resource_id) {
-          return {
-            alreadyDone: true,
-            serverResourceId: String(raced.server_resource_id),
-          }
-        }
-        return { alreadyDone: false, serverResourceId: null }
-      }
-      throw new AppError(toUserMessage(insertError, '無法建立同步紀錄'))
-    }
-
-    return { alreadyDone: false, serverResourceId: null }
-  },
-
-  async completeSyncOperation(input: {
-    clientOperationId: string
-    serverResourceId: string | null
-    status: 'accepted' | 'conflict' | 'failed'
-    errorMessage?: string | null
-  }): Promise<void> {
-    const me = await this.getCurrentUser()
-    if (!me) return
-    const { error } = await sb()
-      .from('sync_operations')
-      .update({
-        status: input.status,
-        server_resource_id: input.serverResourceId,
-        error_message: input.errorMessage ?? null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', me.id)
-      .eq('client_operation_id', input.clientOperationId)
-    if (error) {
-      console.warn('[sync] completeSyncOperation failed', error.message)
-    }
-  },
   async listDailyLogs(siteId: string): Promise<DailyLog[]> {
     const sid = requireUuid(siteId, '工地')
     const { data, error } = await sb()

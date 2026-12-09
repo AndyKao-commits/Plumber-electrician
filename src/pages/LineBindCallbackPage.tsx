@@ -8,6 +8,8 @@ import {
   getLineLoginExchangeUrl,
 } from '@/lib/lineLogin'
 import { toUserMessage } from '@/lib/errors'
+import { isBrowserOnline } from '@/lib/connectivity'
+import { resolveSupabaseAnonKey } from '@/lib/supabaseConfig'
 
 export function LineBindCallbackPage() {
   const [params] = useSearchParams()
@@ -22,6 +24,7 @@ export function LineBindCallbackPage() {
 
     async function run() {
       try {
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後重新綁定')
         if (!isFormalMode) {
           throw new Error('本機示範模式不支援 LINE Login 綁定')
         }
@@ -40,10 +43,8 @@ export function LineBindCallbackPage() {
             throw new Error('授權狀態不符，請回個人中心重新按「用 LINE 綁定」')
           }
 
-          const anonKey =
-            (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ||
-            (import.meta.env.SUPABASE_ANON_KEY as string | undefined) ||
-            ''
+          const anonKey = resolveSupabaseAnonKey()
+          if (!anonKey) throw new Error('系統連線設定異常，無法完成 LINE 綁定')
 
           const exchangeRes = await fetch(getLineLoginExchangeUrl(), {
             method: 'POST',
@@ -83,6 +84,8 @@ export function LineBindCallbackPage() {
           return
         }
 
+        if (cancelled) return
+        if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後重新綁定')
         setStatus('正在寫入綁定…')
         await bindLineUserId(lineUserId)
         sessionStorage.removeItem(PENDING_LINE_USER_ID_KEY)

@@ -28,9 +28,6 @@ export function useOrgSpendSettings(user?: AppUser | null) {
   const updateMutation = useMutation({
     mutationFn: async (input: {
       reportReviewThresholdNtd: number
-      emergencySingleLimitNtd: number
-      emergencyDailyLimitNtd: number
-      dailyPurchaseLimitNtd: number
     }) => {
       if (!user) throw new Error('尚未登入')
       if (formal) return supabaseRepos.updateOrgSpendSettings(user, input)

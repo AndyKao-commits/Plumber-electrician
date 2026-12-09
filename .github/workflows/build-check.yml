@@ -20,7 +20,32 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Inventory online-only source entry points
+        run: node scripts/inventory-online-only.mjs
+      - name: Verify retired ERP routes and source pages
+        run: node scripts/verify-retired-erp.mjs
       - name: Install
         run: npm ci
+      - name: Install PDF verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+          pdftotext -v
+          pdftoppm -v
+      - name: Unit and regression tests
+        run: npm test
+        env:
+          QUOTE_PDF_ARTIFACT_DIR: ${{ github.workspace }}/test-artifacts/quote-pdf
+      - name: Upload synthetic PDF verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quote-pdf-verification
+          path: test-artifacts/quote-pdf/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Build
         run: npm run build
+
+      - name: Verify generated online-only service worker
+        run: node scripts/verify-online-only-sw.mjs

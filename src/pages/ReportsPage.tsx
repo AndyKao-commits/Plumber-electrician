@@ -1,5 +1,7 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { isBossLike } from '@/domain/roleGroups'
+import { toUserMessage } from '@/lib/errors'
 import { selectOpenSites } from '@/domain/siteStatus'
 import { useAttendance } from '@/hooks/useAttendance'
 import { usePhotos } from '@/hooks/usePhotos'
@@ -18,31 +20,58 @@ export function ReportsPage() {
   const [siteId, setSiteId] = useState(presetSite)
   const [body, setBody] = useState('')
   const [photoId, setPhotoId] = useState('')
-  const { reports, isLoading, error, createReport, isCreating, createError } = useReports(
+  const { reports, isLoading, error, createReport, isCreating, createError, deleteReport, isDeleting } = useReports(
     siteId || undefined,
   )
 
-  const pendingPhotos = useMemo(
-    () => photos.filter((p) => p.status === 'pending'),
-    [photos],
-  )
+  const deleting = useRef(false)
+  const [deleteError, setDeleteError] = useState('')
+  const [deleted, setDeleted] = useState<{ siteId: string; photoPreserved: boolean; photoCleanupPending: boolean } | null>(null)
+  const submitting = useRef(false)
 
-  const [queuedHint, setQueuedHint] = useState('')
+  async function onDelete(reportId: string, siteName?: string | null, withPhoto = false) {
+    if (!isBossLike(user) || deleting.current || submitting.current) return
+    deleting.current = true
+    setDeleteError('')
+    setDeleted(null)
+    try {
+      const result = await deleteReport({
+        reportId,
+        withPhoto,
+        confirm: hasPhoto => window.confirm(
+          `確定永久刪除「${siteName || '工地'}」的這筆施工回報？` +
+          (withPhoto ? '\n同時永久刪除這筆回報的專屬施工照片；共用或不符合條件的照片會拒絕整筆操作。' : hasPhoto ? '\n附加照片會保留在工地照片。' : '') +
+          '\n此操作無法復原。',
+        ),
+      })
+      if (result) setDeleted({ siteId: result.siteId, photoPreserved: result.photoPreserved, photoCleanupPending: result.photoCleanupPending })
+    } catch (e) {
+      setDeleteError(toUserMessage(e, '施工回報刪除未確認，請重新整理後核對'))
+    } finally {
+      deleting.current = false
+    }
+  }
+  const pendingPhotos = useMemo(
+    () => photos.filter((p) => p.status === 'pending' && (!p.siteId || p.siteId === siteId)),
+    [photos, siteId],
+  )
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
-    if (!siteId) return
-    const result = await createReport({
-      siteId,
-      body,
-      photoUploadId: photoId || null,
-    })
-    setBody('')
-    setPhotoId('')
-    if (result && 'queued' in result && result.queued) {
-      setQueuedHint('已加入離線佇列，恢復網路後自動同步')
-    } else {
-      setQueuedHint('')
+    if (!siteId || submitting.current || deleting.current) return
+    submitting.current = true
+    try {
+      await createReport({
+        siteId,
+        body,
+        photoUploadId: photoId || null,
+      })
+      setBody('')
+      setPhotoId('')
+    } catch {
+      // Mutation error is shown below; keep form values on failure.
+    } finally {
+      submitting.current = false
     }
   }
 
@@ -70,7 +99,11 @@ export function ReportsPage() {
             <select
               id="report-site"
               value={siteId}
-              onChange={(e) => setSiteId(e.target.value)}
+              onChange={(e) => {
+                setSiteId(e.target.value)
+                setPhotoId('')
+              }}
+              disabled={isCreating}
               required
             >
               <option value="">選擇工地…</option>
@@ -96,6 +129,7 @@ export function ReportsPage() {
             <select
               id="report-photo"
               value={photoId}
+              disabled={isCreating}
               onChange={(e) => setPhotoId(e.target.value)}
             >
               <option value="">不附照片</option>
@@ -112,12 +146,7 @@ export function ReportsPage() {
           {createError ? (
             <p style={{ color: 'var(--danger)', margin: 0 }}>{createError.message}</p>
           ) : null}
-          {queuedHint ? (
-            <p className="muted" style={{ margin: 0 }}>
-              {queuedHint}
-            </p>
-          ) : null}
-          <button className="btn btn-steel" type="submit" disabled={isCreating || !siteId}>
+          <button className="btn btn-steel" type="submit" disabled={isCreating || isDeleting || !siteId}>
             {isCreating ? '送出中…' : '送出回報'}
           </button>
         </form>
@@ -125,6 +154,16 @@ export function ReportsPage() {
 
       <section className="stack">
         <strong>最近回報</strong>
+        {deleteError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{deleteError}</p> : null}
+        {deleted ? (
+          <div role="status" className="panel stack">
+            <strong>施工回報已刪除</strong>
+            {deleted.photoCleanupPending ? <p role="alert">回報已刪除，照片清除尚未確認；請至工地照片人工核對，不會自動補送。</p> : null}
+            {deleted.photoPreserved ? (
+              <Link to={`/photos?siteId=${encodeURIComponent(deleted.siteId)}`}>查看工地照片並確認是否需要清除</Link>
+            ) : null}
+          </div>
+        ) : null}
         {isLoading ? <div className="empty">載入中…</div> : null}
         {error ? (
           <div className="empty" style={{ color: 'var(--danger)' }}>
@@ -149,6 +188,20 @@ export function ReportsPage() {
               <Link to={`/sites/${report.siteId}`}>看工地</Link>
             </p>
             {report.body ? <p style={{ margin: 0 }}>{report.body}</p> : null}
+            {isBossLike(user) ? (
+              <div className="stack">
+                <button type="button" className="btn btn-danger" disabled={isDeleting || isCreating}
+                  onClick={() => void onDelete(report.id, report.siteName)}>
+                  {isDeleting ? '處理中…' : '刪除回報'}
+                </button>
+                {report.photoUploadId ? (
+                  <button type="button" className="btn btn-danger" disabled={isDeleting || isCreating}
+                    onClick={() => void onDelete(report.id, report.siteName, true)}>
+                    刪除回報及專屬照片
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {report.photoPreviewUrl ? (
               <img
                 src={report.photoPreviewUrl}

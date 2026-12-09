@@ -50,7 +50,7 @@ export const ROLE_GROUP_TEMPLATE_LABELS: Record<RoleGroupTemplate, string> = {
   owner: '管理員（全部權限）',
   admin: '主管（營運核准，不含敏感財務）',
   member: '師傅（現場作業）',
-  finance: '財務授權（非職等）',
+  finance: '舊身分（師傅）',
 }
 
 export function templateToAccessFields(template: RoleGroupTemplate): {
@@ -61,8 +61,8 @@ export function templateToAccessFields(template: RoleGroupTemplate): {
   if (template === 'finance') {
     return {
       accessTemplate: 'member',
-      financeAuthorized: true,
-      features: featuresForTemplate('finance'),
+      financeAuthorized: false,
+      features: featuresForTemplate('member'),
     }
   }
   if (template === 'owner') {

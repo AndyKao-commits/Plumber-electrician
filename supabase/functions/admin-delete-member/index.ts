@@ -49,6 +49,7 @@ Deno.serve(async (req) => {
       'id, organization_id, name, role, access_template, features, permission_overrides',
     )
     .eq('id', actorAuth.id)
+    .eq('account_status', 'active')
     .maybeSingle()
   if (actorError || !actor) return json({ error: '找不到管理者資料' }, 403)
 

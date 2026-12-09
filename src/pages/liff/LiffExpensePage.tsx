@@ -11,7 +11,7 @@ import { useFieldFinance } from '@/hooks/useFieldFinance'
 import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
-import { isBrowserOnline } from '@/lib/offlineQueue'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { taipeiDateString } from '@/lib/time'
 
 type Kind = 'expense' | 'receipt'
@@ -56,6 +56,7 @@ export function LiffExpensePage() {
   const [signaturePreviewUrl, setSignaturePreviewUrl] = useState<string | null>(null)
   const [isAdvanceExpense, setIsAdvanceExpense] = useState(false)
   const [doneMsg, setDoneMsg] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const busy = isCreatingExpense || isCreatingAdvance || isCreatingReceipt
   const err =
@@ -132,12 +133,16 @@ export function LiffExpensePage() {
     const n = Number(amount)
     if (!Number.isFinite(n) || n <= 0) return
 
-    const offline = !isBrowserOnline()
+    setSubmitError(null)
+    try {
+    await runOnlineOperation(async (assertConnected) => {
     const target = await resolveLocationTarget()
+    assertConnected()
     if (kind === 'expense') {
       if (!selectedCategory) return
       if (isAdvanceExpense) {
         await createAdvance({
+          assertConnected,
           siteId: target.siteId,
           temporaryLocationId: target.temporaryLocationId,
           misc: !target.siteId,
@@ -150,6 +155,7 @@ export function LiffExpensePage() {
         setDoneMsg(`已登記代墊 NT${n.toLocaleString()}`)
       } else {
         await createExpense({
+          assertConnected,
           siteId: target.siteId,
           temporaryLocationId: target.temporaryLocationId,
           misc: false,
@@ -161,14 +167,11 @@ export function LiffExpensePage() {
           note: note.trim() || null,
           receiptFiles: files,
         })
-        setDoneMsg(
-          offline
-            ? `已暫存支出 NT${n.toLocaleString()}（離線，連線後自動同步）`
-            : `已送出支出 NT${n.toLocaleString()}`,
-        )
+        setDoneMsg(`已送出支出 NT${n.toLocaleString()}`)
       }
     } else {
       await createReceipt({
+          assertConnected,
         siteId: target.siteId,
         temporaryLocationId: target.temporaryLocationId,
         misc: !target.siteId,
@@ -179,11 +182,7 @@ export function LiffExpensePage() {
         quotationId: target.siteId ? quotationId || null : null,
         proofFiles: receiptSignatureFile ? [receiptSignatureFile] : [],
       })
-      setDoneMsg(
-        offline
-          ? `已暫存收款 NT$${n.toLocaleString()}（離線，連線後自動同步）`
-          : `已送出收款 NT$${n.toLocaleString()}（待確認）`,
-      )
+      setDoneMsg(`已送出收款 NT$${n.toLocaleString()}（待確認）`)
     }
 
     if (kind === 'expense') {
@@ -200,6 +199,10 @@ export function LiffExpensePage() {
     if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
     setSignaturePreviewUrl(null)
     setReceiptSignatureFile(null)
+    })
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : '送出失敗，請重新連線後再試')
+    }
   }
 
   return (
@@ -217,6 +220,7 @@ export function LiffExpensePage() {
         </section>
       ) : (
         <form className="panel stack" onSubmit={(e) => void onSubmit(e)}>
+          {submitError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{submitError}</p> : null}
           <div className="row" style={{ gap: 8 }}>
             <button
               type="button"

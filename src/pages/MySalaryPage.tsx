@@ -1,9 +1,11 @@
+import { useSalaryStatements } from '@/hooks/useSalaryStatements'
+import { salaryStatementExportInput } from '@/domain/salaryStatement'
+import { downloadSalarySlipExcel, downloadSalarySlipPdf } from '@/lib/salarySlipExport'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { buildMonthGrid } from '@/domain/attendanceCalendar'
 import {
   PAY_TYPE_LABELS,
-  SALARY_CATEGORY_COLORS,
   SALARY_CATEGORY_LABELS,
   SALARY_STATUS_LABELS,
   currentTaipeiPeriod,
@@ -40,13 +42,15 @@ export function MySalaryPage() {
   const [year, setYear] = useState(now.year)
   const [month, setMonth] = useState(now.month)
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
-  const [view, setView] = useState<'home' | 'month'>('home')
+  const [view, setView] = useState<'home' | 'month'>('month')
 
   const { setting, entries, payments, isLoading } = useSalaryPeriod(
     year,
     month,
     user?.id,
   )
+  const statements = useSalaryStatements(year,month,user?.id ?? '',true)
+  const [downloadError,setDownloadError] = useState('')
   const summary = useMemo(
     () => summarizeSalaryMonth(entries, payments),
     [entries, payments],
@@ -161,7 +165,7 @@ export function MySalaryPage() {
                   <strong style={{ margin: 0 }}>
                     {m.year} 年 {m.month} 月
                   </strong>
-                  <span className="badge">
+                  <span className={`badge ${m.unpaidTotal > 0 ? 'pending' : m.unpaidTotal === 0 ? 'ok' : ''}`}>
                     {m.unpaidTotal > 0
                       ? `尚未收到 NT$${m.unpaidTotal.toLocaleString()}`
                       : m.unpaidTotal < 0
@@ -221,20 +225,20 @@ export function MySalaryPage() {
         <strong>
           {year} 年 {month} 月
         </strong>
-        <div className="grid-2">
-          <div className="site-link">
+        <div className="salary-summary-grid">
+          <div>
             <p>出工天數</p>
             <h3>{summary.workDays}</h3>
           </div>
-          <div className="site-link">
+          <div>
             <p>應領</p>
             <h3>NT${summary.confirmedTotal.toLocaleString()}</h3>
           </div>
-          <div className="site-link">
+          <div>
             <p>實領</p>
             <h3>NT${summary.paidTotal.toLocaleString()}</h3>
           </div>
-          <div className="site-link">
+          <div>
             <p>尚未收到</p>
             <h3>NT${summary.unpaidTotal.toLocaleString()}</h3>
           </div>
@@ -256,6 +260,33 @@ export function MySalaryPage() {
       </section>
 
       <section className="panel stack">
+        <strong>已發放薪資單</strong>
+        {statements.loading ? <p>載入中…</p> : null}
+        {statements.error || downloadError ? <p role="alert">{statements.error?.message || downloadError}</p> : null}
+        {statements.statements.map(s=><div className="site-link stack" key={s.id}>
+          <strong>V{s.version} · 已發放</strong>
+          <p>發放日期：{s.released_at?.slice(0,10)}</p>
+          <div className="salary-download-grid">
+            <button type="button" className="btn btn-primary" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}>下載 PDF</button>
+            <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}>CSV</button>
+          </div>
+          <div className="salary-slip-lines">
+            <strong>薪資單內容</strong>
+            {s.entries.filter(e => e.status === 'confirmed' || e.status === 'paid').map(e => (
+              <div className="row between" key={e.id}>
+                <span>{SALARY_CATEGORY_LABELS[e.category]} · {e.title}</span>
+                <span>NT${e.amount.toLocaleString()}</span>
+              </div>
+            ))}
+            <div className="row between"><strong>應領</strong><strong>NT${summarizeSalaryMonth(s.entries, s.payments).confirmedTotal.toLocaleString()}</strong></div>
+            <div className="row between"><span>實領</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).paidTotal.toLocaleString()}</span></div>
+            <div className="row between"><span>尚未收到</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).unpaidTotal.toLocaleString()}</span></div>
+          </div>
+        </div>)}
+        {!statements.loading && !statements.statements.length ? <p>本月尚無已發放薪資單</p> : null}
+      </section>
+
+      <section className="panel stack">
         <strong>明細日曆</strong>
         {isLoading ? <div className="empty">載入中…</div> : null}
         <div className="attendance-cal">
@@ -272,10 +303,7 @@ export function MySalaryPage() {
             }
             const list = byDay.get(cell.day) ?? []
             const hasPending = list.some((e) => e.status === 'pending')
-            const color =
-              list[0] != null
-                ? SALARY_CATEGORY_COLORS[list[0].category]
-                : undefined
+            const color = list.length ? 'var(--color-ink)' : undefined
             return (
               <button
                 key={cell.day}
@@ -284,14 +312,10 @@ export function MySalaryPage() {
                 style={
                   list.length
                     ? {
-                        borderColor: hasPending ? color : 'transparent',
+                        borderColor: hasPending ? 'var(--status-pending-line)' : 'transparent',
                         borderWidth: hasPending ? 2 : 1,
-                        background: hasPending
-                          ? 'transparent'
-                          : color
-                            ? `color-mix(in srgb, ${color} 22%, white)`
-                            : undefined,
-                        color: hasPending ? color : undefined,
+                        background: hasPending ? 'var(--status-pending-bg)' : 'var(--color-surface)',
+                        color: hasPending ? 'var(--status-pending-ink)' : color,
                       }
                     : undefined
                 }
@@ -311,10 +335,10 @@ export function MySalaryPage() {
               dayEntries.map((e) => (
                 <div key={e.id} className="site-link stack">
                   <div className="row between">
-                    <strong style={{ color: SALARY_CATEGORY_COLORS[e.category] }}>
+                    <strong style={{ color: 'var(--color-ink)' }}>
                       {e.title} · NT${e.amount.toLocaleString()}
                     </strong>
-                    <span className="badge">
+                    <span className={`badge ${e.status === 'pending' ? 'pending' : e.status === 'confirmed' || e.status === 'paid' ? 'ok' : e.status === 'cancelled' ? 'cancel' : ''}`}>
                       {SALARY_STATUS_LABELS[e.status]}
                     </span>
                   </div>

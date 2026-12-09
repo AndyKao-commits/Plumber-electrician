@@ -1,4 +1,4 @@
-import { webhookHandler, acquireEventLease, refreshPhotoCount, storeLineImage, deletePhotoBatch, completePhotoBatch } from './handler.ts'
+import { webhookHandler, acquireEventLease, refreshPhotoCount, storeLineImage, deletePhotoBatch, completePhotoBatch, submitFieldCash } from './handler.ts'
 function equal(a: unknown, b: unknown) { if (a !== b) throw new Error(`expected ${b}, received ${a}`) }
 async function signed(body: string) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('test-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
@@ -103,11 +103,23 @@ Deno.test('photo count query failure does not fabricate a count', async () => {
   equal(failed,true); equal(draft.draft_payload.photoCount,9)
 })
 
-function photoFixture(opts: {existing?: any; insertError?: boolean; uploadError?: boolean; removeError?: boolean; deleteError?: boolean; rows?: any[]} = {}) {
+function photoFixture(opts: {existing?: any; insertError?: boolean; uploadError?: boolean; removeError?: boolean; deleteError?: boolean; prepareError?: boolean; rows?: any[]} = {}) {
   const rows = [...(opts.rows ?? [])]
   const uploaded: string[] = [], removed: string[] = [], queries: any[] = []
   let lookups = 0, inserted = 0
   const client = {
+    async rpc(name: string, p: any) {
+      if (name==='prepare_line_draft_media_delete') {
+        if(opts.prepareError) return {data:null,error:{message:'prepare failed'}}
+        return {data:rows.filter(r=>r.organization_id===p.p_org&&r.uploaded_by===p.p_user&&r.batch_id===p.p_batch&&r.status==='pending'&&!r.formal).map(r=>({id:r.id,storage_path:r.storage_path,object_exists:!r.missing})),error:null}
+      }
+      if (name==='confirm_line_draft_media_delete') {
+        if(opts.deleteError) return {data:null,error:{message:'confirm failed'}}
+        const selected=rows.filter(r=>p.p_ids.includes(r.id)); for(const row of selected) rows.splice(rows.indexOf(row),1)
+        return {data:selected.length,error:null}
+      }
+      throw new Error('unexpected RPC '+name)
+    },
     from(table: string) {
       let mode = 'select', filters: any[] = [], head = false, patch: any = {}
       const filtered = () => rows.filter(row => filters.every(([key,value,op]) => op==='in' ? value.includes(row[key]) : row[key]===value))
@@ -208,4 +220,35 @@ Deno.test('complete links only owned pending photos in batch',async()=>{
   equal(f.rows.find(r=>r.id==='p').status,'linked')
   equal(f.rows.find(r=>r.id==='x').status,'pending')
   equal(f.removed.length,0); equal(result[0].altText,'上傳完成')
+})
+
+Deno.test('draft cancel never removes formally referenced pending receipt',async()=>{
+ const rows=batchRows(); rows.push({id:'f',batch_id:'batch',organization_id:'org',uploaded_by:'staff',status:'pending',storage_path:'formal.jpg',formal:true} as any)
+ const f=photoFixture({rows})
+ const result=await deletePhotoBatch(f.client,'batch','org','staff')
+ equal(result.deleted,1); equal(f.removed.join(','),'pending.jpg'); equal(f.rows.some(r=>r.id==='f'),true)
+})
+Deno.test('draft cancel fails closed before Storage when prepare fails',async()=>{
+ const f=photoFixture({rows:batchRows(),prepareError:true})
+ const result=await deletePhotoBatch(f.client,'batch','org','staff')
+ equal(Boolean(result.error),true); equal(f.removed.length,0); equal(f.rows.length,3)
+})
+Deno.test('explicit cancel confirms missing object without deleting again',async()=>{
+ const rows=batchRows(); Object.assign(rows[0],{missing:true})
+ const f=photoFixture({rows})
+ const result=await deletePhotoBatch(f.client,'batch','org','staff')
+ equal(result.deleted,1); equal(f.removed.length,0)
+})
+
+Deno.test('cash submit sends only the atomic draft RPC and uses persisted result',async()=>{
+ const calls:any[]=[]
+ const admin={async rpc(name:string,args:any){calls.push({name,args});return {data:{id:'expense-1',kind:'expense',status:'pending_review',amount:100,item:'材料',placeLabel:'工地'},error:null}}} as any
+ const result=await submitFieldCash(admin,{id:'staff',organization_id:'org',line_user_id:'Utest'} as any,{id:'draft'} as any)
+ equal(calls.length,1); equal(calls[0].name,'submit_line_cash_atomic'); equal(calls[0].args.p_draft_id,'draft'); equal(result[0].altText,'已送出支出（待審核）')
+})
+Deno.test('cash submission uncertainty does not automatically resend',async()=>{
+ let calls=0
+ const admin={async rpc(){calls++;return {data:null,error:{code:'network'}}}} as any
+ const result=await submitFieldCash(admin,{id:'staff',organization_id:'org',line_user_id:'Utest'} as any,{id:'draft'} as any)
+ equal(calls,1); equal(result[0].type,'text'); equal(String(result[0].text).includes('尚未確認'),true)
 })

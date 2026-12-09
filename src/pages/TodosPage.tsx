@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { selectOpenSites } from '@/domain/siteStatus'
@@ -8,13 +8,28 @@ import { useUser, userKeys } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
-import { enqueueOfflineOp, isBrowserOnline } from '@/lib/offlineQueue'
-import { notifyOfflineQueueChanged } from '@/lib/offlineSync'
+import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export function TodosPage() {
   const { user } = useUser()
-  const { todos, complete } = useNotices(user?.id)
+  const { todos, complete, deleteNotice, isDeleting } = useNotices(user?.id)
+  const deleting = useRef(false)
+  const [deleteFeedback, setDeleteFeedback] = useState<{ text: string; error: boolean } | null>(null)
+
+  async function removeTodo(id: string, title: string) {
+    if (deleting.current || !window.confirm(`永久刪除待辦「${title}」？不會刪除關聯工地或其他業務資料。`)) return
+    deleting.current = true
+    setDeleteFeedback(null)
+    try {
+      await deleteNotice(id)
+      setDeleteFeedback({ text: '待辦已刪除', error: false })
+    } catch (error) {
+      setDeleteFeedback({ text: toUserMessage(error, '無法刪除待辦'), error: true })
+    } finally {
+      deleting.current = false
+    }
+  }
   const { sites } = useSites()
   const openSites = useMemo(() => selectOpenSites(sites), [sites])
   const queryClient = useQueryClient()
@@ -36,6 +51,7 @@ export function TodosPage() {
   })
 
   const createTodo = useMutation({
+    networkMode: 'always',
     mutationFn: async () => {
       const href = siteId ? `/sites/${siteId}` : '/todos'
       const detailText =
@@ -48,6 +64,7 @@ export function TodosPage() {
         user?.id ||
         ''
       if (!user) throw new Error('尚未登入')
+      if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再新增待辦')
       if (!formal) {
         return localDb.createAssignedTodo(
           { id: user.id, name: user.name },
@@ -58,14 +75,6 @@ export function TodosPage() {
             href,
           },
         )
-      }
-      if (!isBrowserOnline()) {
-        enqueueOfflineOp({
-          operationType: 'manual_todo',
-          payload: { title, detail: detailText, href, assigneeUserId: assignee },
-        })
-        notifyOfflineQueueChanged()
-        return { queued: true as const }
       }
       await supabaseRepos.createAssignedTodo(user, {
         title,
@@ -190,6 +199,7 @@ export function TodosPage() {
       ) : null}
 
       <section className="stack">
+        {deleteFeedback ? <p role={deleteFeedback.error ? 'alert' : 'status'} className={deleteFeedback.error ? 'error' : 'muted'}>{deleteFeedback.text}</p> : null}
         {todos.length === 0 ? (
           <div className="panel empty">目前沒有待辦</div>
         ) : (
@@ -206,6 +216,9 @@ export function TodosPage() {
                   onClick={() => void complete(todo.id)}
                 >
                   完成
+                </button>
+                <button type="button" className="btn btn-ghost" disabled={isDeleting} onClick={() => void removeTodo(todo.id, todo.title)}>
+                  刪除
                 </button>
                 {todo.href ? (
                   <Link className="btn btn-ghost" to={todo.href}>

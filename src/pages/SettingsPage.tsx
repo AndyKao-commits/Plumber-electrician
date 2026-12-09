@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
@@ -8,6 +8,7 @@ import { useSites } from '@/hooks/useSites'
 import { selectAccountingSites } from '@/domain/siteStatus'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
+import { beginOnlineOperation } from '@/lib/onlineOperation'
 
 export function SettingsPage() {
   const { user } = useUser()
@@ -30,10 +31,17 @@ export function SettingsPage() {
     isCreating,
     createError,
     updateCategory,
+    swapCategoryOrder,
     isUpdating: isUpdatingCategory,
     updateError: categoryUpdateError,
   } = useExpenseCategories(user, { includeInactive: true })
+  const [showMergedLocations, setShowMergedLocations] = useState(false)
+  const [deletingTemporaryLocation, setDeletingTemporaryLocation] = useState<string | null>(null)
+  const temporaryDeleteLock = useRef(false)
+  const [temporaryDeleteMessage, setTemporaryDeleteMessage] = useState('')
+  const [temporaryDeleteError, setTemporaryDeleteError] = useState('')
   const {
+    deleteTemporaryLocation,
     temporaryLocations,
     isLoadingTemporaryLocations,
     temporaryLocationsError,
@@ -45,9 +53,10 @@ export function SettingsPage() {
     mergeTemporaryLocationError,
   } = useTemporaryLocations(user, {
     includeInactive: true,
-    includeMerged: false,
+    includeMerged: showMergedLocations,
   })
 
+  const categoryMoveLock = useRef(false)
   const [reportThreshold, setReportThreshold] = useState('')
   const [saved, setSaved] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState('')
@@ -56,6 +65,7 @@ export function SettingsPage() {
   const [lineRichMenuKind, setLineRichMenuKind] = useState<'visitor' | 'staff' | 'admin_work' | 'admin_manage'>('visitor')
   const [lineRichMenuImage, setLineRichMenuImage] = useState<File | null>(null)
   const [lineRichMenuBusy, setLineRichMenuBusy] = useState(false)
+  const lineRichMenuLock = useRef(false)
   const [lineRichMenuResult, setLineRichMenuResult] = useState<string | null>(null)
   const [lineRichMenuError, setLineRichMenuError] = useState<string | null>(null)
 
@@ -68,9 +78,6 @@ export function SettingsPage() {
     setSaved(false)
     await updateSettings({
       reportReviewThresholdNtd: Number(reportThreshold),
-      emergencySingleLimitNtd: settings.emergencySingleLimitNtd,
-      emergencyDailyLimitNtd: settings.emergencyDailyLimitNtd,
-      dailyPurchaseLimitNtd: settings.dailyPurchaseLimitNtd,
     })
     setSaved(true)
   }
@@ -99,11 +106,36 @@ export function SettingsPage() {
     if (otherIndex < 0 || otherIndex >= categories.length) return
     const current = categories[index]
     const other = categories[otherIndex]
-    await updateCategory({ id: current.id, sortOrder: other.sortOrder })
-    await updateCategory({ id: other.id, sortOrder: current.sortOrder })
+    if (categoryMoveLock.current || isUpdatingCategory) return
+    categoryMoveLock.current = true
+    try {
+      await swapCategoryOrder({ first: current, second: other })
+    } catch {
+      window.alert('排序操作尚未確認完成，請重新整理確認目前排序後再操作。')
+    } finally { categoryMoveLock.current = false }
+  }
+
+  async function removeTemporaryLocation(id: string) {
+    if (temporaryDeleteLock.current || isUpdatingTemporaryLocation || isMergingTemporaryLocation) return
+    temporaryDeleteLock.current = true
+    setDeletingTemporaryLocation(id)
+    setTemporaryDeleteMessage('')
+    setTemporaryDeleteError('')
+    try {
+      const result = await deleteTemporaryLocation(id, message => window.confirm(message))
+      if (result) setTemporaryDeleteMessage(result.storagePending
+        ? '暫存地點及帳務已刪除，部分附件尚待確認。請至工地頁的待清除附件手動處理。'
+        : '暫存地點及專屬關聯資料已刪除。')
+    } catch (error) {
+      setTemporaryDeleteError(error instanceof Error ? error.message : '刪除結果未確認，請重新整理')
+    } finally {
+      temporaryDeleteLock.current = false
+      setDeletingTemporaryLocation(null)
+    }
   }
 
   async function createLineRichMenu() {
+    if (lineRichMenuLock.current) return
     if (!supabase) {
       setLineRichMenuError('尚未設定 Supabase')
       return
@@ -126,6 +158,13 @@ export function SettingsPage() {
         ? { width: 2500, height: 843 }
         : { width: 2500, height: 1686 }
 
+    const connection = beginOnlineOperation()
+    lineRichMenuLock.current = true
+    setLineRichMenuBusy(true)
+    setLineRichMenuError(null)
+    setLineRichMenuResult(null)
+    try {
+    connection.assertConnected()
     const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
       const url = URL.createObjectURL(lineRichMenuImage)
       const image = new Image()
@@ -150,14 +189,12 @@ export function SettingsPage() {
       return
     }
 
-    setLineRichMenuBusy(true)
-    setLineRichMenuError(null)
-    setLineRichMenuResult(null)
     try {
       const form = new FormData()
       form.append('kind', lineRichMenuKind)
       form.append('image', lineRichMenuImage)
 
+      connection.assertConnected()
       const { data, error } = await supabase.functions.invoke('line-rich-menu-admin', {
         body: form,
       })
@@ -199,7 +236,12 @@ export function SettingsPage() {
       setLineRichMenuError(
         error instanceof Error ? error.message : '建立 LINE 圖文選單失敗',
       )
+    }
+    } catch (error) {
+      setLineRichMenuError(error instanceof Error ? error.message : '目前無法完成操作')
     } finally {
+      connection.dispose()
+      lineRichMenuLock.current = false
       setLineRichMenuBusy(false)
     }
   }
@@ -246,7 +288,7 @@ export function SettingsPage() {
             required
           />
           <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            未達門檻自動確認；達門檻以上進待審核。
+            一般非代墊支出未達門檻自動確認；達門檻以上進待審核。所有師傅代墊均須由管理員手動核銷。
           </p>
         </div>
         <button className="btn btn-steel" type="submit" disabled={isUpdating}>
@@ -278,6 +320,7 @@ export function SettingsPage() {
           <label htmlFor="line-rich-menu-kind">選單類型</label>
           <select
             id="line-rich-menu-kind"
+            disabled={lineRichMenuBusy}
             value={lineRichMenuKind}
             onChange={(event) => {
               setLineRichMenuKind(
@@ -300,6 +343,7 @@ export function SettingsPage() {
           <input
             key={lineRichMenuKind}
             id="line-rich-menu-image"
+            disabled={lineRichMenuBusy}
             type="file"
             accept="image/png,image/jpeg"
             onChange={(event) => {
@@ -351,10 +395,16 @@ export function SettingsPage() {
         <div>
           <strong>暫存地點管理</strong>
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            這裡只管理尚未合併的暫存地點；已合併項目會自動從清單移除，但歷史資料與稽核紀錄仍保留。
+            永久刪除會一併移除仍直接關聯的支出、收款、代墊與專屬附件。已合併至正式工地的帳務不會被刪除。
           </p>
         </div>
 
+        <label className="row">
+          <input type="checkbox" checked={showMergedLocations} onChange={e => setShowMergedLocations(e.target.checked)} disabled={Boolean(deletingTemporaryLocation)} />
+          顯示已合併地點
+        </label>
+        {temporaryDeleteMessage ? <p role="status">{temporaryDeleteMessage} <Link to="/sites">工地列表</Link></p> : null}
+        {temporaryDeleteError ? <p role="alert" style={{ color: 'var(--danger)' }}>{temporaryDeleteError}</p> : null}
         {temporaryLocationsError ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>
             {(temporaryLocationsError as Error).message}
@@ -393,7 +443,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         className="btn btn-ghost"
-                        disabled={isUpdatingTemporaryLocation}
+                        disabled={isUpdatingTemporaryLocation || Boolean(deletingTemporaryLocation)}
                         onClick={() => {
                           const name = window
                             .prompt('修改暫存地點名稱', location.name)
@@ -414,7 +464,7 @@ export function SettingsPage() {
                         className={`btn ${
                           location.isActive ? 'btn-danger' : 'btn-steel'
                         }`}
-                        disabled={isUpdatingTemporaryLocation}
+                        disabled={isUpdatingTemporaryLocation || Boolean(deletingTemporaryLocation)}
                         onClick={() =>
                           void updateTemporaryLocation({
                             id: location.id,
@@ -454,7 +504,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         className="btn btn-steel"
-                        disabled={isMergingTemporaryLocation || !targetSiteId}
+                        disabled={isMergingTemporaryLocation || Boolean(deletingTemporaryLocation) || !targetSiteId}
                         onClick={() => {
                           const site = openSites.find((x) => x.id === targetSiteId)
                           if (!site) return
@@ -489,6 +539,11 @@ export function SettingsPage() {
                     此暫存地點已完成合併，不會再出現在前台記帳選單。
                   </p>
                 )}
+                <button type="button" className="btn btn-danger"
+                  disabled={Boolean(deletingTemporaryLocation) || isUpdatingTemporaryLocation || isMergingTemporaryLocation}
+                  onClick={() => void removeTemporaryLocation(location.id)}>
+                  {deletingTemporaryLocation === location.id ? '刪除中…' : '永久刪除'}
+                </button>
               </div>
             )
           })
