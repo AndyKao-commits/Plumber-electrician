@@ -1375,3 +1375,67 @@ revoke all on function public.get_temporary_location_delete_preview(uuid),public
 grant execute on function public.get_temporary_location_delete_preview(uuid),public.delete_temporary_location_confirmed(uuid,jsonb) to authenticated;
 create policy v11_temporary_location_no_direct_delete on public.temporary_locations as restrictive for delete to authenticated using(false);
 notify pgrst,'reload schema';
+
+-- Independent attendance deletion. Salary is a separate business record:
+-- the daily-wage source is employee/date, not an attendance-row foreign key.
+create function public.get_attendance_delete_preview(p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $att_preview$
+declare v_org uuid:=public.current_user_org_id(); a public.attendance%rowtype; v_rows jsonb; v_day date; v_name text; v_salary jsonb;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可刪除出勤' using errcode='42501'; end if;
+ select * into a from public.attendance where id=p_id and organization_id=v_org;
+ if not found then raise exception '找不到出勤紀錄' using errcode='42501'; end if;
+ select name into v_name from public.profiles where id=a.user_id and organization_id=v_org;
+ if not found then raise exception '出勤人員組織不一致' using errcode='42501'; end if;
+ if exists(select 1 from public.location_checkins l where l.attendance_id=p_id and (l.organization_id is distinct from v_org or l.user_id is distinct from a.user_id))
+ or exists(select 1 from public.attendance_corrections c where c.attendance_id=p_id and (c.organization_id is distinct from v_org or c.user_id is distinct from a.user_id))
+ then raise exception '出勤關聯人員不一致' using errcode='42501'; end if;
+ v_day:=(a.clock_in_at at time zone 'Asia/Taipei')::date;
+ select coalesce(jsonb_agg(to_jsonb(q) order by q.kind,q.id),'[]'::jsonb) into v_rows from (
+ select 'location' as kind,l.id,to_jsonb(l) as payload from public.location_checkins l where l.attendance_id=p_id
+ union all select 'correction',c.id,to_jsonb(c) from public.attendance_corrections c where c.attendance_id=p_id
+ ) q;
+ select coalesce(jsonb_agg(to_jsonb(s) order by s.id),'[]'::jsonb) into v_salary
+ from public.salary_entries s where s.organization_id=v_org and s.user_id=a.user_id and s.attendance_date=v_day and s.source='attendance_daily';
+ return jsonb_build_object('id',a.id,'userId',a.user_id,'name',v_name,'clockIn',a.clock_in_at,'clockOut',a.clock_out_at,
+ 'locationCount',(select count(*) from public.location_checkins where attendance_id=p_id),
+ 'correctionCount',(select count(*) from public.attendance_corrections where attendance_id=p_id),
+ 'dailyWageCount',jsonb_array_length(v_salary),'revision',md5(to_jsonb(a)::text||v_rows::text||v_salary::text));
+end $att_preview$;
+
+create function public.delete_attendance_confirmed(p_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $att_delete$
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); v_current jsonb; v_locations uuid[]; v_corrections uuid[];
+begin
+ if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可刪除出勤' using errcode='42501'; end if;
+ lock table public.attendance,public.attendance_corrections,public.location_checkins,public.salary_entries in share row exclusive mode nowait;
+ perform 1 from public.attendance where id=p_id and organization_id=v_org for update;
+ if not found then raise exception '找不到出勤紀錄' using errcode='42501'; end if;
+ v_current:=public.get_attendance_delete_preview(p_id);
+ if p_preview is distinct from v_current then raise exception '出勤關聯已變更，請重新確認'; end if;
+ -- Only known children can be removed. Do not allow an unexpected FK cascade.
+ if exists(select 1 from pg_constraint k
+ join pg_class child on child.oid=k.conrelid join pg_namespace n on n.oid=child.relnamespace
+ left join pg_attribute col on col.attrelid=k.conrelid and col.attnum=k.conkey[1]
+ left join pg_attribute parentcol on parentcol.attrelid=k.confrelid and parentcol.attnum=k.confkey[1]
+ where k.contype='f' and k.confrelid in ('public.attendance'::regclass,'public.attendance_corrections'::regclass,'public.location_checkins'::regclass)
+ and not (k.confrelid='public.attendance'::regclass and n.nspname='public'
+ and cardinality(k.conkey)=1 and cardinality(k.confkey)=1 and parentcol.attname='id' and col.attname='attendance_id'
+ and child.relname in ('attendance_corrections','location_checkins')))
+ then raise exception '存在未確認的出勤關聯，未執行刪除'; end if;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_locations from public.location_checkins where attendance_id=p_id;
+ select coalesce(array_agg(id),array[]::uuid[]) into v_corrections from public.attendance_corrections where attendance_id=p_id;
+ delete from public.location_checkins where organization_id=v_org and id=any(v_locations);
+ delete from public.attendance_corrections where organization_id=v_org and id=any(v_corrections);
+ delete from public.attendance where organization_id=v_org and id=p_id;
+ if not found then raise exception '出勤刪除未確認'; end if;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_org,'attendance.delete',v_actor,name,'attendance',p_id::text,(v_current||jsonb_build_object('locationIds',v_locations,'correctionIds',v_corrections))::text,'ok'
+ from public.profiles where id=v_actor and organization_id=v_org;
+ if not found then raise exception '出勤刪除稽核失敗'; end if;
+ return v_current;
+end $att_delete$;
+revoke all on function public.get_attendance_delete_preview(uuid),public.delete_attendance_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.get_attendance_delete_preview(uuid),public.delete_attendance_confirmed(uuid,jsonb) to authenticated;
+create policy v11_attendance_no_direct_delete on public.attendance as restrictive for delete to authenticated using(false);
+notify pgrst,'reload schema';
