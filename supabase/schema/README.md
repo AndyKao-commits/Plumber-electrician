@@ -75,3 +75,11 @@
 ## PostgreSQL 17 前置修正
 
 Database Check #362 確認原 PostgreSQL 15 回歸與新 Storage fixture 建立均通過；後續因一般 postgres 角色對 storage.buckets 沒有 DDL 所有權而失敗。修正後不再由應用角色修改 Storage 表，應用物件仍以 postgres 建立，Storage 政策與 bucket 設定以隔離容器內 supabase_admin 建立。新增獨立 preflight 步驟，檢查空應用 schema、PG17、Auth/Storage 物件、pgcrypto、角色、必要欄位、讀取／執行權限與 RLS。不降低既有權限比對標準、不改正式資料庫。不把 CI fixture 視為完整 Storage API 環境，仍須通過實際 CI。
+
+## 獨立初始化首次通過（Database Check #367）
+
+PostgreSQL 17 前置條件及獨立初始化已通過，885 個正式目錄校驗值全部相符（missing / unexpected / changed 均為空）。既有 PostgreSQL 15 歷史升級及業務回歸全部通過。
+
+PG17 後續回歸在請款作廢與收款分配並行測試失敗：正式基準先由 guard_billing_allocation_target 拒絕已作廢文件，錯誤為「僅正式且未作廢的請款文件可分配收款」；另一個 v11_guard_payment_dependency 也存在，驗證同一案件、有效收款與正式請款。歷史 CI 測試原只接受後者的錯誤文字。測試修正僅接受兩條明確的拒絕訊息，仍要求交易確實等待、第二筆失敗及最終資料一致性；不更動正式函式或觸發器。最新修正待 CI 驗證。
+
+額外發現 public.protect_purchase_approval_transition() 的正式函式仍存在，唯讀檢查未找到觸發器、pg_depend 外部引用或其他應用函式文字引用。與三個舊 ERP Enum 一併列為待清查及獨立 Migration 清除候選，不在本輪擅自修改正式資料庫。
