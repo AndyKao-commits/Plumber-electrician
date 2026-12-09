@@ -1942,3 +1942,41 @@ end $delete$;
 revoke all on function public.delete_billing_confirmed(text,uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.delete_billing_confirmed(text,uuid,jsonb) to authenticated;
 notify pgrst,'reload schema';
+
+-- Individual exported quote versions may be explicitly removed by an authorized
+-- manager. This does not alter the live quotation or surviving versions.
+create function public.get_quote_version_delete_preview(p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $preview$
+declare v_org uuid:=public.current_user_org_id(); v public.quotation_versions%rowtype; q public.quotations%rowtype;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) or not coalesce(public.current_user_feature_enabled('quotes'),false)
+ then raise exception '無權永久刪除報價版本' using errcode='42501'; end if;
+ select * into v from public.quotation_versions where id=p_id and organization_id=v_org;
+ if not found then raise exception '找不到報價版本' using errcode='42501'; end if;
+ select * into q from public.quotations where id=v.quotation_id and organization_id=v_org;
+ if not found or not exists(select 1 from public.sites where id=q.project_id and organization_id=v_org) then raise exception '報價案件關聯不一致'; end if;
+ return jsonb_build_object('id',v.id,'quotationId',q.id,'siteId',q.project_id,'version',v.version_no,'description',q.title,'revision',md5(to_jsonb(v)::text));
+end $preview$;
+create function public.delete_quote_version_confirmed(p_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $delete$
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); p jsonb; original jsonb;
+begin
+ if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) or not coalesce(public.current_user_feature_enabled('quotes'),false) then raise exception '無權永久刪除報價版本' using errcode='42501'; end if;
+ lock table public.quotations,public.quotation_versions in share row exclusive mode nowait;
+ p:=public.get_quote_version_delete_preview(p_id);
+ if p is distinct from p_preview then raise exception '報價版本已變更，請重新確認'; end if;
+ if exists(select 1 from pg_constraint where contype='f' and confrelid='public.quotation_versions'::regclass) then raise exception '存在未確認的報價版本關聯'; end if;
+ select to_jsonb(v) into original from public.quotation_versions v where id=p_id and organization_id=v_org;
+ insert into private.site_finance_purge_context(transaction_id,actor_id,organization_id,site_id,relation_name,row_id)
+ values(txid_current(),v_actor,v_org,(p->>'siteId')::uuid,'quotation_versions',p_id);
+ delete from public.quotation_versions where id=p_id and organization_id=v_org;
+ if not found then raise exception '版本刪除未確認'; end if;
+ delete from private.site_finance_purge_context where transaction_id=txid_current() and actor_id=v_actor and relation_name='quotation_versions' and row_id=p_id;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_org,'quotation.version.delete',v_actor,name,'quotation_version',p_id::text,original::text,'ok' from public.profiles where id=v_actor and organization_id=v_org;
+ if not found then raise exception '版本刪除稽核失敗'; end if;
+ return p;
+end $delete$;
+revoke all on function public.get_quote_version_delete_preview(uuid),public.delete_quote_version_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.get_quote_version_delete_preview(uuid),public.delete_quote_version_confirmed(uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
