@@ -1,5 +1,5 @@
 {
-  "source": "Production catalogs, 2026-12-09",
+  "source": "Production catalog snapshot 2026-12-09 minus verified retired ERP guard; production migration pending",
   "routines": [
     {
       "schema": "private",
@@ -1239,16 +1239,6 @@
       "checksum": "05f02017eaede38b84f827185a1c040e",
       "owner": "postgres",
       "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
-      "potential_secret": false
-    },
-    {
-      "schema": "public",
-      "name": "protect_purchase_approval_transition",
-      "args": "",
-      "chars": 1213,
-      "checksum": "0bf3b2f5857d33bf7706686b1af59ed9",
-      "owner": "postgres",
-      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
       "potential_secret": false
     },
     {
