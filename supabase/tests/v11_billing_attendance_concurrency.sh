@@ -54,7 +54,15 @@ SQL
   wait "$a" || { cat "$tmp/a"; return 1; }
   if wait "$b"; then cat "$tmp/b"; echo "Unexpected second transaction success"; return 1; fi
   cat "$tmp/a" "$tmp/b"
-  [[ $blocked == true ]] && grep -Fq "$expected" "$tmp/b"
+  # Both the historical replay and live baseline must block and reject the second write.
+  # Production and replay currently use two explicitly known texts for this same guard.
+  [[ $blocked == true ]] || { echo "Second transaction did not wait on the first"; return 1; }
+  if [[ $label == void_payment ]]; then
+    grep -Fxq 'ERROR:  僅正式且未作廢的請款文件可分配收款' "$tmp/b" ||
+      grep -Fxq 'ERROR:  僅同案件正式且未作廢的請款文件可分配收款' "$tmp/b"
+  else
+    grep -Fq "$expected" "$tmp/b"
+  fi
 }
 void="select public.manage_billing_record('e1000000-0000-4000-8000-000000000001','f2000000-0000-4000-8000-000000000001','void_document');"
 allocate="insert into public.payment_allocations(organization_id,payment_id,billing_document_id,amount,created_by) values(public.current_user_org_id(),'f3000000-0000-4000-8000-000000000001','f2000000-0000-4000-8000-000000000001',500,auth.uid());"
