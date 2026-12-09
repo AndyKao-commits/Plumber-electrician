@@ -13,6 +13,7 @@ import type {
   Quotation,
 } from '@/domain/types'
 import { formatTaipei } from '@/lib/time'
+import { QuoteFinanceDeleteButton } from '@/components/QuoteFinanceDeleteButton'
 
 type BillingAction = { id: string; action: 'void_document' | 'delete_draft' | 'edit_milestone' | 'cancel_milestone'; title?: string; amount?: number }
 
@@ -255,6 +256,7 @@ export function BillingPanel({
                   <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => setConfirmation({input:{id:m.id, action:'cancel_milestone'},message:'確認取消此請款節點？歷史文件將保留。'})}>取消節點</button>
                 </div>
               ) : null}
+              <QuoteFinanceDeleteButton kind="milestone" recordId={m.id} disabled={saving || processing} />
               {editing?.id === m.id && <form className="stack" onSubmit={e => { e.preventDefault(); if (!editTitle.trim() || !editAmount.trim() || !Number.isFinite(Number(editAmount)) || Number(editAmount)<0) { onError('請輸入正確名稱及金額'); return }; void applyAction({id:m.id,action:'edit_milestone',title:editTitle,amount:Number(editAmount)}) }}>
                 <label>節點名稱<input value={editTitle} onChange={e=>setEditTitle(e.target.value)} required /></label>
                 <label>計畫金額<input type="number" min="0" step="0.01" value={editAmount} onChange={e=>setEditAmount(e.target.value)} required /></label>
@@ -300,7 +302,8 @@ export function BillingPanel({
                     </button>
                   ) : null}
                 </div>
-                {canManage && d.status !== 'void' && <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => setConfirmation({input:{id:d.id,action:d.status==='issued'?'void_document':'delete_draft'},message:d.status==='issued'?'確認作廢正式請款？原始編號及紀錄保留，已有收款或預收抵充關聯時不得作廢。':'確認刪除請款草稿？'})}>{d.status==='issued'?'作廢請款':'刪除草稿'}</button>}
+                {canManage && d.status === 'issued' && <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => setConfirmation({input:{id:d.id,action:'void_document'},message:'確認作廢正式請款？原始編號及紀錄保留，已有收款或預收抵充關聯時不得作廢。'})}>作廢請款</button>}
+                <QuoteFinanceDeleteButton kind="document" recordId={d.id} disabled={saving || processing} />
               </div>
             )
           })
