@@ -67,6 +67,21 @@ export function SalaryAdminPage() {
   const activeUserId = selectedUserId || members[0]?.id || ''
   const activeMember = members.find((m) => m.id === activeUserId)
   const statements = useSalaryStatements(year, month, activeUserId)
+  const [showPayHistory, setShowPayHistory] = useState(false)
+  const payHistory = useQuery({
+    queryKey: ['salary', 'setting-history', user?.organizationId, activeUserId],
+    enabled: Boolean(formal && isBossLike(user) && activeUserId && showPayHistory),
+    queryFn: async () => {
+      if (!supabase || !user || !isBossLike(user) || !activeUserId) throw new Error('無權讀取薪資設定')
+      const { data, error } = await supabase.from('employee_pay_settings')
+        .select('id,pay_type,base_amount,effective_from')
+        .eq('organization_id', user.organizationId)
+        .eq('user_id', activeUserId)
+        .order('effective_from', { ascending: false })
+      if (error) throw new Error('無法載入歷史薪資設定')
+      return data ?? []
+    },
+  })
 
   const {
     setting,
@@ -104,11 +119,16 @@ export function SalaryAdminPage() {
   const [syncMsg, setSyncMsg] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!setting) return
+    if (!setting) {
+      setBaseAmount('')
+      setEffectiveFrom(taipeiDateString())
+      setPayType('daily')
+      return
+    }
     setPayType(setting.payType)
     setBaseAmount(String(setting.baseAmount))
     setEffectiveFrom(setting.effectiveFrom)
-  }, [setting?.id, setting?.payType, setting?.baseAmount, setting?.effectiveFrom])
+  }, [activeUserId, setting?.id, setting?.payType, setting?.baseAmount, setting?.effectiveFrom])
 
   useEffect(() => {
     if (!activeMember || !activeUserId) return
@@ -373,6 +393,22 @@ export function SalaryAdminPage() {
             >
               儲存設定
             </button>
+            {formal ? <>
+              <button type="button" className="btn btn-ghost" aria-expanded={showPayHistory} onClick={() => setShowPayHistory(v => !v)}>
+                {showPayHistory ? '收起歷史薪資設定' : '查看歷史薪資設定'}
+              </button>
+              {showPayHistory ? <div className="stack">
+                {payHistory.isLoading ? <p className="muted">載入中…</p> : payHistory.error ? <p role="alert">無法載入歷史薪資設定，請重新整理。</p> :
+                  payHistory.data?.length ? payHistory.data.map(row => <div className="site-link stack" key={row.id}>
+                    <div className="row between">
+                      <strong>{row.effective_from} 生效</strong>
+                      {row.id === setting?.id ? <span className="badge ok">目前設定</span> : null}
+                    </div>
+                    <span>{PAY_TYPE_LABELS[row.pay_type as PayType] ?? row.pay_type} · NT${Number(row.base_amount).toLocaleString()}</span>
+                    <SalaryDeleteButton kind="setting" recordId={row.id} disabled={isSaving || batchExporting || statements.busy} />
+                  </div>) : <p className="muted">尚無薪資設定</p>}
+              </div> : null}
+            </> : null}
             {syncMsg ? (
               <p className="muted" style={{ margin: 0 }}>
                 {syncMsg}
