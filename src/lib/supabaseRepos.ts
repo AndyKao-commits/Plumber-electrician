@@ -1800,7 +1800,7 @@ export const supabaseRepos = {
         .select(SALARY_ENTRY_COLS_LEGACY)
         .single())
     }
-    if (error && input.source === 'attendance_daily' && isDailyWageConflict(error)) {
+    if (error && input.source === 'attendance_daily' && (isDailyWageConflict(error) || (error.code === '23505' && /\bdeleted_daily_wage_dates_pkey\b/.test(error.message ?? '')))) {
       throw new DailyWageAlreadyExistsError()
     }
     if (error) throw new AppError(toUserMessage(error, '無法新增薪資項目'))
@@ -1902,7 +1902,7 @@ export const supabaseRepos = {
     if (!setting || setting.payType !== 'daily') {
       return { created: 0 }
     }
-    const [attendance, existing] = await Promise.all([
+    const [attendance, existing, deletedDates] = await Promise.all([
       this.listAttendanceForMonth(actor, {
         userId: uid,
         year: input.year,
@@ -1913,14 +1913,18 @@ export const supabaseRepos = {
         month: input.month,
         userId: uid,
       }),
+      sb().rpc('list_deleted_daily_wage_dates', { p_employee: uid, p_year: input.year, p_month: input.month }),
     ])
+    if (deletedDates.error) throw new AppError(toUserMessage(deletedDates.error, '無法確認已刪除日薪日期'))
+    if (!Array.isArray(deletedDates.data) || deletedDates.data.some((date: unknown) => typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))) throw new AppError('無法確認已刪除日薪日期')
+    const excluded = new Set<string>(deletedDates.data)
     const { buildDailyWageDrafts } = await import('@/domain/salaryDailyWage')
     // dynamic import keeps cold path light
     const drafts = buildDailyWageDrafts({
       attendance,
       dailyRate: setting.baseAmount,
       existingEntries: existing,
-    })
+    }).filter(draft => !excluded.has(draft.attendanceDate))
     const created = await createMissingDailyWages(drafts, async (d) => {
       input.assertConnected?.()
       await this.createSalaryEntry(actor, {
