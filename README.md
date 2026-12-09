@@ -1,45 +1,41 @@
-# 工程管家（Plumber-electrician）
+# 工程管家
 
-水電工程行管理系統：工程與施工、人員與出勤、財務與報價、日常協作。客戶資料屬於工程案件，購買材料直接記支出，不使用進階 ERP。
+水電工程及施工團隊專用的內部管理系統，整合施工紀錄、行政作業與 LINE 官方帳號。
 
-規劃來源：
+## 核心功能
 
-- [對話 1](https://chatgpt.com/share/6af27b2e-31d8-83ee-9de3-c8287529caeb)
-- [對話 2](https://chatgpt.com/share/6af28019-cfd0-83ec-bf49-738de06277ea)
-- [對話 3](https://chatgpt.com/share/6af28a57-0b70-83ee-8496-f50778494099)（規劃結束／工程交付文件）
+- 工程案件、施工照片與施工回報
+- 出勤打卡、施工地點與薪資
+- 工程收支、代墊核銷與審核
+- 報價、請款及文件匯出
+- 個人待辦、團隊公告與通知
+- 帳號及角色權限管理
+- LINE 官方帳號與 LIFF 操作入口
 
-工程交付包（重建）：`docs/engineer-handoff/`  
-規劃已結束擴充；正式開發需明確授權。
+## 使用原則
 
-## V1.1 固定決策
+僅限授權成員使用；新帳號由網站管理員建立。系統僅支援連線操作，不提供離線寫入或自動補送。LINE 維持 Reply-only。客戶資料歸屬工程案件，材料採買直接登記支出。
 
-- 工程案件直接包含客戶資料；不建立採購、材料庫存、零用金、獨立客戶或維修管理。
-- 出勤與薪資為獨立個人紀錄，工地僅作地點關聯。
-- Online-only、Reply-only；既有 LINE 行為維持，不另擴充。
-- 新帳號僅由網站後台管理員開通；出勤不跨日，午休不自動扣除。
+## 技術架構
 
-## 本機啟動
+React、TypeScript、Vite、Vercel、Supabase、LINE Messaging API。
+
+## 維護
+
+使用 Node.js 22，依 `.env.example` 設定授權環境。不得將敏感憑證提交至 Git。
 
 ```bash
-npm install
+npm ci
 npm run dev
+npm test
+npm run build
 ```
 
-示範帳號：老闆、師傅阿明、師傅阿強。
+## 文件
 
-## 接上 Supabase
+- [系統與維護規範](docs/system-maintenance.md)
+- [網站視覺規範](docs/brand-visual-system.md)
+- [LINE 圖文選單](docs/line-rich-menu-v1.md)
+- [資料庫結構與 Migration](supabase/schema/README.md)
 
-專案：`https://rhpzvqvkmllbdtkpouwn.supabase.co`
-
-1. 在 Cursor Secrets 填入 `SUPABASE_ANON_KEY`（或本機 `.env.local` 的 `VITE_SUPABASE_ANON_KEY`）
-2. **舊版 apply/schema/seed 安裝入口已移除。** 正式環境僅依實際 migration ledger 審核並依序套用尚未部署的 V1.1 候選；不得重播舊版 migration。
-3. 既有帳號保留；新增成員一律由網站管理員後台開通
-4. 重啟 `npm run dev` → 登入頁改為 Email／密碼
-
-新版現行結構基準見 [`supabase/schema/README.md`](supabase/schema/README.md)：一般 Database Check 直接初始化已核對的 881 個物件，再套用基準截止點之後的新 Migration；舊 Migration 僅保留歷史及選擇性的隔離升級測試用途。不得用初始化腳本重建正式資料庫。
-
-詳見 `docs/engineer-handoff/supabase-setup.md`。
-
-## 開發策略
-
-全部主要功能完成並整合測試後，才正式交給團隊使用。目前為可操作的規格落地基礎，不是完整正式上線版。
+本系統供內部團隊使用，不提供公開註冊或第三方部署服務。
