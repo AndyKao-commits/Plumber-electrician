@@ -1488,6 +1488,9 @@ declare v_org uuid:=public.current_user_org_id(); v_row jsonb; v_refs jsonb:='[]
 begin
  if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可刪除薪資' using errcode='42501'; end if;
  case p_kind
+ when 'setting' then
+  select to_jsonb(s),s.user_id into v_row,v_employee from public.employee_pay_settings s where id=p_id and organization_id=v_org;
+  select coalesce(jsonb_agg(to_jsonb(s) order by s.effective_from,s.id),'[]') into v_refs from public.employee_pay_settings s where s.organization_id=v_org and s.user_id=v_employee and s.id<>p_id;
  when 'entry' then
   select to_jsonb(e),e.user_id into v_row,v_employee from public.salary_entries e where id=p_id and organization_id=v_org;
   if exists(select 1 from public.salary_entry_corrections c where c.salary_entry_id=p_id and c.organization_id is distinct from v_org) then raise exception '薪資更正關聯組織不一致' using errcode='42501'; end if;
@@ -1509,8 +1512,8 @@ begin
  select name into v_name from public.profiles where id=v_employee and organization_id=v_org;
  if not found then raise exception '薪資人員組織不一致' using errcode='42501'; end if;
  return jsonb_build_object('id',p_id,'kind',p_kind,'name',v_name,
- 'description',case p_kind when 'entry' then v_row->>'title' when 'payment' then v_row->>'paid_on' when 'statement' then (v_row->>'period_year')||'/'||(v_row->>'period_month')||' V'||(v_row->>'version') else v_row->>'reason' end,
- 'amount',v_row->'amount','status',v_row->>'status','correctionCount',jsonb_array_length(v_corrections),'statementCount',jsonb_array_length(v_refs),
+ 'description',case p_kind when 'setting' then (v_row->>'effective_from')||' · '||case v_row->>'pay_type' when 'daily' then '日薪' when 'monthly' then '月薪' else '時薪' end when 'entry' then v_row->>'title' when 'payment' then v_row->>'paid_on' when 'statement' then (v_row->>'period_year')||'/'||(v_row->>'period_month')||' V'||(v_row->>'version') else v_row->>'reason' end,
+ 'amount',case when p_kind='setting' then v_row->'base_amount' else v_row->'amount' end,'status',v_row->>'status','correctionCount',jsonb_array_length(v_corrections),'statementCount',case when p_kind='setting' then 0 else jsonb_array_length(v_refs) end,
  'revision',md5(v_row::text||v_refs::text||v_corrections::text));
 end $salary_preview$;
 create function public.delete_salary_confirmed(p_kind text,p_id uuid,p_preview jsonb)
@@ -1520,6 +1523,7 @@ begin
  if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可刪除薪資' using errcode='42501'; end if;
  -- Existing period advisory locks prevent concurrent statement generation/release.
  case p_kind
+ when 'setting' then select s.user_id,extract(year from s.effective_from)::int,extract(month from s.effective_from)::int into v_employee,v_year,v_month from public.employee_pay_settings s where id=p_id and organization_id=v_org;
  when 'entry' then select e.user_id,e.period_year,e.period_month into v_employee,v_year,v_month from public.salary_entries e where id=p_id and organization_id=v_org;
  when 'payment' then select p.employee_id,p.settlement_year,p.settlement_month into v_employee,v_year,v_month from public.salary_payments p where id=p_id and organization_id=v_org;
  when 'statement' then select s.employee_id,s.period_year,s.period_month into v_employee,v_year,v_month from public.salary_statements s where id=p_id and organization_id=v_org;
@@ -1528,6 +1532,11 @@ begin
  end case;
  if v_employee is null then raise exception '找不到薪資資料' using errcode='42501'; end if;
  if not pg_try_advisory_xact_lock(hashtextextended(v_org::text||':'||v_employee::text||':'||v_year::text||':'||v_month::text,0)) then raise exception '此成員薪資結算處理中，請稍後再操作' using errcode='55P03'; end if;
+ if p_kind='setting' then
+  perform 1 from public.profiles where id=v_employee and organization_id=v_org for update nowait;
+  if not found then raise exception '找不到組織成員' using errcode='42501'; end if;
+  lock table public.employee_pay_settings in share row exclusive mode nowait;
+ end if;
  lock table public.salary_entries,public.salary_payments,public.salary_statements,public.salary_entry_corrections in share row exclusive mode nowait;
  v_current:=public.get_salary_delete_preview(p_kind,p_id);
  if p_preview is distinct from v_current then raise exception '薪資資料已變更，請重新確認'; end if;
@@ -1539,6 +1548,15 @@ begin
  and cardinality(k.conkey)=1 and cardinality(k.confkey)=1 and col.attname='salary_entry_id' and parentcol.attname='id'))
  then raise exception '存在未確認的薪資關聯，未執行刪除'; end if;
  case p_kind
+ when 'setting' then
+  select to_jsonb(s) into v_row from public.employee_pay_settings s where id=p_id and organization_id=v_org;
+  if exists(select 1 from pg_constraint where contype='f' and confrelid='public.employee_pay_settings'::regclass) then raise exception '存在未確認的薪資設定關聯'; end if;
+  delete from public.employee_pay_settings where id=p_id and organization_id=v_org;
+  if not found then raise exception '薪資設定刪除未確認'; end if;
+  -- Keep the profile classification if no historical setting remains; without a setting the existing daily generator returns no entries.
+  update public.profiles p set pay_type=(select s.pay_type::public.pay_type from public.employee_pay_settings s where s.organization_id=v_org and s.user_id=v_employee order by s.effective_from desc limit 1)
+  where p.id=v_employee and p.organization_id=v_org and exists(select 1 from public.employee_pay_settings s where s.organization_id=v_org and s.user_id=v_employee);
+  perform 1;
  when 'entry' then
   select to_jsonb(e) into v_row from public.salary_entries e where id=p_id and organization_id=v_org;
   select coalesce(jsonb_agg(to_jsonb(c) order by c.id),'[]') into v_corrections from public.salary_entry_corrections c where salary_entry_id=p_id and organization_id=v_org;
@@ -1560,7 +1578,7 @@ begin
  end case;
  if not found then raise exception '薪資刪除未確認'; end if;
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
- select v_org,'salary.'||p_kind||'.delete',v_actor,name,case p_kind when 'statement' then 'salary_statement' when 'payment' then 'salary_payment' when 'correction' then 'salary_entry_correction' else 'salary_entry' end,p_id::text,(jsonb_build_object('record',v_row,'corrections',v_corrections,'preview',v_current))::text,'ok'
+ select v_org,'salary.'||p_kind||'.delete',v_actor,name,case p_kind when 'setting' then 'employee_pay_settings' when 'statement' then 'salary_statement' when 'payment' then 'salary_payment' when 'correction' then 'salary_entry_correction' else 'salary_entry' end,p_id::text,(jsonb_build_object('record',v_row,'corrections',v_corrections,'preview',v_current))::text,'ok'
  from public.profiles where id=v_actor and organization_id=v_org;
  if not found then raise exception '薪資刪除稽核失敗'; end if;
  return v_current;
@@ -1570,4 +1588,38 @@ grant execute on function public.get_salary_delete_preview(text,uuid),public.del
 create policy v11_salary_entry_no_direct_delete on public.salary_entries as restrictive for delete to authenticated using(false);
 create policy v11_salary_payment_no_direct_delete on public.salary_payments as restrictive for delete to authenticated using(false);
 create policy v11_salary_correction_no_direct_delete on public.salary_entry_corrections as restrictive for delete to authenticated using(false);
+notify pgrst,'reload schema';
+
+-- A correction request is independently deletable, without rolling back approved attendance.
+create function public.get_attendance_correction_delete_preview(p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $correction_preview$
+declare v_org uuid:=public.current_user_org_id(); c public.attendance_corrections%rowtype; v_name text;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可刪除補打卡' using errcode='42501'; end if;
+ select * into c from public.attendance_corrections where id=p_id and organization_id=v_org;
+ if not found then raise exception '找不到補打卡申請' using errcode='42501'; end if;
+ select name into v_name from public.profiles where id=c.user_id and organization_id=v_org;
+ if not found then raise exception '申請人組織不一致' using errcode='42501'; end if;
+ return jsonb_build_object('id',p_id,'name',v_name,'clockIn',c.proposed_clock_in_at,'status',c.status,'revision',md5(to_jsonb(c)::text));
+end $correction_preview$;
+create function public.delete_attendance_correction_confirmed(p_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $correction_delete$
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); v_current jsonb; v_row jsonb;
+begin
+ if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可刪除補打卡' using errcode='42501'; end if;
+ select to_jsonb(c) into v_row from public.attendance_corrections c where id=p_id and organization_id=v_org for update;
+ if not found then raise exception '找不到補打卡申請' using errcode='42501'; end if;
+ v_current:=public.get_attendance_correction_delete_preview(p_id);
+ if p_preview is distinct from v_current then raise exception '補打卡申請已變更，請重新確認'; end if;
+ if exists(select 1 from pg_constraint where contype='f' and confrelid='public.attendance_corrections'::regclass) then raise exception '存在未確認的補打卡關聯'; end if;
+ delete from public.attendance_corrections where id=p_id and organization_id=v_org;
+ if not found then raise exception '補打卡刪除未確認'; end if;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_org,'attendance.correction.delete',v_actor,name,'attendance_correction',p_id::text,v_row::text,'ok' from public.profiles where id=v_actor and organization_id=v_org;
+ if not found then raise exception '補打卡刪除稽核失敗'; end if;
+ return v_current;
+end $correction_delete$;
+revoke all on function public.get_attendance_correction_delete_preview(uuid),public.delete_attendance_correction_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.get_attendance_correction_delete_preview(uuid),public.delete_attendance_correction_confirmed(uuid,jsonb) to authenticated;
+create policy v11_attendance_correction_no_direct_delete on public.attendance_corrections as restrictive for delete to authenticated using(false);
 notify pgrst,'reload schema';
