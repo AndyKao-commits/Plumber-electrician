@@ -1218,14 +1218,91 @@ revoke all on function public.delete_empty_site_confirmed(uuid,text,jsonb) from 
 grant execute on function public.delete_empty_site_confirmed(uuid,text,jsonb) to authenticated;
 notify pgrst,'reload schema';
 
+create function private.temporary_location_media_plan(p_temp_id uuid)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog,public,pg_temp as $media$
+declare
+ v_org uuid:=public.current_user_org_id();
+ v_result jsonb;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false)
+ or not exists(select 1 from public.temporary_locations where id=p_temp_id and organization_id=v_org) then
+  raise exception '無權查閱案件附件' using errcode='42501';
+ end if;
+ with
+ site_expenses as (select id,receipt_photo_path from public.expense_reports where organization_id=v_org and temporary_location_id=p_temp_id),
+ site_receipts as (select r.id,r.proof_photo_path from public.cash_receipt_reports r
+   where r.organization_id=v_org and r.temporary_location_id=p_temp_id),
+ site_advances as (select a.id,a.receipt_photo_path from public.employee_advances a where a.organization_id=v_org
+   and a.temporary_location_id=p_temp_id),
+ site_submissions as (select d.id,d.profile_id,d.cash_submission_batch_id as batch_id,d.cash_submission_result,d.updated_at from public.line_flow_drafts d
+   where d.organization_id=v_org and d.flow_type='purchase' and d.flow_status='completed'
+   and ((d.cash_submission_result->>'kind'='expense' and exists(select 1 from site_expenses e where e.id::text=d.cash_submission_result->>'id'))
+     or (d.cash_submission_result->>'kind'='receipt' and exists(select 1 from site_receipts r where r.id::text=d.cash_submission_result->>'id')))),
+ site_batches as (select batch_id,profile_id from site_submissions where batch_id is not null),
+ site_active_drafts as (select d.id,d.profile_id,d.draft_payload,d.flow_type,d.flow_status,d.updated_at from public.line_flow_drafts d where false),
+ active_batches as (
+  select distinct d.draft_payload->>'batchId' as batch_id,d.profile_id
+  from site_active_drafts d where nullif(d.draft_payload->>'batchId','') is not null
+ ),
+ raw_paths as (
+   select receipt_photo_path as path from site_expenses
+   union all select proof_photo_path from site_receipts
+   union all select receipt_photo_path from site_advances
+   union all select p.storage_path from public.photo_uploads p join site_batches b on b.batch_id=p.batch_id and b.profile_id=p.uploaded_by where p.organization_id=v_org
+   union all select p.storage_path from public.photo_uploads p join active_batches b on b.batch_id=p.batch_id::text and b.profile_id=p.uploaded_by where p.organization_id=v_org
+ ),
+ paths as (select distinct path from raw_paths where nullif(btrim(path),'') is not null),
+ classified as (
+   select x.path,
+    exists(select 1 from storage.objects o where o.bucket_id='site-photos' and o.name=x.path) as catalog_present,
+    coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'site_id',p.site_id,'uploaded_by',p.uploaded_by,'source',p.source,'batch_id',p.batch_id,'deletion_requested_at',p.deletion_requested_at,'deletion_requested_by',p.deletion_requested_by) order by p.id) from public.photo_uploads p where p.storage_path=x.path),'[]'::jsonb) as photo_refs,
+    coalesce((select jsonb_agg(jsonb_build_object('id',r.id,'organization_id',r.organization_id,'site_id',r.site_id) order by r.id)
+      from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where p.storage_path=x.path),'[]'::jsonb) as report_refs,
+    coalesce((select jsonb_agg(to_jsonb(o) order by o.id) from storage.objects o where o.bucket_id='site-photos' and o.name=x.path),'[]'::jsonb) as catalog_rows,
+    not exists(select 1 from public.photo_uploads p where p.storage_path=x.path and p.organization_id=v_org) as missing_registration,
+    exists(select 1 from public.photo_uploads p where p.storage_path=x.path and p.deletion_requested_at is not null) as deletion_in_progress,
+    (split_part(x.path,'/',1) is distinct from v_org::text or split_part(x.path,'/',2)='' or split_part(x.path,'/',3)='' or x.path ~ '(^|/)(\.{1,2})(/|$)' or position(chr(92) in x.path)>0
+     or exists(select 1 from public.photo_uploads p where p.storage_path=x.path and split_part(x.path,'/',2) is distinct from p.uploaded_by::text)) as invalid_org_prefix,
+    (exists(select 1 from public.photo_uploads p where p.storage_path=x.path and (p.organization_id is distinct from v_org or p.site_id is not null))
+     or (select count(*) from public.photo_uploads p where p.storage_path=x.path)>1
+     or exists(select 1 from public.construction_reports r join public.photo_uploads p on p.id=r.photo_upload_id where p.storage_path=x.path and true)
+     or exists(select 1 from public.expense_reports e where e.receipt_photo_path=x.path and not exists(select 1 from site_expenses s where s.id=e.id))
+     or exists(select 1 from public.cash_receipt_reports r where r.proof_photo_path=x.path and not exists(select 1 from site_receipts s where s.id=r.id))
+     or exists(select 1 from public.employee_advances a where a.receipt_photo_path=x.path and not exists(select 1 from site_advances s where s.id=a.id))
+     or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.cash_submission_batch_id=p.batch_id and d.profile_id=p.uploaded_by and d.organization_id=p.organization_id
+       where p.storage_path=x.path and d.cash_submission_result is not null
+       and not exists(select 1 from site_batches b where b.batch_id=p.batch_id and b.profile_id=p.uploaded_by and p.organization_id=v_org))
+     or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.organization_id=p.organization_id and d.profile_id=p.uploaded_by and d.cash_submission_batch_id=p.batch_id
+       where p.storage_path=x.path and p.batch_id is not null and d.cash_submission_result is null)
+     or exists(select 1 from public.photo_uploads p join public.line_flow_drafts d on d.draft_payload->>'batchId'=p.batch_id::text
+       where p.storage_path=x.path and p.batch_id is not null and not exists(select 1 from site_active_drafts a where a.id=d.id))
+    ) as shared_or_conflicting
+   from paths x
+ )
+ select jsonb_build_object('submitted_line_batches',(select count(distinct batch_id) from site_batches),
+  'submitted_drafts',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from site_submissions d),'[]'::jsonb),
+  'active_drafts',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from site_active_drafts d),'[]'::jsonb),
+  'paths',coalesce(jsonb_agg(jsonb_build_object('path',path,'catalog_present',catalog_present,
+   'photo_refs',photo_refs,'report_refs',report_refs,'catalog_rows',catalog_rows,'missing_registration',missing_registration,
+   'deletion_in_progress',deletion_in_progress,'invalid_org_prefix',invalid_org_prefix,
+   'shared_or_conflicting',shared_or_conflicting,
+   'disposition',case when shared_or_conflicting then 'preserve_shared'
+     when invalid_org_prefix or missing_registration or deletion_in_progress then 'manual_review'
+     when not catalog_present then 'catalog_missing' else 'eligible' end) order by path),'[]'::jsonb))
+ into v_result from classified;
+ return v_result;
+end $media$;
+revoke all on function private.temporary_location_media_plan(uuid) from public,anon,authenticated,service_role;
+
 -- Temporary location and its own field-finance records form one deletion scope.
 create or replace function public.get_temporary_location_delete_preview(p_id uuid)
 returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $temp$
-declare z public.temporary_locations%rowtype; v_rows jsonb; v_org uuid:=public.current_user_org_id();
+declare z public.temporary_locations%rowtype; v_rows jsonb; v_media jsonb; v_org uuid:=public.current_user_org_id();
 begin
  if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '無權刪除暫存地點' using errcode='42501'; end if;
  select * into z from public.temporary_locations where id=p_id and organization_id=v_org;
  if not found then raise exception '找不到暫存地點' using errcode='42501'; end if;
+ v_media:=private.temporary_location_media_plan(p_id);
  with rows as (
  select 'expense' as kind,id,to_jsonb(e) as payload from public.expense_reports e where temporary_location_id=p_id
  union all select 'receipt',id,to_jsonb(r) from public.cash_receipt_reports r where temporary_location_id=p_id
@@ -1235,14 +1312,15 @@ begin
  return jsonb_build_object('id',z.id,'name',z.name,'expenseCount',(select count(*) from public.expense_reports where temporary_location_id=p_id),
  'receiptCount',(select count(*) from public.cash_receipt_reports where temporary_location_id=p_id),
  'advanceCount',(select count(*) from public.employee_advances where temporary_location_id=p_id),
- 'revision',md5(to_jsonb(z)::text||v_rows::text));
+ 'attachmentCount',jsonb_array_length(v_media->'paths'),'revision',md5(to_jsonb(z)::text||v_rows::text||v_media::text));
 end $temp$;
 create or replace function public.delete_temporary_location_confirmed(p_id uuid,p_preview jsonb)
 returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $temp$
-declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); v_current jsonb; e uuid[]; r uuid[]; a uuid[];
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); v_current jsonb; e uuid[]; r uuid[]; a uuid[]; v_media jsonb; v_photos uuid[]; v_drafts uuid[]; v_pending integer;
 begin
  if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '無權刪除暫存地點' using errcode='42501'; end if;
- lock table public.expense_reports,public.cash_receipt_reports,public.employee_advances,public.receipt_payment_links,public.temporary_locations in share row exclusive mode nowait;
+ lock table public.expense_reports,public.cash_receipt_reports,public.employee_advances,public.receipt_payment_links,public.temporary_locations,public.photo_uploads,public.construction_reports,public.line_flow_drafts,public.line_event_leases in share row exclusive mode nowait;
+ if exists(select 1 from public.line_event_leases l join public.profiles p on p.line_user_id=l.line_user_id where p.organization_id=v_org and l.expires_at>clock_timestamp()) then raise exception '團隊 LINE 操作處理中，請稍後重新確認' using errcode='55P03'; end if;
  perform 1 from public.temporary_locations where id=p_id and organization_id=v_org for update;
  if not found then raise exception '找不到暫存地點' using errcode='42501'; end if;
  v_current:=public.get_temporary_location_delete_preview(p_id);
@@ -1256,20 +1334,42 @@ begin
  or exists(select 1 from public.employee_advances x where (x.expense_report_id=any(e) and not x.id=any(a)) or (x.id=any(a) and x.expense_report_id is not null and not x.expense_report_id=any(e)))
  or exists(select 1 from public.receipt_payment_links where receipt_id=any(r))
  then raise exception '存在其他案件或帳務共用關聯，未執行刪除'; end if;
- -- Attachments require the existing Storage cleanup protocol, not SQL object deletion.
- if exists(select 1 from public.expense_reports where id=any(e) and nullif(receipt_photo_path,'') is not null)
- or exists(select 1 from public.cash_receipt_reports where id=any(r) and nullif(proof_photo_path,'') is not null)
- or exists(select 1 from public.employee_advances where id=any(a) and nullif(receipt_photo_path,'') is not null)
- then raise exception '此地點含附件，須使用完整附件清除流程'; end if;
+ -- Reuse the existing committed attachment cleanup protocol and manual recovery list.
+ v_media:=private.temporary_location_media_plan(p_id);
+ if exists(select 1 from public.sites where id=p_id) or exists(select 1 from private.site_purge_media_cleanup where site_id=p_id)
+ then raise exception '清除識別碼重複，未執行刪除'; end if;
+ if exists(select 1 from jsonb_array_elements(v_media->'paths') x
+  where x->>'disposition' not in ('eligible','preserve_shared')
+  or (x->>'invalid_org_prefix')::boolean or (x->>'missing_registration')::boolean or (x->>'deletion_in_progress')::boolean
+  or jsonb_array_length(x->'photo_refs')<>1 or jsonb_array_length(x->'catalog_rows')<>1)
+ then raise exception '附件關聯異常，未執行刪除'; end if;
+ select coalesce(array_agg((x->>'id')::uuid),array[]::uuid[]) into v_drafts from jsonb_array_elements(v_media->'submitted_drafts') x;
+ select coalesce(array_agg((p->>'id')::uuid),array[]::uuid[]) into v_photos
+ from jsonb_array_elements(v_media->'paths') x cross join lateral jsonb_array_elements(x->'photo_refs') p where x->>'disposition'='eligible';
+ if exists(select 1 from public.photo_uploads p where p.id=any(v_photos) and (p.organization_id is distinct from v_org or p.site_id is not null
+  or (p.batch_id is not null and not exists(select 1 from public.line_flow_drafts d where d.id=any(v_drafts) and d.cash_submission_batch_id=p.batch_id and d.profile_id=p.uploaded_by))))
+ or exists(select 1 from public.line_flow_drafts d join public.photo_uploads p on p.batch_id=d.cash_submission_batch_id
+  where d.id=any(v_drafts) and (p.organization_id is distinct from v_org or p.uploaded_by is distinct from d.profile_id or not p.id=any(v_photos)))
+ or exists(select 1 from pg_constraint k where k.contype='f' and k.confrelid='public.photo_uploads'::regclass
+  and not (k.conrelid='public.construction_reports'::regclass and cardinality(k.conkey)=1 and cardinality(k.confkey)=1
+   and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='photo_upload_id' and not attisdropped)
+   and k.confkey[1]=(select attnum from pg_attribute where attrelid=k.confrelid and attname='id' and not attisdropped)))
+ then raise exception '附件批次或共用關聯異常，未執行刪除'; end if;
+ insert into private.site_purge_media_cleanup(site_id,site_name,organization_id,actor_id,storage_path,object_id,object_version)
+ select p_id,'暫存地點：'||(v_current->>'name'),v_org,v_actor,x->>'path',(x->'catalog_rows'->0->>'id')::uuid,x->'catalog_rows'->0->>'version'
+ from jsonb_array_elements(v_media->'paths') x where x->>'disposition'='eligible';
+ get diagnostics v_pending=row_count;
  delete from public.employee_advances where id=any(a) and organization_id=v_org;
  delete from public.expense_reports where id=any(e) and organization_id=v_org;
  delete from public.cash_receipt_reports where id=any(r) and organization_id=v_org;
+ delete from public.photo_uploads where organization_id=v_org and id=any(v_photos);
+ delete from public.line_flow_drafts where organization_id=v_org and id=any(v_drafts);
  delete from public.temporary_locations where id=p_id and organization_id=v_org;
  if not found then raise exception '暫存地點刪除未確認'; end if;
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  select v_org,'temporary_location.delete',v_actor,name,'temporary_location',p_id::text,(v_current||jsonb_build_object('expenseIds',e,'receiptIds',r,'advanceIds',a))::text,'ok' from public.profiles where id=v_actor and organization_id=v_org;
  if not found then raise exception '暫存地點刪除稽核失敗'; end if;
- return v_current;
+ return v_current||jsonb_build_object('storage_pending',v_pending);
 end $temp$;
 revoke all on function public.get_temporary_location_delete_preview(uuid),public.delete_temporary_location_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.get_temporary_location_delete_preview(uuid),public.delete_temporary_location_confirmed(uuid,jsonb) to authenticated;
