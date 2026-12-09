@@ -73,6 +73,8 @@ export function normalizeWorkText(input: string): string {
 }
 
 function parseChineseInteger(value: string): number | undefined {
+  // 「一百二」可能指 102 或 120；不替帳務猜金額。
+  if (/[百千萬][一二兩三四五六七八九]$/.test(value)) return undefined
   let section = 0, total = 0, digit = 0
   for (const char of value) {
     if (char in CHINESE_DIGITS) digit = CHINESE_DIGITS[char]
