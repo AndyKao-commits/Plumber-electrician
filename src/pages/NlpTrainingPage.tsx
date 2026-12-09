@@ -21,7 +21,7 @@ type Version = { id: number; rule_id: string; revision: number; change_kind: str
 type Unknown = { id: string; redacted_text: string; status: string; classified_intent: string | null }
 
 export function NlpTrainingPage() {
-  const { user } = useUser()
+  const { user, isLoading: userLoading } = useUser()
   const [rows, setRows] = useState<Row[]>([])
   const [versions, setVersions] = useState<Version[]>([])
   const [unknown, setUnknown] = useState<Unknown[]>([])
@@ -37,7 +37,8 @@ export function NlpTrainingPage() {
   const manager = isBossLike(user)
 
   const load = useCallback(async () => {
-    if (!user || !manager || !supabase) return
+    if (!user || !manager) return
+    if (!supabase) { setLoading(false); setMessage('資料庫未連線，規則管理暫停。'); return }
     setLoading(true)
     const [rulesResult, versionsResult, unknownResult] = await Promise.all([
       supabase.from('nlp_rules').select('id,rule_key,kind,intent_id,payload,priority,enabled,revision').eq('organization_id', user.organizationId).order('updated_at', { ascending: false }).limit(100),
@@ -115,6 +116,7 @@ export function NlpTrainingPage() {
     })
   }
 
+  if (userLoading) return <section className="panel stack"><p>載入帳號中…</p></section>
   if (!manager) return <section className="panel stack" role="alert"><h1>權限不足</h1><Link to="/more">返回更多</Link></section>
   return (
     <div className="stack fade-up">
