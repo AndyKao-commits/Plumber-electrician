@@ -7,8 +7,8 @@ import { runOnlineOperation } from '@/lib/onlineOperation'
 import { requireUuid } from '@/lib/ids'
 import { supabase } from '@/lib/supabase'
 
-type Kind = 'entry' | 'payment' | 'statement' | 'correction'
-const labels: Record<Kind, string> = { entry: '薪資項目', payment: '付款紀錄', statement: '薪資單', correction: '更正紀錄' }
+type Kind = 'entry' | 'payment' | 'statement' | 'correction' | 'setting'
+const labels: Record<Kind, string> = { entry: '薪資項目', payment: '付款紀錄', statement: '薪資單', correction: '更正紀錄', setting: '薪資設定' }
 
 export function SalaryDeleteButton({ kind, recordId, disabled = false }: { kind: Kind; recordId: string; disabled?: boolean }) {
   const { user, isFormalMode } = useUser()
@@ -38,6 +38,7 @@ export function SalaryDeleteButton({ kind, recordId, disabled = false }: { kind:
         const effects = kind === 'entry' ? '相關更正紀錄 ' + p.correctionCount + ' 筆一併刪除。出勤及付款保留。' :
           kind === 'payment' ? '僅刪除付款紀錄，不會實際退款或變更薪資明細。' :
           kind === 'statement' ? '僅刪除這份薪資單，薪資明細與付款保留。' :
+          kind === 'setting' ? '僅刪除指定生效日的設定，已建立的薪資及付款保留。剩餘最新設定將生效；若無剩餘設定，停止自動日薪。' :
           '僅刪除更正紀錄，不會還原目前薪資金額。'
         const snapshots = Number(p.statementCount) > 0 ? '\n既有薪資單 ' + p.statementCount + ' 份保留，若需移除請另行刪除。' : ''
         if (!window.confirm('永久刪除' + labels[kind] + '？\n' + p.name + ' · ' + p.description + amount + '\n' + effects + snapshots + '\n此操作無法復原。')) return
@@ -50,6 +51,7 @@ export function SalaryDeleteButton({ kind, recordId, disabled = false }: { kind:
       setError(toUserMessage(e, '刪除未確認，請重新整理後核對'))
     } finally {
       void qc.invalidateQueries({ queryKey: ['salary'] })
+      if (kind === 'setting') void qc.invalidateQueries({ queryKey: ['user'] })
       lock.current = false
       setBusy(false)
     }
