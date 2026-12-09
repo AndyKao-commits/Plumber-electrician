@@ -88,6 +88,7 @@ export const MORE_MENU = [
     { id: 'profile', label: '個人中心', path: '/profile', description: '個人資料、LINE 綁定' },
   ] },
   { id: 'management', label: '管理', items: [
+    { id: 'announcements', label: '公告管理', path: '/announcements', description: '發布與撤下公司公告', bossOnly: true },
     { id: 'settings', label: '設定', path: '/settings', description: '現場支出／收支審核門檻', bossOnly: true },
     { id: 'access', label: '權限／身分組', path: '/access', description: '設定成員權限與身分組名稱', bossOnly: true },
     { id: 'audit', label: '操作紀錄', path: '/audit', description: '敏感操作稽核', bossOnly: true },
