@@ -55,4 +55,36 @@ reset role;
 do $test$ begin
  if has_function_privilege('anon','public.manage_billing_record(uuid,uuid,text,text,numeric)','execute') then raise exception 'anonymous RPC allowed'; end if;
 end $test$;
+
+-- Linked field receipt and accounting representation are a single cash event.
+select set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000001',true);
+insert into public.cash_receipt_reports(id,organization_id,site_id,quotation_id,amount,status,reported_by,reported_by_name)
+values('a1950000-0000-4000-8000-000000000001',public.current_user_org_id(),'c1930000-0000-4000-8000-000000000001','d1930000-0000-4000-8000-000000000001',200,'confirmed',auth.uid(),'CI boss');
+set local role authenticated;
+do $linked_delete$
+declare rid uuid:='a1950000-0000-4000-8000-000000000001'; pid uuid; doc uuid:='f1930000-0000-4000-8000-000000000003'; qid uuid:='d1930000-0000-4000-8000-000000000001'; p jsonb; original_doc jsonb; original_quote jsonb;
+begin
+ pid:=(public.link_receipt_payment(rid,null,'cash')).payment_id;
+ insert into public.payment_allocations(organization_id,payment_id,billing_document_id,amount,created_by)
+ values(public.current_user_org_id(),pid,doc,50,auth.uid());
+ select to_jsonb(d) into original_doc from public.billing_documents d where id=doc;
+ select to_jsonb(q) into original_quote from public.quotations q where id=qid;
+ p:=public.get_field_finance_delete_preview('receipt',rid);
+ if not (p->'paymentIds' @> jsonb_build_array(pid)) or p->>'allocationCount' is distinct from '1' or p->>'refundCount' is distinct from '0' then raise exception 'linked payment preview wrong: %',p; end if;
+ perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000002',true);
+ begin perform public.delete_field_finance_confirmed('receipt',rid,p); raise exception 'worker deleted linked payment'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1930000-0000-4000-8000-000000000001',true);
+ begin perform public.delete_field_finance_confirmed('receipt',rid,p||'{"allocationCount":0}'); raise exception 'altered preview accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ perform public.delete_field_finance_confirmed('receipt',rid,p);
+ if exists(select 1 from public.cash_receipt_reports where id=rid)
+ or exists(select 1 from public.customer_payments where id=pid)
+ or exists(select 1 from public.receipt_payment_links where receipt_id=rid)
+ or exists(select 1 from public.payment_allocations where payment_id=pid)
+ or (select to_jsonb(d) from public.billing_documents d where id=doc) is distinct from original_doc
+ or (select to_jsonb(q) from public.quotations q where id=qid) is distinct from original_quote
+ or not exists(select 1 from public.customer_payments where id='a1940000-0000-4000-8000-000000000001' and amount=100)
+ or not exists(select 1 from public.payment_allocations where payment_id='a1940000-0000-4000-8000-000000000001' and amount=50)
+ then raise exception 'linked payment deletion scope incorrect'; end if;
+end $linked_delete$;
+reset role;
 rollback;
