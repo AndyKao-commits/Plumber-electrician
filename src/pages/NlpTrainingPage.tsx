@@ -1,0 +1,172 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { isBossLike } from '@/domain/roleGroups'
+import type { IntentId } from '@/domain/nlpEngine'
+import { useUser } from '@/hooks/useUser'
+import { supabase } from '@/lib/supabase'
+
+const INTENTS: IntentId[] = [
+  'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
+  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query',
+]
+type Kind = 'intent' | 'synonym' | 'example'
+type Row = {
+  id: string; rule_key: string; kind: Kind; intent_id: IntentId
+  payload: { term?: string }; priority: number; enabled: boolean; revision: number
+}
+type Version = { id: number; rule_id: string; revision: number; change_kind: string; snapshot: Row; changed_at: string }
+type Unknown = { id: string; redacted_text: string; status: string; classified_intent: string | null }
+
+export function NlpTrainingPage() {
+  const { user } = useUser()
+  const [rows, setRows] = useState<Row[]>([])
+  const [versions, setVersions] = useState<Version[]>([])
+  const [unknown, setUnknown] = useState<Unknown[]>([])
+  const [term, setTerm] = useState('')
+  const [kind, setKind] = useState<Kind>('synonym')
+  const [intent, setIntent] = useState<IntentId>('expense.advance')
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const manager = isBossLike(user)
+
+  const load = useCallback(async () => {
+    if (!user || !manager || !supabase) return
+    setLoading(true)
+    const [rulesResult, versionsResult, unknownResult] = await Promise.all([
+      supabase.from('nlp_rules').select('id,rule_key,kind,intent_id,payload,priority,enabled,revision').eq('organization_id', user.organizationId).order('updated_at', { ascending: false }).limit(100),
+      supabase.from('nlp_rule_versions').select('id,rule_id,revision,change_kind,snapshot,changed_at').eq('organization_id', user.organizationId).order('changed_at', { ascending: false }).limit(30),
+      supabase.from('nlp_unknown_phrases').select('id,redacted_text,status,classified_intent').eq('organization_id', user.organizationId).order('created_at', { ascending: false }).limit(30),
+    ])
+    const error = rulesResult.error ?? versionsResult.error ?? unknownResult.error
+    setMessage(error ? '規則資料讀取失敗，請確認連線與資料庫版本。' : '')
+    if (!error) {
+      setRows((rulesResult.data ?? []) as Row[])
+      setVersions((versionsResult.data ?? []) as Version[])
+      setUnknown((unknownResult.data ?? []) as Unknown[])
+    }
+    setLoading(false)
+  }, [user, manager])
+
+  useEffect(() => { void load() }, [load])
+
+  async function mutate(task: () => Promise<{ error: { message: string } | null }>) {
+    setBusy(true)
+    try {
+      const result = await task()
+      if (result.error) setMessage('操作失敗，請檢查權限或規則內容。')
+      else { await load(); setMessage('已更新規則資料。測試確認後才啟用規則。') }
+    } catch { setMessage('網路中斷，操作未完成。') }
+    finally { setBusy(false) }
+  }
+
+  async function create() {
+    const value = term.normalize('NFKC').trim()
+    if (!user || !supabase || value.length < 2 || value.length > 80) {
+      setMessage('詞彙或語句請輸入 2 至 80 字。'); return
+    }
+    await mutate(async () => {
+      const result = await supabase!.from('nlp_rules').insert({
+        organization_id: user.organizationId,
+        rule_key: 'custom.' + crypto.randomUUID(),
+        kind, intent_id: intent, payload: { term: value },
+        enabled: false, created_by: user.id, updated_by: user.id,
+      })
+      return { error: result.error }
+    })
+    setTerm('')
+  }
+
+  if (!manager) return <section className="panel stack" role="alert"><h1>權限不足</h1><Link to="/more">返回更多</Link></section>
+  return (
+    <div className="stack fade-up">
+      <section className="panel stack">
+        <h1>語意培訓中心</h1>
+        <p className="muted">規則由管理者確認後啟用；此處不能授予新的業務操作權限。</p>
+        <Link to="/nlp-test">前往語意測試</Link>
+        {message && <p role="status">{message}</p>}
+        {loading && <p>載入中…</p>}
+        {!supabase && <p role="alert">目前沒有資料庫連線，規則管理暫停。</p>}
+      </section>
+      <section className="panel stack">
+        <h2>新增詞彙／句型</h2>
+        <label htmlFor="nlp-kind">類別</label>
+        <select id="nlp-kind" value={kind} onChange={e => setKind(e.target.value as Kind)} style={{ minHeight: 48 }}>
+          <option value="synonym">同義詞</option><option value="intent">意圖詞</option><option value="example">完整語句範例</option>
+        </select>
+        <label htmlFor="nlp-intent">正確意圖</label>
+        <select id="nlp-intent" value={intent} onChange={e => setIntent(e.target.value as IntentId)} style={{ minHeight: 48 }}>
+          {INTENTS.map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
+        <label htmlFor="nlp-term">詞彙或語句</label>
+        <input id="nlp-term" maxLength={80} value={term} onChange={e => setTerm(e.target.value)} style={{ minHeight: 48 }} />
+        <button type="button" disabled={busy || !supabase} onClick={() => void create()} style={{ minHeight: 48 }}>新增為停用規則</button>
+      </section>
+      <section className="panel stack">
+        <h2>規則管理</h2>
+        {!loading && rows.length === 0 && <p>尚無自訂規則。</p>}
+        {rows.map(row => <div key={row.id} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
+          <strong>{row.payload?.term ?? '(空白)'} · {row.intent_id}</strong>
+          <span>類別：{row.kind}　版本：{row.revision}　狀態：{row.enabled ? '已啟用' : '已停用'}</span>
+          <div className="row">
+            <button type="button" disabled={busy} onClick={() => { if (supabase) void mutate(async () => {
+              const result = await supabase!.from('nlp_rules').update({ enabled: !row.enabled }).eq('id', row.id).eq('organization_id', user!.organizationId)
+              return { error: result.error }
+            }) }}>{row.enabled ? '停用' : '啟用'}</button>
+            <button type="button" disabled={busy} onClick={() => {
+              const value = window.prompt('修改詞彙或語句（2 至 80 字）', row.payload?.term ?? '')?.normalize('NFKC').trim()
+              if (!value) return
+              if (value.length < 2 || value.length > 80) { setMessage('字數需介於 2 至 80。'); return }
+              if (supabase) void mutate(async () => {
+                const result = await supabase!.from('nlp_rules').update({ payload: { term: value }, enabled: false }).eq('id', row.id).eq('organization_id', user!.organizationId)
+                return { error: result.error }
+              })
+            }}>修改</button>
+            <button type="button" disabled={busy} onClick={() => {
+              if (supabase && window.confirm('確定刪除此規則？歷史版本仍保留供稽核。')) void mutate(async () => {
+                const result = await supabase!.from('nlp_rules').delete().eq('id', row.id).eq('organization_id', user!.organizationId)
+                return { error: result.error }
+              })
+            }}>刪除</button>
+          </div>
+        </div>)}
+      </section>
+      <section className="panel stack">
+        <h2>版本紀錄</h2>
+        {!loading && versions.length === 0 && <p>尚無修改紀錄。</p>}
+        {versions.map(v => <div key={v.id} className="row between">
+          <span>{v.snapshot?.payload?.term ?? v.rule_id} · 第 {v.revision} 版 · {v.change_kind}</span>
+          <button type="button" disabled={busy} onClick={() => {
+            if (!supabase || !window.confirm('確定回復這筆規則？回復後會保持停用，請重新測試。')) return
+            const current = rows.find(row => row.id === v.rule_id)
+            void mutate(async () => {
+              const values = { kind: v.snapshot.kind, intent_id: v.snapshot.intent_id, payload: v.snapshot.payload, priority: v.snapshot.priority, enabled: false }
+              const result = current
+                ? await supabase!.from('nlp_rules').update(values).eq('id', current.id).eq('organization_id', user!.organizationId)
+                : await supabase!.from('nlp_rules').insert({ ...values, organization_id: user!.organizationId, rule_key: v.snapshot.rule_key, created_by: user!.id, updated_by: user!.id })
+              return { error: result.error }
+            })
+          }}>回復為停用</button>
+        </div>)}
+      </section>
+      <section className="panel stack">
+        <h2>未知語句</h2>
+        {!loading && unknown.length === 0 && <p>目前沒有經授權收集的未知語句。</p>}
+        {unknown.map(item => <div key={item.id} className="stack">
+          <p>{item.redacted_text} · {item.status}</p>
+          <button type="button" disabled={busy} onClick={() => {
+            if (supabase && window.confirm('確定刪除此語句？')) void mutate(async () => {
+              const result = await supabase!.from('nlp_unknown_phrases').delete().eq('id', item.id).eq('organization_id', user!.organizationId)
+              return { error: result.error }
+            })
+          }}>刪除語句</button>
+        </div>)}
+      </section>
+      <section className="panel stack">
+        <h2>培訓統計</h2>
+        <p>詞彙：{rows.filter(r => r.kind === 'synonym').length}　語句範例：{rows.filter(r => r.kind === 'example').length}　啟用規則：{rows.filter(r => r.enabled).length}　待處理未知語句：{unknown.filter(r => r.status === 'pending').length}</p>
+        <p className="muted">目前尚無人工標註的驗證集，測試通過率與判斷正確率暫不提供。</p>
+      </section>
+    </div>
+  )
+}
