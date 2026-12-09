@@ -33,6 +33,8 @@ jobs:
         run: node supabase/tests/assemble-schema-baseline.mjs --check
       - name: Bootstrap isolated database and replay migrations
         run: bash supabase/tests/replay-isolated.sh
+      - name: Verify retired ERP catalog objects are absent
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
       - name: V1.1 manager authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
       - name: Atomic site assignment and membership authorization
@@ -110,6 +112,17 @@ jobs:
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash supabase/tests/initialize-schema-baseline.sh
+      - name: Verify no runtime references to retired ERP catalog objects
+        run: |
+          set +e
+          git grep -n -E '(^|[^[:alnum:]_])(purchase_mode|purchase_status|emergency_limit_event_type|protect_purchase_approval_transition)([^[:alnum:]_]|$)' -- src supabase/functions api public
+          result=$?
+          set -e
+          test "$result" -eq 1
+      - name: Apply restricted ERP catalog cleanup to independent baseline
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261209231400_v11_retire_erp_types_and_guard.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
       - name: V1.1 manager authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
       - name: Atomic site assignment and membership authorization
