@@ -1,3 +1,4 @@
+import { AnnouncementPopup } from '@/components/OrgAnnouncements'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { clearPostLoginRedirect } from '@/components/RequireAuth'
 import { PRODUCT } from '@/domain/rules'
@@ -51,6 +52,7 @@ export function AppShell() {
 
 
       <Outlet />
+      <AnnouncementPopup />
 
       {user ? (
         <nav className="bottom-nav" aria-label="主要導覽" style={{ gridTemplateColumns: `repeat(${primaryNavigation(user).length}, minmax(0, 1fr))` }}>
