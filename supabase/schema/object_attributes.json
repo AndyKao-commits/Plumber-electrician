@@ -8,12 +8,6 @@
     },
     {
       "acl": null,
-      "name": "emergency_limit_event_type",
-      "owner": "postgres",
-      "schema": "public"
-    },
-    {
-      "acl": null,
       "name": "job_type",
       "owner": "postgres",
       "schema": "public"
@@ -33,18 +27,6 @@
     {
       "acl": null,
       "name": "project_status",
-      "owner": "postgres",
-      "schema": "public"
-    },
-    {
-      "acl": null,
-      "name": "purchase_mode",
-      "owner": "postgres",
-      "schema": "public"
-    },
-    {
-      "acl": null,
-      "name": "purchase_status",
       "owner": "postgres",
       "schema": "public"
     },
