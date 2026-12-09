@@ -69,3 +69,6 @@ jobs:
         run: bash supabase/tests/v11_site_purge_concurrency.sh
       - name: Concurrent site deletion and finance confirmation
         run: bash supabase/tests/v11_site_delete_concurrency.sh
+
+      - name: Organization announcement authorization and dismissal
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql

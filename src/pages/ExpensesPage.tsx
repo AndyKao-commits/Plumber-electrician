@@ -731,7 +731,6 @@ export function ExpensesPage() {
         <h2 className="finance-pending-count">{pendingExpenses.length + pendingReceipts.length} 筆</h2>
         <p className="muted" style={{ margin: 0 }}>支出待審核 {pendingExpenses.length} · 收款待確認 {pendingReceipts.length}</p>
         {pendingExpenses.length + pendingReceipts.length === 0 ? <p className="muted">目前沒有待處理的支出或收款</p> : null}
-        <button type="button" className="btn btn-steel" onClick={() => showPending('all')}>只看這些</button>
         <button type="button" className="btn btn-ghost" onClick={() => showPending('expense')}>待審核支出 · {pendingExpenses.length} 筆</button>
         <button type="button" className="btn btn-ghost" onClick={() => showPending('receipt')}>待確認收款 · {pendingReceipts.length} 筆</button>
         <button type="button" className="btn btn-ghost" onClick={() => document.getElementById('finance-advances')?.scrollIntoView({ block: 'start' })}>待核銷代墊 · {openAdvances.length} 筆</button>
