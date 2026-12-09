@@ -1,5 +1,5 @@
 {
-  "source": "Production catalog snapshot 2026-12-09 minus verified retired ERP guard; production migration pending",
+  "source": "Production PostgreSQL 17.11 catalog, verified after restricted ERP cleanup 2026-12-09",
   "routines": [
     {
       "schema": "private",
