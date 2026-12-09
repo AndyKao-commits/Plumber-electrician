@@ -36,6 +36,15 @@ export function MorePage() {
         </div>
       </section>
 
+      {isBoss && (
+        <section className="panel stack more-menu-group">
+          <h2 className="more-menu-heading">語意培訓</h2>
+          <Link className="more-menu-item" to="/nlp-test">
+            <span>語意測試</span><span className="badge steel">管理員</span>
+            <span className="muted" aria-hidden="true">›</span>
+          </Link>
+        </section>
+      )}
       {groups.map((group) => (
         <section key={group.id} className="panel stack more-menu-group">
           <h2 className="more-menu-heading">{group.label}</h2>
