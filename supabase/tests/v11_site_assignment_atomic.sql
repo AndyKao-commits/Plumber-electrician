@@ -104,4 +104,40 @@ begin
  if not exists(select 1 from public.attendance where id='d1600000-0000-4000-8000-000000000001' and status='clocked_in' and clock_in_at=now() and clock_out_at is null and site_id='c1600000-0000-4000-8000-000000000002') then raise exception 'attendance changed'; end if;
  if (select count(*) from public.audit_logs where action='location_checkin.delete' and organization_id='a1600000-0000-4000-8000-000000000001')<>1 then raise exception 'location deletion audit missing or duplicated'; end if;
 end $location_test$;
+
+-- Independent attendance deletion: direct child IDs only, daily salary remains.
+select set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000001',true);
+insert into public.attendance_corrections(id,organization_id,user_id,attendance_id,proposed_clock_in_at,reason,status)
+values('e1600000-0000-4000-8000-000000000001',public.current_user_org_id(),'b1600000-0000-4000-8000-000000000004','d1600000-0000-4000-8000-000000000001',now(),'CI linked correction','pending');
+insert into public.salary_entries(id,organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,created_by,source,attendance_date,day_fraction)
+values('e1600000-0000-4000-8000-000000000002',public.current_user_org_id(),'b1600000-0000-4000-8000-000000000004','CI worker',
+ extract(year from now() at time zone 'Asia/Taipei')::int,extract(month from now() at time zone 'Asia/Taipei')::int,
+ (now() at time zone 'Asia/Taipei')::date,'base',1000,'CI daily wage','confirmed',auth.uid(),'attendance_daily',(now() at time zone 'Asia/Taipei')::date,1);
+set local role authenticated;
+do $att_test$
+declare aid uuid:='d1600000-0000-4000-8000-000000000001'; p jsonb; result jsonb;
+begin
+ p:=public.get_attendance_delete_preview(aid);
+ if p->>'locationCount' is distinct from '1' or p->>'correctionCount' is distinct from '1' or p->>'dailyWageCount' is distinct from '1' then raise exception 'attendance preview counts wrong: %',p; end if;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000004',true);
+ begin perform public.delete_attendance_confirmed(aid,p); raise exception 'worker deletion accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000003',true);
+ begin perform public.get_attendance_delete_preview(aid); raise exception 'supervisor preview accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000005',true);
+ begin perform public.get_attendance_delete_preview(aid); raise exception 'outside preview accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b1600000-0000-4000-8000-000000000002',true);
+ begin perform public.delete_attendance_confirmed(aid,p||'{"revision":"stale"}'); raise exception 'stale attendance preview accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ result:=public.delete_attendance_confirmed(aid,p);
+ if result->>'id' is distinct from aid::text then raise exception 'incorrect deletion result'; end if;
+ begin perform public.delete_attendance_confirmed(aid,p); raise exception 'duplicate attendance deletion accepted'; exception when insufficient_privilege then null; end;
+end $att_test$;
+reset role;
+do $$ begin
+ if exists(select 1 from public.attendance where id='d1600000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.location_checkins where attendance_id='d1600000-0000-4000-8000-000000000001')
+ or exists(select 1 from public.attendance_corrections where id='e1600000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.salary_entries where id='e1600000-0000-4000-8000-000000000002' and amount=1000 and status='confirmed')
+ or (select count(*) from public.audit_logs where action='attendance.delete' and target_id='d1600000-0000-4000-8000-000000000001')<>1
+ then raise exception 'attendance purge scope, salary or audit incorrect'; end if;
+end $$;
 rollback;
