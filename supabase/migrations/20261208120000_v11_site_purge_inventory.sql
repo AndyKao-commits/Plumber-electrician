@@ -1980,3 +1980,62 @@ end $delete$;
 revoke all on function public.get_quote_version_delete_preview(uuid),public.delete_quote_version_confirmed(uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.get_quote_version_delete_preview(uuid),public.delete_quote_version_confirmed(uuid,jsonb) to authenticated;
 notify pgrst,'reload schema';
+
+-- Quote-only scope. Field cash events survive: unlink their quotation and
+-- accounting representation, retaining the original receipt and evidence.
+create function private.quote_delete_scope(p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $scope$
+declare org uuid:=public.current_user_org_id(); q public.quotations%rowtype; bills uuid[]; milestones uuid[]; changes uuid[]; payments uuid[]; advances uuid[]; related jsonb; receipts uuid[];
+begin
+ if auth.uid() is null or org is null or not coalesce(public.current_user_is_boss_like(),false) or not coalesce(public.current_user_feature_enabled('quotes'),false) then raise exception '無權永久刪除報價' using errcode='42501'; end if;
+ select * into q from public.quotations where id=p_id and organization_id=org;
+ if not found then raise exception '找不到報價' using errcode='42501'; end if;
+ if not exists(select 1 from public.sites where id=q.project_id and organization_id=org) then raise exception '報價案件關聯不一致'; end if;
+ select coalesce(array_agg(id order by id),array[]::uuid[]) into bills from public.billing_documents where quotation_id=p_id;
+ select coalesce(array_agg(id order by id),array[]::uuid[]) into milestones from public.billing_milestones where quotation_id=p_id;
+ select coalesce(array_agg(id order by id),array[]::uuid[]) into changes from public.change_orders where quotation_id=p_id;
+ select coalesce(array_agg(id order by id),array[]::uuid[]) into payments from public.customer_payments where quotation_id=p_id;
+ select coalesce(array_agg(id order by id),array[]::uuid[]) into advances from public.customer_advances where quotation_id=p_id;
+ select coalesce(array_agg(id order by id),array[]::uuid[]) into receipts from public.cash_receipt_reports where quotation_id=p_id;
+ if exists(select 1 from public.billing_documents where (id=any(bills) and (organization_id is distinct from org or not coalesce(milestone_id=any(milestones),false))) or (milestone_id=any(milestones) and not id=any(bills)))
+ or exists(select 1 from public.payment_allocations where (payment_id=any(payments) or billing_document_id=any(bills)) and (organization_id is distinct from org or not (payment_id=any(payments) and billing_document_id=any(bills))))
+ or exists(select 1 from public.advance_applications where (advance_id=any(advances) or billing_document_id=any(bills)) and (organization_id is distinct from org or not (advance_id=any(advances) and billing_document_id=any(bills))))
+ or exists(select 1 from public.receipt_payment_links where (receipt_id=any(receipts) or payment_id=any(payments)) and (organization_id is distinct from org or not (receipt_id=any(receipts) and payment_id=any(payments))))
+ or exists(select 1 from public.customer_refunds where (quotation_id=p_id or payment_id=any(payments)) and (organization_id is distinct from org or quotation_id is distinct from p_id or (payment_id is not null and not payment_id=any(payments))))
+ or exists(select 1 from public.customer_credit_notes where (quotation_id=p_id or billing_document_id=any(bills)) and (organization_id is distinct from org or quotation_id is distinct from p_id or (billing_document_id is not null and not billing_document_id=any(bills))))
+ then raise exception '存在跨報價帳務關聯，未執行刪除'; end if;
+ select coalesce(jsonb_agg(to_jsonb(x) order by x.kind,x.id),'[]'::jsonb) into related from (
+ select 'item' kind,id,organization_id,to_jsonb(t) payload from public.quotation_items t where quotation_id=p_id
+ union all select 'version',id,organization_id,to_jsonb(t) from public.quotation_versions t where quotation_id=p_id
+ union all select 'milestone',id,organization_id,to_jsonb(t) from public.billing_milestones t where id=any(milestones)
+ union all select 'bill',id,organization_id,to_jsonb(t) from public.billing_documents t where id=any(bills)
+ union all select 'bill_item',id,organization_id,to_jsonb(t) from public.billing_document_items t where billing_document_id=any(bills)
+ union all select 'change',id,organization_id,to_jsonb(t) from public.change_orders t where id=any(changes)
+ union all select 'change_item',id,organization_id,to_jsonb(t) from public.change_order_items t where change_order_id=any(changes)
+ union all select 'payment',id,organization_id,to_jsonb(t) from public.customer_payments t where id=any(payments)
+ union all select 'allocation',id,organization_id,to_jsonb(t) from public.payment_allocations t where payment_id=any(payments)
+ union all select 'advance',id,organization_id,to_jsonb(t) from public.customer_advances t where id=any(advances)
+ union all select 'application',id,organization_id,to_jsonb(t) from public.advance_applications t where advance_id=any(advances)
+ union all select 'credit',id,organization_id,to_jsonb(t) from public.customer_credit_notes t where quotation_id=p_id
+ union all select 'refund',id,organization_id,to_jsonb(t) from public.customer_refunds t where quotation_id=p_id
+ union all select 'cost',id,organization_id,to_jsonb(t) from public.case_operating_costs t where quotation_id=p_id
+ union all select 'receipt',id,organization_id,to_jsonb(t) from public.cash_receipt_reports t where id=any(receipts)
+ union all select 'link',receipt_id,organization_id,to_jsonb(t) from public.receipt_payment_links t where receipt_id=any(receipts)
+ ) x;
+ if exists(select 1 from jsonb_array_elements(related) x where (x->>'organization_id')::uuid is distinct from org) then raise exception '報價組織關聯不一致'; end if;
+ return jsonb_build_object('id',p_id,'siteId',q.project_id,'description',q.title,'status',q.workflow_status,
+ 'billIds',to_jsonb(bills),'milestoneIds',to_jsonb(milestones),'changeIds',to_jsonb(changes),'paymentIds',to_jsonb(payments),'advanceIds',to_jsonb(advances),'receiptIds',to_jsonb(receipts),
+ 'versionCount',(select count(*) from public.quotation_versions where quotation_id=p_id),
+ 'record',to_jsonb(q),'related',related);
+end $scope$;
+revoke all on function private.quote_delete_scope(uuid) from public,anon,authenticated,service_role;
+create function public.get_quote_delete_preview(p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $preview$
+declare s jsonb:=private.quote_delete_scope(p_id);
+begin
+ return (s-'record'-'related')||jsonb_build_object('revision',md5(s::text),
+ 'relatedCount',jsonb_array_length(s->'related'));
+end $preview$;
+revoke all on function public.get_quote_delete_preview(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.get_quote_delete_preview(uuid) to authenticated;
+notify pgrst,'reload schema';
