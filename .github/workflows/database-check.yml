@@ -145,6 +145,8 @@ jobs:
         run: bash supabase/tests/replay-post-baseline.sh
       - name: NLP manager rule isolation and revision audit
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/nlp_management.sql
+      - name: NLP labelled cases and manual unknown isolation
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/nlp_training_cases.sql
       - name: RPC execution grants and search path regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_rpc_execute_hardening.sql
       - name: V1.1 manager authorization regression
