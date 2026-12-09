@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import type { IntentId } from '@/domain/nlpEngine'
+import { NlpCasePanel } from '@/components/NlpCasePanel'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
 
@@ -23,6 +24,9 @@ export function NlpTrainingPage() {
   const [versions, setVersions] = useState<Version[]>([])
   const [unknown, setUnknown] = useState<Unknown[]>([])
   const [term, setTerm] = useState('')
+  const [unknownText, setUnknownText] = useState('')
+  const [unknownConsent, setUnknownConsent] = useState(false)
+  const [unknownIntent, setUnknownIntent] = useState<IntentId>('todo.create')
   const [kind, setKind] = useState<Kind>('synonym')
   const [intent, setIntent] = useState<IntentId>('expense.advance')
   const [message, setMessage] = useState('')
@@ -149,11 +153,36 @@ export function NlpTrainingPage() {
           }}>回復為停用</button>
         </div>)}
       </section>
+      {user && <NlpCasePanel organizationId={user.organizationId} userId={user.id} rules={rows} />}
       <section className="panel stack">
         <h2>未知語句</h2>
+        <p className="muted">僅管理者手動登錄已去識別語句；不自動保存 LINE 訊息。</p>
+        <label htmlFor="nlp-unknown-text">待分類語句</label>
+        <textarea id="nlp-unknown-text" rows={2} maxLength={500} value={unknownText} onChange={e => setUnknownText(e.target.value)} style={{ width: '100%' }} />
+        <label><input type="checkbox" checked={unknownConsent} onChange={e => setUnknownConsent(e.target.checked)} /> 我已移除個資並確認保存</label>
+        <button type="button" disabled={busy || !supabase || !unknownConsent || !unknownText.trim()} onClick={() => {
+          const value = unknownText.normalize('NFKC').trim()
+          if (value.length < 2 || value.length > 500) { setMessage('語句請輸入 2 至 500 字。'); return }
+          if (supabase) void mutate(async () => {
+            const result = await supabase!.from('nlp_unknown_phrases').insert({ organization_id: user!.organizationId, redacted_text: value })
+            return { error: result.error }
+          }).then(() => { setUnknownText(''); setUnknownConsent(false) })
+        }}>加入待分類</button>
+        <label htmlFor="nlp-unknown-intent">人工分類意圖</label>
+        <select id="nlp-unknown-intent" value={unknownIntent} onChange={e => setUnknownIntent(e.target.value as IntentId)} style={{ minHeight: 48 }}>
+          {INTENTS.map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
         {!loading && unknown.length === 0 && <p>目前沒有經授權收集的未知語句。</p>}
         {unknown.map(item => <div key={item.id} className="stack">
           <p>{item.redacted_text} · {item.status}</p>
+          {item.status === 'pending' && <button type="button" disabled={busy} onClick={() => {
+            if (supabase && window.confirm('確認將這筆去識別語句標註為 ' + unknownIntent + '？此動作不會自動啟用規則。')) void mutate(async () => {
+              const result = await supabase!.from('nlp_unknown_phrases').update({
+                status: 'classified', classified_intent: unknownIntent, reviewed_by: user!.id, reviewed_at: new Date().toISOString(),
+              }).eq('id', item.id).eq('organization_id', user!.organizationId)
+              return { error: result.error }
+            })
+          }}>確認分類</button>}
           <button type="button" disabled={busy} onClick={() => {
             if (supabase && window.confirm('確定刪除此語句？')) void mutate(async () => {
               const result = await supabase!.from('nlp_unknown_phrases').delete().eq('id', item.id).eq('organization_id', user!.organizationId)
@@ -165,7 +194,7 @@ export function NlpTrainingPage() {
       <section className="panel stack">
         <h2>培訓統計</h2>
         <p>詞彙：{rows.filter(r => r.kind === 'synonym').length}　語句範例：{rows.filter(r => r.kind === 'example').length}　啟用規則：{rows.filter(r => r.enabled).length}　待處理未知語句：{unknown.filter(r => r.status === 'pending').length}</p>
-        <p className="muted">目前尚無人工標註的驗證集，測試通過率與判斷正確率暫不提供。</p>
+        <p className="muted">標註樣本的回歸結果見上方；此處清單最多載入規則 100 筆、未知語句 30 筆，不能視為全量統計或實際使用正確率。</p>
       </section>
     </div>
   )
