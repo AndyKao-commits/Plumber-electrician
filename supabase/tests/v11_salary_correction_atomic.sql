@@ -51,4 +51,49 @@ do $$ declare v_time timestamptz; begin
  if (select count(*) from public.audit_logs where action='salary.entry.correct' and target_id='e2200000-0000-4000-8000-000000000001')<>1 then raise exception 'correction audit count mismatch'; end if;
 end $$;
 reset role;
+
+-- Salary deletion preserves separately recorded payment and immutable snapshots,
+-- and suppresses automatic regeneration only for deliberately deleted dates.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2200000-0000-4000-8000-000000000001',true);
+insert into public.salary_entries(id,organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,created_by,source,attendance_date,day_fraction)
+values('e2200000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI staff',2026,12,'2026-12-02','base',2000,'CI daily wage','confirmed',auth.uid(),'attendance_daily','2026-12-02',1);
+insert into public.salary_payments(id,organization_id,employee_id,employee_name,settlement_year,settlement_month,amount,paid_on,created_by)
+values('e2200000-0000-4000-8000-000000000003',public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI staff',2026,12,2000,'2026-12-03',auth.uid());
+do $salary_delete$
+declare eid uuid:='e2200000-0000-4000-8000-000000000001'; daily uuid:='e2200000-0000-4000-8000-000000000002'; pid uuid:='e2200000-0000-4000-8000-000000000003'; sid uuid; cid uuid; p jsonb; snap jsonb;
+begin
+ sid:=(public.confirm_salary_statement('b2200000-0000-4000-8000-000000000002',2026,12)).id;
+ perform public.release_salary_statement(sid);
+ select to_jsonb(s) into snap from public.salary_statements s where id=sid;
+ select id into strict cid from public.salary_entry_corrections where salary_entry_id=eid;
+ p:=public.get_salary_delete_preview('entry',eid);
+ if p->>'correctionCount' is distinct from '1' or p->>'statementCount' is distinct from '1' then raise exception 'salary scope mismatch: %',p; end if;
+ perform set_config('request.jwt.claim.sub','b2200000-0000-4000-8000-000000000002',true);
+ begin perform public.delete_salary_confirmed('entry',eid,p); raise exception 'staff deleted salary'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b2200000-0000-4000-8000-000000000001',true);
+ begin perform public.delete_salary_confirmed('entry',eid,p||'{"revision":"stale"}'); raise exception 'stale salary preview accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ perform public.delete_salary_confirmed('correction',cid,public.get_salary_delete_preview('correction',cid));
+ if (select amount from public.salary_entries where id=eid)<>2000 or exists(select 1 from public.salary_entry_corrections where id=cid) then raise exception 'correction deletion changed amount'; end if;
+ perform public.correct_salary_entry_atomic(eid,2500,null,null,false,'CI related correction',(select updated_at from public.salary_entries where id=eid));
+ perform public.delete_salary_confirmed('entry',eid,public.get_salary_delete_preview('entry',eid));
+ if exists(select 1 from public.salary_entries where id=eid) or exists(select 1 from public.salary_entry_corrections where salary_entry_id=eid)
+ or not exists(select 1 from public.salary_payments where id=pid) or (select to_jsonb(s) from public.salary_statements s where id=sid) is distinct from snap then raise exception 'entry deletion scope wrong'; end if;
+ perform public.delete_salary_confirmed('entry',daily,public.get_salary_delete_preview('entry',daily));
+ if public.list_deleted_daily_wage_dates('b2200000-0000-4000-8000-000000000002',2026,12) is distinct from '["2026-12-02"]'::jsonb then raise exception 'deleted daily date missing'; end if;
+ begin
+  insert into public.salary_entries(organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,created_by,source,attendance_date,day_fraction)
+  values(public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI staff',2026,12,'2026-12-02','base',2000,'CI regenerate','pending',auth.uid(),'attendance_daily','2026-12-02',1);
+  raise exception 'deleted daily wage regenerated';
+ exception when unique_violation then if sqlerrm not like '%deleted_daily_wage_dates_pkey%' then raise; end if; end;
+ insert into public.salary_entries(organization_id,user_id,user_name,period_year,period_month,entry_date,category,amount,title,status,created_by,source,attendance_date,day_fraction)
+ values(public.current_user_org_id(),'b2200000-0000-4000-8000-000000000002','CI staff',2026,12,'2026-12-04','base',2000,'CI unaffected date','pending',auth.uid(),'attendance_daily','2026-12-04',1);
+ perform public.delete_salary_confirmed('payment',pid,public.get_salary_delete_preview('payment',pid));
+ if exists(select 1 from public.salary_payments where id=pid) or (select to_jsonb(s) from public.salary_statements s where id=sid) is distinct from snap then raise exception 'payment deletion changed snapshot'; end if;
+ perform public.delete_salary_confirmed('statement',sid,public.get_salary_delete_preview('statement',sid));
+ if exists(select 1 from public.salary_statements where id=sid) or not exists(select 1 from public.salary_entries where attendance_date='2026-12-04' and source='attendance_daily') then raise exception 'statement deletion scope wrong'; end if;
+ begin perform public.delete_salary_confirmed('statement',sid,'{}'); raise exception 'duplicate deletion accepted'; exception when insufficient_privilege then null; end;
+ if (select count(*) from public.audit_logs where organization_id=public.current_user_org_id() and action in ('salary.entry.delete','salary.payment.delete','salary.statement.delete','salary.correction.delete'))<>5 then raise exception 'salary delete audit mismatch'; end if;
+end $salary_delete$;
+reset role;
 rollback;
