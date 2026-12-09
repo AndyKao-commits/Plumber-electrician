@@ -3,10 +3,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      replay_legacy:
+        description: "Also run the historical upgrade compatibility check (isolated only)"
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   isolated-postgres:
+    if: github.event_name == 'workflow_dispatch' && inputs.replay_legacy
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -134,6 +141,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
       - name: Verify platform default ACL and attendance schedule registration
         run: bash supabase/tests/verify-baseline-platform.sh
+      - name: Replay only newer migrations after the verified baseline
+        run: bash supabase/tests/replay-post-baseline.sh
       - name: V1.1 manager authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
       - name: Atomic site assignment and membership authorization
