@@ -37,6 +37,17 @@ BEGIN
     WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='storage' AND c.table_name='buckets' AND c.column_name=required.name)) THEN
     RAISE EXCEPTION 'Missing Storage bucket configuration columns';
   END IF;
+  IF EXISTS (SELECT required.name FROM (VALUES ('id'),('bucket_id'),('name'),('version')) required(name)
+    WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='storage' AND c.table_name='objects' AND c.column_name=required.name)) THEN
+    RAISE EXCEPTION 'Missing Storage object catalog columns';
+  END IF;
+  IF NOT has_table_privilege('postgres','storage.objects','SELECT') OR NOT has_table_privilege('postgres','storage.buckets','SELECT') THEN
+    RAISE EXCEPTION 'Application owner cannot read Storage catalog';
+  END IF;
+  IF EXISTS (SELECT required.name FROM (VALUES ('anon'),('authenticated'),('service_role'),('pg_database_owner'),('supabase_admin')) required(name)
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=required.name)) THEN
+    RAISE EXCEPTION 'Missing Supabase platform roles';
+  END IF;
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='storage.objects'::regclass) THEN RAISE EXCEPTION 'Storage object RLS must remain enabled'; END IF;
 END $;
 SQL
