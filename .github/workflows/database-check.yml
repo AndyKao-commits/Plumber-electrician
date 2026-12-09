@@ -123,6 +123,10 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261209231400_v11_retire_erp_types_and_guard.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          PGOPTIONS='-c search_path=public,extensions' psql -X -v ON_ERROR_STOP=1 -A -t -F $'\t' -f supabase/tests/schema-baseline-fingerprint.sql > "$tmp"
+          node supabase/tests/compare-schema-fingerprints.mjs "$tmp" --after-erp-cleanup
       - name: V1.1 manager authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
       - name: Atomic site assignment and membership authorization
