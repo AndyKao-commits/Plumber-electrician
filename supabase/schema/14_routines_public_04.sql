@@ -32,46 +32,6 @@ begin
 end;
 $function$;
 
--- public.protect_purchase_approval_transition()
--- Source MD5: 0bf3b2f5857d33bf7706686b1af59ed9
-CREATE OR REPLACE FUNCTION public.protect_purchase_approval_transition()
- RETURNS trigger
- LANGUAGE plpgsql
- SET search_path TO 'public'
-AS $function$
-declare
-  v_role text := public.current_user_role();
-begin
-  if new.organization_id is distinct from old.organization_id
-     or new.user_id is distinct from old.user_id then
-    raise exception 'purchase ownership fields are immutable';
-  end if;
-
-  if new.status is distinct from old.status
-     and new.status::text in ('approved', 'rejected') then
-    if v_role not in ('boss', 'owner', 'admin') then
-      raise exception '無權核准此採購';
-    end if;
-    if new.user_id = auth.uid() and v_role not in ('boss', 'owner') then
-      raise exception '只有老闆身分可以自行核准自己的採購';
-    end if;
-    if new.approved_by is distinct from auth.uid() or new.approved_at is null then
-      raise exception '核准人與核准時間不完整';
-    end if;
-  end if;
-
-  if (
-    new.approved_by is distinct from old.approved_by
-    or new.approved_at is distinct from old.approved_at
-    or new.rejected_reason is distinct from old.rejected_reason
-  ) and v_role not in ('boss', 'owner', 'admin') then
-    raise exception '無權變更採購核准欄位';
-  end if;
-
-  return new;
-end;
-$function$;
-
 -- public.protect_quotation_privileged_transition()
 -- Source MD5: 80650d07c1f686b92f250f0710ac7f22
 CREATE OR REPLACE FUNCTION public.protect_quotation_privileged_transition()
