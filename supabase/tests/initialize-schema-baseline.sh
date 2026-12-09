@@ -49,7 +49,7 @@ BEGIN
     RAISE EXCEPTION 'Missing Supabase platform roles';
   END IF;
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='storage.objects'::regclass) THEN RAISE EXCEPTION 'Storage object RLS must remain enabled'; END IF;
-END $;
+END $$;
 SQL
 if [[ "${1:-}" == --preflight ]]; then
   echo 'PG17 application prerequisites passed'
