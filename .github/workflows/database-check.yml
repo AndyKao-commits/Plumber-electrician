@@ -98,6 +98,12 @@ jobs:
       PGDATABASE: postgres
     steps:
       - uses: actions/checkout@v4
+      - name: Supply Storage API catalog fixture in the isolated service only
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
+          docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < supabase/tests/pg17-storage-fixture.sql
       - name: Initialize current schema independently and compare production fingerprints
         run: bash supabase/tests/initialize-schema-baseline.sh
       - name: V1.1 manager authorization regression
