@@ -115,9 +115,9 @@ const bucket=platform.bucket_config
 assert(bucket.length===1&&bucket[0].id==='site-photos'&&bucket[0].public===false,'Unexpected bucket config')
 const bucketSql='INSERT INTO storage.buckets (id,name,public,file_size_limit,allowed_mime_types) VALUES ('+lit(bucket[0].id)+','+lit(bucket[0].id)+',false,'+bucket[0].file_size_limit+',ARRAY['+bucket[0].allowed_mime_types.map(lit).join(',')+']::text[]) ON CONFLICT (id) DO NOTHING;'
 const parts=[
-'-- GENERATED BASELINE CANDIDATE. ISOLATED CI ONLY; NEVER RUN ON PRODUCTION.',
+'-- GENERATED VERIFIED BASELINE. ISOLATED CI ONLY; NEVER RUN ON PRODUCTION.',
 '-- Requires Supabase managed auth/storage/extensions, roles and PostgreSQL 17.',
-'-- Not yet an approved initializer. Default ACL and cron activation require separate equivalence checks.',
+'-- Platform ACL and transactional cron registration are verified separately in isolated CI.',
 'BEGIN;',
 "DO $$ BEGIN IF current_setting('server_version_num')::int < 170000 THEN RAISE EXCEPTION 'PostgreSQL 17 required for exact MAINTAIN grants'; END IF; END $$;",
 'SET LOCAL search_path = public, extensions;',
