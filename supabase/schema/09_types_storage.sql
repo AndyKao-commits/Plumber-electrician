@@ -1,15 +1,12 @@
 -- Reference only: current enum definitions and Storage policies. Not a migration.
 -- Existing Supabase managed schemas/extensions are prerequisites.
--- Legacy enum names are intentionally captured pending dependency review, not recreated in production.
+-- Post-cleanup candidate: three retired ERP enum definitions excluded; production migration pending.
 
 CREATE TYPE "public"."attendance_status" AS ENUM ('clocked_in', 'clocked_out');
-CREATE TYPE "public"."emergency_limit_event_type" AS ENUM ('RESERVE', 'RELEASE', 'ADJUST');
 CREATE TYPE "public"."job_type" AS ENUM ('project', 'repair', 'purchase', 'office', 'other');
 CREATE TYPE "public"."pay_type" AS ENUM ('monthly', 'daily', 'hourly');
 CREATE TYPE "public"."project_kind" AS ENUM ('formal', 'repair');
 CREATE TYPE "public"."project_status" AS ENUM ('active', 'pending_close', 'closed', 'warranty');
-CREATE TYPE "public"."purchase_mode" AS ENUM ('normal', 'emergency');
-CREATE TYPE "public"."purchase_status" AS ENUM ('draft', 'pending_approval', 'approved', 'purchased', 'rejected', 'cancelled');
 CREATE TYPE "public"."quotation_item_kind" AS ENUM ('material', 'labor', 'other');
 CREATE TYPE "public"."quote_status" AS ENUM ('draft', 'published', 'void');
 CREATE TYPE "public"."tax_mode" AS ENUM ('inclusive', 'exclusive', 'zero');
