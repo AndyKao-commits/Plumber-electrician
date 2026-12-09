@@ -1750,3 +1750,51 @@ end $preview$;
 revoke all on function public.get_field_finance_delete_preview(text,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.get_field_finance_delete_preview(text,uuid) to authenticated;
 notify pgrst,'reload schema';
+
+create function public.delete_field_finance_confirmed(p_kind text,p_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $delete$
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); s jsonb; current_preview jsonb; m jsonb; e uuid[]; r uuid[]; a uuid[]; photos uuid[]; drafts uuid[]; pending int;
+begin
+ if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可永久刪除收支' using errcode='42501'; end if;
+ lock table public.expense_reports,public.cash_receipt_reports,public.employee_advances,public.receipt_payment_links,public.photo_uploads,public.construction_reports,public.line_flow_drafts,public.line_event_leases in share row exclusive mode nowait;
+ if exists(select 1 from public.line_event_leases l join public.profiles p on p.line_user_id=l.line_user_id where p.organization_id=v_org and l.expires_at>clock_timestamp()) then raise exception '團隊 LINE 操作處理中，請稍後重新確認' using errcode='55P03'; end if;
+ s:=private.field_finance_delete_scope(p_kind,p_id);
+ current_preview:=public.get_field_finance_delete_preview(p_kind,p_id);
+ if p_preview is distinct from current_preview then raise exception '收支資料已變更，請重新確認'; end if;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into e from jsonb_array_elements_text(s->'expenseIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into r from jsonb_array_elements_text(s->'receiptIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into a from jsonb_array_elements_text(s->'advanceIds') x;
+ m:=s->'media';
+ if exists(select 1 from public.sites where id=p_id) or exists(select 1 from public.temporary_locations where id=p_id) or exists(select 1 from private.site_purge_media_cleanup where site_id=p_id) then raise exception '清除識別碼重複'; end if;
+ if exists(select 1 from jsonb_array_elements(m->'paths') x where x->>'disposition' not in ('eligible','preserve_shared')
+ or (x->>'invalid_org_prefix')::boolean or (x->>'missing_registration')::boolean or (x->>'deletion_in_progress')::boolean
+ or jsonb_array_length(x->'photo_refs')<>1 or jsonb_array_length(x->'catalog_rows')<>1) then raise exception '附件關聯異常，未執行刪除'; end if;
+ select coalesce(array_agg((x->>'id')::uuid),array[]::uuid[]) into drafts from jsonb_array_elements(m->'submitted_drafts') x;
+ select coalesce(array_agg((p->>'id')::uuid),array[]::uuid[]) into photos from jsonb_array_elements(m->'paths') x cross join lateral jsonb_array_elements(x->'photo_refs') p where x->>'disposition'='eligible';
+ if exists(select 1 from public.photo_uploads p where p.id=any(photos) and (p.organization_id is distinct from v_org or p.site_id is not null or (p.batch_id is not null and not exists(select 1 from public.line_flow_drafts d where d.id=any(drafts) and d.cash_submission_batch_id=p.batch_id and d.profile_id=p.uploaded_by))))
+ or exists(select 1 from public.line_flow_drafts d join public.photo_uploads p on p.batch_id=d.cash_submission_batch_id where d.id=any(drafts) and (p.organization_id is distinct from v_org or p.uploaded_by is distinct from d.profile_id or not p.id=any(photos)))
+ then raise exception '附件批次關聯異常，未執行刪除'; end if;
+ if exists(select 1 from pg_constraint k where k.contype='f' and k.confrelid in ('public.expense_reports'::regclass,'public.employee_advances'::regclass,'public.cash_receipt_reports'::regclass,'public.photo_uploads'::regclass)
+ and not (cardinality(k.conkey)=1 and cardinality(k.confkey)=1 and k.confkey[1]=(select attnum from pg_attribute where attrelid=k.confrelid and attname='id' and not attisdropped) and
+ ((k.confrelid='public.expense_reports'::regclass and k.conrelid='public.employee_advances'::regclass and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='expense_report_id' and not attisdropped))
+ or (k.confrelid='public.cash_receipt_reports'::regclass and k.conrelid='public.receipt_payment_links'::regclass and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='receipt_id' and not attisdropped))
+ or (k.confrelid='public.photo_uploads'::regclass and k.conrelid='public.construction_reports'::regclass and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='photo_upload_id' and not attisdropped)))))
+ then raise exception '存在未確認的收支關聯，未執行刪除'; end if;
+ insert into private.site_purge_media_cleanup(site_id,site_name,organization_id,actor_id,storage_path,object_id,object_version)
+ select p_id,'收支：'||(s->>'description'),v_org,v_actor,x->>'path',(x->'catalog_rows'->0->>'id')::uuid,x->'catalog_rows'->0->>'version'
+ from jsonb_array_elements(m->'paths') x where x->>'disposition'='eligible';
+ get diagnostics pending=row_count;
+ delete from public.employee_advances where id=any(a) and organization_id=v_org;
+ delete from public.expense_reports where id=any(e) and organization_id=v_org;
+ delete from public.cash_receipt_reports where id=any(r) and organization_id=v_org;
+ delete from public.photo_uploads where id=any(photos) and organization_id=v_org;
+ delete from public.line_flow_drafts where id=any(drafts) and organization_id=v_org;
+ if exists(select 1 from public.employee_advances where id=any(a)) or exists(select 1 from public.expense_reports where id=any(e)) or exists(select 1 from public.cash_receipt_reports where id=any(r)) then raise exception '收支刪除未確認'; end if;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_org,'field_finance.'||p_kind||'.delete',v_actor,name,p_kind,p_id::text,s::text,'ok' from public.profiles where id=v_actor and organization_id=v_org;
+ if not found then raise exception '收支刪除稽核失敗'; end if;
+ return current_preview||jsonb_build_object('storage_pending',pending);
+end $delete$;
+revoke all on function public.delete_field_finance_confirmed(text,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.delete_field_finance_confirmed(text,uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
