@@ -1,4 +1,3 @@
-import { AnnouncementAdmin } from '@/components/OrgAnnouncements'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
@@ -275,7 +274,6 @@ export function SettingsPage() {
         <div className="empty" style={{ color: 'var(--danger)' }}>{error.message}</div>
       ) : null}
 
-      <AnnouncementAdmin />
       <form className="panel stack" onSubmit={(e) => void onSubmit(e)}>
         <strong>審核門檻</strong>
         <div className="field">

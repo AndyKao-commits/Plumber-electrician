@@ -10,6 +10,7 @@ import { HomePage } from '@/pages/HomePage'
 import { LineBindCallbackPage } from '@/pages/LineBindCallbackPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MorePage } from '@/pages/MorePage'
+import { AnnouncementAdmin } from '@/components/OrgAnnouncements'
 import { NotificationsPage } from '@/pages/NotificationsPage'
 import { PhotosPage } from '@/pages/PhotosPage'
 import { SettingsPage } from '@/pages/SettingsPage'
@@ -117,6 +118,7 @@ export default function App() {
             <Route path="/todos" element={<Protected><TodosPage /></Protected>} />
             <Route path="/team" element={<Protected><TeamPage /></Protected>} />
             <Route path="/photos" element={<Protected><PhotosPage /></Protected>} />
+            <Route path="/announcements" element={<Protected><AnnouncementAdmin /></Protected>} />
             <Route path="/settings" element={<Protected><SettingsPage /></Protected>} />
             <Route path="/profile" element={<Protected><ProfilePage /></Protected>} />
             <Route path="/access" element={<Protected><AccessPage /></Protected>} />
