@@ -62,3 +62,12 @@
 - --emit-sql 僅輸出候選 SQL；尚非可部署或已驗證的初始化腳本。不得套用至正式資料庫。
 - 正式 PostgreSQL 為 17.11；現行 Database Check 服務映像為 PostgreSQL 15.8。正式 ACL 包含 PG17 MAINTAIN 權限，因此不刪減權限以假裝等價。靜態檢查可先在既有 CI 執行；完整初始化需使用相容的 PostgreSQL 17 既有隔離 CI，並檢查 Supabase 管理 schema、預設 ACL、排程與功能回歸。
 - 3 個無引用的舊 ERP 型別仍留在現行基準中，尚未執行正式刪除。待完成依賴及程式碼清查後使用獨立 Migration 移除，並重新擷取基準。
+
+## 第五階段：獨立初始化與現行結構比對
+
+- 原有 PostgreSQL 15 歷史升級 CI 保留；同一 Database Check workflow 增加短暫 PostgreSQL 17.12 隔離驗證工作（不建立任何額外長期測試環境）。正式資料庫 17.11 不變。
+- initialize-schema-baseline.sh 只允許 GitHub Actions 本機隔離 service 且要求 application schema 為空。直接由現行分類 SQL 初始化，不重播歷史 Migration；不得用於正式環境。
+- schema-baseline-fingerprint.sql 與 fingerprints.json：正式資料庫唯讀擷取 885 個物件的標準化校驗值，含 53 張表、304 個約束、138 個索引、135 條政策、151 個函式、12 個 Enum、2 個 Schema 及 90 個觸發器；表欄位、ACL 與 grantor、所有權、RLS、函式定義均納入相應校驗。
+- compare-schema-fingerprints.mjs：逐項比對，缺少、多餘或變更即使 CI 失敗；不跳過 ACL 差異。
+- 只有完整比對成功才進入既有業務回歸；目前待 CI 實際執行。預設 ACL、cron 排程及 Supabase 管理物件的完整平台等價仍須另行核對，不把此候選視為正式初始化器。
+- 本輪未變更正式資料庫、任何歷史 Migration 或正式部署流程。
