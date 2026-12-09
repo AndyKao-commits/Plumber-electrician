@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { FieldFinanceDeleteButton } from '@/components/FieldFinanceDeleteButton'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
 import { ReceiptSignatureSheet } from '@/components/ReceiptSignatureSheet'
@@ -63,7 +64,6 @@ export function ExpensesPage() {
     createExpenseError,
     reviewExpense,
     cancelExpense,
-    purgeExpense,
     createReceipt,
     isCreatingReceipt,
     createReceiptError,
@@ -75,14 +75,12 @@ export function ExpensesPage() {
     voidLinkedReceiptPayment,
     isVoidingLinkedReceiptPayment,
     cancelReceipt,
-    purgeReceipt,
     createAdvance,
     isCreatingAdvance,
     createAdvanceError,
     settleAdvances,
     isSettlingAdvances,
     settleAdvancesError,
-    cancelAdvance,
   } = useFieldFinance(user?.id)
 
   const [expenseLocationChoice, setExpenseLocationChoice] = useState('')
@@ -843,24 +841,7 @@ export function ExpensesPage() {
                   </div>
                   <span className={`badge ${a.status === 'cancelled' ? 'cancel' : a.status === 'open' ? 'pending' : 'ok'}`}>{ADVANCE_STATUS_LABELS[a.status]}</span>
                 </div>
-                {isBoss && a.status !== 'cancelled' ? (
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          `確定刪除代墊「${a.item}」NT$${a.amount.toLocaleString()}？`,
-                        )
-                      ) {
-                        return
-                      }
-                      void cancelAdvance({ id: a.id })
-                    }}
-                  >
-                    刪除代墊
-                  </button>
-                ) : null}
+                {isBoss ? <FieldFinanceDeleteButton kind="advance" recordId={a.id} disabled={isSettlingAdvances} /> : null}
               </div>
             ))}
           </>
@@ -1233,24 +1214,7 @@ export function ExpensesPage() {
                     取消作廢
                   </button>
                 ) : null}
-                {isBoss && exp?.status === 'cancelled' ? (
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          `永久刪除已作廢支出「${exp.item}」？刪除後無法復原。`,
-                        )
-                      ) {
-                        return
-                      }
-                      void purgeExpense({ id: exp.id })
-                    }}
-                  >
-                    永久刪除
-                  </button>
-                ) : null}
+                {isBoss && exp ? <FieldFinanceDeleteButton kind="expense" recordId={exp.id} /> : null}
                 {isBoss && rc && rc.status !== 'cancelled' ? (
                   <button
                     type="button"
@@ -1271,24 +1235,7 @@ export function ExpensesPage() {
                     {linkByReceipt.has(rc.id) ? '現場與帳務共同作廢' : '取消作廢'}
                   </button>
                 ) : null}
-                {isBoss && rc?.status === 'cancelled' && !linkByReceipt.has(rc.id) ? (
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          `永久刪除已作廢收款 NT$${rc.amount.toLocaleString()}？刪除後無法復原。`,
-                        )
-                      ) {
-                        return
-                      }
-                      void purgeReceipt({ id: rc.id })
-                    }}
-                  >
-                    永久刪除
-                  </button>
-                ) : null}
+                {isBoss && rc ? <FieldFinanceDeleteButton kind="receipt" recordId={rc.id} disabled={!receiptPaymentReady || isVoidingLinkedReceiptPayment || isLinkingReceiptPayment} /> : null}
               </div>
             )
           })
