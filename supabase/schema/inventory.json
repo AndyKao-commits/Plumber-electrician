@@ -1,6 +1,6 @@
 {
-  "status": "post_cleanup_baseline_candidate",
-  "source": "Production catalog snapshot 2026-12-09 minus four ERP objects; isolated cleanup verified in Database Check #372; production migration pending",
+  "status": "production_verified_baseline",
+  "source": "Production PostgreSQL 17.11 catalog; verified after migration 20261209231400 on 2026-12-09",
   "captured_on": "2026-12-09",
   "migration": "20261209231400_v11_retire_erp_types_and_guard",
   "groups": {
