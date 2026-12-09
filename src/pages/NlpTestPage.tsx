@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
-import { understandWorkText, type SemanticResult } from '@/domain/nlpEngine'
+import { understandWorkText, type ManagedSemanticRule, type SemanticResult } from '@/domain/nlpEngine'
 import { useUser } from '@/hooks/useUser'
+import { supabase } from '@/lib/supabase'
 
 const INTENT_LABELS: Record<string, string> = {
   'attendance.clock_in': '上班',
@@ -24,6 +25,23 @@ export function NlpTestPage() {
   const { user } = useUser()
   const [input, setInput] = useState('')
   const [result, setResult] = useState<SemanticResult | null>(null)
+  const [rules, setRules] = useState<ManagedSemanticRule[]>([])
+  const [ruleError, setRuleError] = useState(false)
+  const [rulesLoading, setRulesLoading] = useState(true)
+  useEffect(() => {
+    if (!user || !isBossLike(user) || !supabase) { setRulesLoading(false); return }
+    let active = true
+    void supabase.from('nlp_rules').select('kind,intent_id,payload,priority,enabled')
+      .eq('organization_id', user.organizationId).eq('enabled', true).limit(100).then(({ data, error }) => {
+        if (!active) return
+        setRuleError(Boolean(error))
+        setRules(error ? [] : (data ?? []).filter(row => typeof row.payload?.term === 'string').map(row => ({
+          kind: row.kind, intentId: row.intent_id, term: row.payload.term, priority: row.priority, enabled: row.enabled,
+        })))
+        setRulesLoading(false)
+      })
+    return () => { active = false }
+  }, [user])
   if (!isBossLike(user)) {
     return <section className="panel stack" role="alert"><h1>權限不足</h1><p>此功能僅供管理者使用。</p><Link to="/more">返回更多</Link></section>
   }
@@ -31,7 +49,11 @@ export function NlpTestPage() {
     <div className="stack fade-up">
       <section className="panel stack">
         <h1>語意測試</h1>
-        <p className="muted">第一階段測試功能。只在目前頁面判斷文字，不會保存語句或變更工程資料。</p>
+        <p className="muted">只在目前頁面判斷文字，不會保存語句或變更工程資料。</p>
+        <Link to="/nlp-training">管理規則與版本</Link>
+        {rulesLoading && <p>載入規則中…</p>}
+        {ruleError && <p role="alert">自訂規則載入失敗，測試暫停。請確認資料庫版本與權限。</p>}
+        {!rulesLoading && !ruleError && <p>已載入自訂規則：{rules.length} 筆</p>}
         <label htmlFor="nlp-text">輸入工作用語</label>
         <textarea
           id="nlp-text"
@@ -42,7 +64,7 @@ export function NlpTestPage() {
           placeholder="例如：今天錦州街買水管花了八百塊，我先墊的"
           style={{ width: '100%', minHeight: 100 }}
         />
-        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim()} onClick={() => setResult(understandWorkText(input))}>測試判斷</button>
+        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading || ruleError} onClick={() => setResult(understandWorkText(input, new Date(), rules))}>測試判斷</button>
       </section>
       {result && (
         <section className="panel stack" aria-live="polite">
