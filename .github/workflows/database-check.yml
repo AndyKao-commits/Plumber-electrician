@@ -3,10 +3,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      replay_legacy:
+        description: "Also run the historical upgrade compatibility check (isolated only)"
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   isolated-postgres:
+    if: github.event_name == 'workflow_dispatch' && inputs.replay_legacy
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -29,8 +36,113 @@ jobs:
       PGDATABASE: postgres
     steps:
       - uses: actions/checkout@v4
+      - name: Current schema reference static integrity and ordered assembly
+        run: node supabase/tests/assemble-schema-baseline.mjs --check
       - name: Bootstrap isolated database and replay migrations
         run: bash supabase/tests/replay-isolated.sh
+      - name: Verify retired ERP catalog objects are absent
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
+      - name: V1.1 manager authorization regression
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
+      - name: Atomic site assignment and membership authorization
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_site_assignment_atomic.sql
+      - name: Atomic LINE cash submission and rollback
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_line_cash_atomic.sql
+      - name: Atomic authenticated field finance audit
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_field_finance_audit.sql
+      - name: Atomic salary setting and correction rollback
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_salary_correction_atomic.sql
+      - name: Atomic expense category reorder and authorization
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_expense_category_swap.sql
+      - name: Atomic access and todo audit and LINE expiry guards
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_access_todo_expiry_guards.sql
+      - name: Atomic notice completion and spend setting audit
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_notice_spend_audit.sql
+      - name: Disabled account authorization and reactivation
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_disabled_account_guard.sql
+      - name: Signup tenant isolation and existing membership
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_signup_tenant_isolation.sql
+      - name: Billing lifecycle authorization and atomic history
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_billing_lifecycle.sql
+      - name: Atomic construction report and photo association
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_construction_report_atomic.sql
+      - name: Site purge dependency preview authorization and counts
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_site_purge_inventory.sql
+      - name: Concurrent receipt confirmations
+        run: bash supabase/tests/v11_receipt_concurrency.sh
+      - name: Concurrent field receipt and Payment ID linking
+        run: bash supabase/tests/v11_receipt_payment_concurrency.sh
+      - name: Concurrent billing lifecycle and attendance approval
+        run: bash supabase/tests/v11_billing_attendance_concurrency.sh
+      - name: Concurrent salary statement confirmation and isolated period writes
+        run: bash supabase/tests/v11_salary_concurrency.sh
+      - name: Concurrent new site purge and finance writer
+        run: bash supabase/tests/v11_site_purge_concurrency.sh
+      - name: Concurrent site deletion and finance confirmation
+        run: bash supabase/tests/v11_site_delete_concurrency.sh
+
+      - name: Organization announcement authorization and dismissal
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql
+
+  isolated-baseline-postgres17:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: supabase/postgres:17.12.0.006
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Supply Storage API catalog fixture in the isolated service only
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
+          docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < supabase/tests/pg17-storage-fixture.sql
+      - name: Enable pg_cron in the ephemeral PostgreSQL 17 service
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
+          docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS pg_cron;
+          GRANT USAGE ON SCHEMA cron TO postgres;
+          GRANT EXECUTE ON FUNCTION cron.schedule(text,text,text) TO postgres;
+          GRANT SELECT ON cron.job TO postgres;
+          SQL
+      - name: Verify PostgreSQL 17 application prerequisites
+        run: bash supabase/tests/initialize-schema-baseline.sh --preflight
+      - name: Initialize current schema independently and compare production fingerprints
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash supabase/tests/initialize-schema-baseline.sh
+      - name: Verify no runtime references to retired ERP catalog objects
+        run: |
+          set +e
+          git grep -n -E '(^|[^[:alnum:]_])(purchase_mode|purchase_status|emergency_limit_event_type|protect_purchase_approval_transition)([^[:alnum:]_]|$)' -- src supabase/functions api public
+          result=$?
+          set -e
+          test "$result" -eq 1
+      - name: Verify retired ERP catalog objects are absent from clean baseline
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
+      - name: Verify platform default ACL and attendance schedule registration
+        run: bash supabase/tests/verify-baseline-platform.sh
+      - name: Replay only newer migrations after the verified baseline
+        run: bash supabase/tests/replay-post-baseline.sh
       - name: V1.1 manager authorization regression
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
       - name: Atomic site assignment and membership authorization

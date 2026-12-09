@@ -1,0 +1,1505 @@
+{
+  "source": "Production PostgreSQL 17.11 catalog, verified after restricted ERP cleanup 2026-12-09",
+  "routines": [
+    {
+      "schema": "private",
+      "name": "assign_attendance_site_internal",
+      "args": "p_user_id uuid, p_org_id uuid, p_site_id uuid, p_expected_attendance_id uuid",
+      "chars": 2115,
+      "checksum": "87ae83617ae4ff3dd1a8fd9e1f92a3b4",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "auto_close_expired_attendance",
+      "args": "",
+      "chars": 579,
+      "checksum": "a988dff13b18404c63d61ae468d7a5ee",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "billing_delete_scope",
+      "args": "p_kind text, p_id uuid",
+      "chars": 4227,
+      "checksum": "849aa4ec0fda0118c9dfaa4ea1b8fa22",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "check_construction_photo_delete",
+      "args": "p_ids uuid[]",
+      "chars": 1496,
+      "checksum": "a1fc276fac495a238a32b572e001509a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "field_finance_delete_scope",
+      "args": "p_kind text, p_id uuid",
+      "chars": 4425,
+      "checksum": "dac6bf0e88287e6099b0a8775fb53b4f",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "field_finance_media_plan",
+      "args": "p_expense_ids uuid[], p_receipt_ids uuid[], p_advance_ids uuid[]",
+      "chars": 6978,
+      "checksum": "77ac6456ad8d8a9f6f5f5965b8496505",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "guard_deleted_daily_wage",
+      "args": "",
+      "chars": 839,
+      "checksum": "3c652296559eef4219eb11a258531e75",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "guard_line_draft_site_exists",
+      "args": "",
+      "chars": 693,
+      "checksum": "1cae1bfbcde77ec0bb7e2084bf226f4b",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "guard_site_purge_reserved_photo",
+      "args": "",
+      "chars": 397,
+      "checksum": "5afbe70550610ddeec238cb62bc06f5c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "purge_site_field_only_atomic",
+      "args": "p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb",
+      "chars": 33562,
+      "checksum": "0ba8fb44fcf88e6a3aa797c318125ca0",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "quote_delete_scope",
+      "args": "p_id uuid",
+      "chars": 5755,
+      "checksum": "9c6ae0dc2dea150eb3371cba07cc35db",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "receipt_payment_void_active",
+      "args": "p_receipt uuid, p_payment uuid",
+      "chars": 405,
+      "checksum": "20386cc044d89148061e714a9b0dca65",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "require_new_quote_site",
+      "args": "",
+      "chars": 530,
+      "checksum": "0823263f4587145c9a57a552bc19270d",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "site_finance_purge_allowed",
+      "args": "p_relation text, p_id uuid, p_org uuid",
+      "chars": 609,
+      "checksum": "d9dc6cbf4eba73135336b735f2e645c4",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "site_purge_active",
+      "args": "p_site uuid",
+      "chars": 341,
+      "checksum": "b6a5cfc8246a2df5af03cb9d9a35f329",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "site_purge_media_plan",
+      "args": "p_site_id uuid",
+      "chars": 7922,
+      "checksum": "ec36e9e079852168696b01dec8b66480",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "site_purge_path_allowed",
+      "args": "p_path text",
+      "chars": 538,
+      "checksum": "19bbf631477532802a2694d71a580653",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "private",
+      "name": "temporary_location_media_plan",
+      "args": "p_temp_id uuid",
+      "chars": 7065,
+      "checksum": "f74f6fe8da3b94be3d501a81e287d705",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "admin_purge_member_profile",
+      "args": "p_target_id uuid, p_confirm_name text",
+      "chars": 4055,
+      "checksum": "f208b43b5c6e78bb1da161eaa18ab878",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "approve_attendance_correction_atomic",
+      "args": "p_correction_id uuid",
+      "chars": 2534,
+      "checksum": "0e3977241e95420430fddc63bb9e5cee",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "assert_billing_parent_accepted",
+      "args": "",
+      "chars": 416,
+      "checksum": "a5203c783ea4ca5af5c6c37e03154371",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "assert_change_order_parent_accepted",
+      "args": "",
+      "chars": 479,
+      "checksum": "cced1c020a9b08f69adfd7334c94280e",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "assert_empty_site_before_delete",
+      "args": "",
+      "chars": 948,
+      "checksum": "d0d33fbe05a6e98481ece3b338298885",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "assign_attendance_site_atomic",
+      "args": "p_site_id uuid",
+      "chars": 438,
+      "checksum": "7c2d0430dd5cc838419ac72c86a24b6e",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "assign_attendance_site_line_atomic",
+      "args": "p_user_id uuid, p_org_id uuid, p_site_id uuid, p_expected_attendance_id uuid",
+      "chars": 460,
+      "checksum": "1636c3ca6ef6391a5e9b9431072bb6c6",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "attendance_day_end",
+      "args": "p_clock_in_at timestamp with time zone",
+      "chars": 375,
+      "checksum": "f65e88892aaea7358b76b21b7c61090a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "audit_authenticated_field_finance",
+      "args": "",
+      "chars": 2585,
+      "checksum": "5cde6faef2fbd8edcb84ffbac8c2f301",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "audit_authenticated_salary_write",
+      "args": "",
+      "chars": 1706,
+      "checksum": "9df836fa3fffd64fd6d32222d9d00631",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "audit_own_todo_completion",
+      "args": "",
+      "chars": 1010,
+      "checksum": "9d91997d70e97d0a6ba2057680f4356e",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "audit_spend_setting_write",
+      "args": "",
+      "chars": 1037,
+      "checksum": "b28f07c6843f8507f9a2a48eeec9badf",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "authorize_quotation_version_soft_delete",
+      "args": "",
+      "chars": 655,
+      "checksum": "857d7105443ecc5d75ff5e9460a4ffe3",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "auto_close_my_expired_attendance",
+      "args": "",
+      "chars": 704,
+      "checksum": "4eef584d5ec8cadf5e804280d39caadd",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "boss_set_member_access",
+      "args": "p_target_user_id uuid, p_role_group_name text, p_access_template text, p_finance_authorized boolean, p_role_group_id uuid, p_features jsonb, p_permission_overrides jsonb",
+      "chars": 3140,
+      "checksum": "c594ebed472f35fb0447441a90ef6c9a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "cancel_employee_advance_atomic",
+      "args": "p_id uuid, p_note text",
+      "chars": 2025,
+      "checksum": "a7cee399eb172bac56de5db43fed1884",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "claim_line_event_lease",
+      "args": "p_user_id text, p_token uuid",
+      "chars": 575,
+      "checksum": "9ff0dff2b91307d5ed792140d4ef1564",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "complete_line_todo_atomic",
+      "args": "p_id uuid, p_org uuid, p_profile uuid, p_line_user_id text",
+      "chars": 1279,
+      "checksum": "0831055d3b8e6f64b0446ff4968be293",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "complete_signup",
+      "args": "p_name text, p_org_name text, p_login_id text",
+      "chars": 309,
+      "checksum": "32dd06e40089b9058fcd825e470c0798",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "confirm_construction_photo_delete",
+      "args": "p_ids uuid[]",
+      "chars": 1199,
+      "checksum": "bbacb98a4b36abe86d0bac40076a0308",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "confirm_line_draft_media_delete",
+      "args": "p_org uuid, p_user uuid, p_batch uuid, p_ids uuid[]",
+      "chars": 1723,
+      "checksum": "2c0b028c38b148a1b18e24b9ddd1ea63",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "confirm_salary_statement",
+      "args": "p_employee uuid, p_year integer, p_month integer",
+      "chars": 2995,
+      "checksum": "9da236bf94c652a7f4716ad9f321721c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "confirm_site_purge_cleanup",
+      "args": "p_site_id uuid",
+      "chars": 1714,
+      "checksum": "8a9d60c4efa56f875dd027c53eef14e9",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "construction_photo_remove_allowed",
+      "args": "p_path text",
+      "chars": 635,
+      "checksum": "8e6ec0d2dd67c5d325ff23a90bee7c35",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "consume_line_bind_code",
+      "args": "p_code text, p_line_user_id text",
+      "chars": 1405,
+      "checksum": "bd90423cb5b37628d673468cb3790ad8",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "correct_salary_entry_atomic",
+      "args": "p_id uuid, p_amount numeric, p_title text, p_note text, p_note_provided boolean, p_reason text, p_expected_updated_at timestamp with time zone",
+      "chars": 2418,
+      "checksum": "506e8abbf88f9a10b63f77a1f5aa38ff",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "create_assigned_todo_atomic",
+      "args": "p_assignee uuid, p_title text, p_detail text, p_href text",
+      "chars": 1410,
+      "checksum": "9d55d67e1afd9ed96867f0f0ba4ab59c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "create_line_bind_code",
+      "args": "",
+      "chars": 1111,
+      "checksum": "fc45a41d39a7210cebdf62617bd96f2a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "create_notices_for_roles",
+      "args": "p_roles text[], p_kind text, p_title text, p_detail text, p_href text, p_as_todo boolean, p_exclude_self boolean",
+      "chars": 1046,
+      "checksum": "772f2e5d5c3be0ec64775966f08a7e83",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "create_org_notices",
+      "args": "p_recipient_ids uuid[], p_kind text, p_title text, p_detail text, p_href text, p_as_todo boolean",
+      "chars": 1245,
+      "checksum": "2c79636070505e0628527dba574d0301",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "current_user_feature_enabled",
+      "args": "p_feature text",
+      "chars": 807,
+      "checksum": "8c5a524de1bd0c9884aed14a49dcbd3f",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "current_user_is_boss_like",
+      "args": "",
+      "chars": 360,
+      "checksum": "0e33792282890128dd5f646b8a125906",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "current_user_org_id",
+      "args": "",
+      "chars": 286,
+      "checksum": "70cfc6467adc637df329a3e14c971fb8",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "current_user_role",
+      "args": "",
+      "chars": 456,
+      "checksum": "040b4591c79079275b9309079e5ec3e4",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_attendance_confirmed",
+      "args": "p_id uuid, p_preview jsonb",
+      "chars": 2824,
+      "checksum": "0ace4020f38184e7ada36bbdd29abf44",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_attendance_correction_confirmed",
+      "args": "p_id uuid, p_preview jsonb",
+      "chars": 1522,
+      "checksum": "d0ebb4294277b98493b189ab3e4cb23f",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_billing_confirmed",
+      "args": "p_kind text, p_id uuid, p_preview jsonb",
+      "chars": 5367,
+      "checksum": "f6dc12a222f04131c543e3ed088b2ada",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_construction_report_confirmed",
+      "args": "p_report_id uuid, p_preview jsonb",
+      "chars": 1718,
+      "checksum": "4ed03dffcf4b35b10669cb9043def3f6",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_construction_report_with_photo_confirmed",
+      "args": "p_report_id uuid, p_preview jsonb",
+      "chars": 1983,
+      "checksum": "8f9cf7a7e3e83ff1deaac87d4a48df80",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_empty_site_confirmed",
+      "args": "p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb",
+      "chars": 2047,
+      "checksum": "d25f8ff9427cb71b36f03407b5eb669b",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_field_finance_confirmed",
+      "args": "p_kind text, p_id uuid, p_preview jsonb",
+      "chars": 7010,
+      "checksum": "56b9a1d496c17fdaa4f373b1de17349f",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_location_checkin_confirmed",
+      "args": "p_location_id uuid, p_preview jsonb",
+      "chars": 1452,
+      "checksum": "08c97865ec5bc51d2f9eb8a6565e44d5",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_quote_confirmed",
+      "args": "p_id uuid, p_preview jsonb",
+      "chars": 7070,
+      "checksum": "5bfd6abe731559069b77dac92d75cfd6",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_quote_version_confirmed",
+      "args": "p_id uuid, p_preview jsonb",
+      "chars": 1899,
+      "checksum": "a0f96328e00e262eb42e1341ba2fc034",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_salary_confirmed",
+      "args": "p_kind text, p_id uuid, p_preview jsonb",
+      "chars": 6486,
+      "checksum": "dd79530bc1e08c86362b15a9d9dcb122",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_site_atomic",
+      "args": "p_site_id uuid",
+      "chars": 7039,
+      "checksum": "8d9564f7ddc391b0f37bfc3c7f8fbe17",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_site_permanently",
+      "args": "p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb",
+      "chars": 1197,
+      "checksum": "19b4a2f18efb5f72938d8f1474b76f35",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "delete_temporary_location_confirmed",
+      "args": "p_id uuid, p_preview jsonb",
+      "chars": 6167,
+      "checksum": "07c1a31bd7013cd98dc74aa77f2b1c17",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "dismiss_org_announcement",
+      "args": "p_id uuid",
+      "chars": 667,
+      "checksum": "93e6ea1d7fd9a0fa209b492b5ad6808e",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "enforce_attendance_same_day",
+      "args": "",
+      "chars": 663,
+      "checksum": "a22bbf0b80649aa3cde6d35d9e1619e2",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "expense_reports_sync_category",
+      "args": "",
+      "chars": 1200,
+      "checksum": "eae5568ec8b1d24ba7baf17e05602b70",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "expire_line_draft_atomic",
+      "args": "p_id uuid, p_org uuid, p_profile uuid, p_last_activity timestamp with time zone",
+      "chars": 801,
+      "checksum": "8965b3202f83201ddfec8bbf8bac7c54",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_attendance_correction_delete_preview",
+      "args": "p_id uuid",
+      "chars": 970,
+      "checksum": "1473eb0c7d442853906663a0970590fe",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_attendance_delete_preview",
+      "args": "p_id uuid",
+      "chars": 2274,
+      "checksum": "6f7231e6cca504a4bc2ffc025716a4d2",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_billing_delete_preview",
+      "args": "p_kind text, p_id uuid",
+      "chars": 362,
+      "checksum": "acf12a7610f38fb6eb1facc97903181a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_construction_report_delete_preview",
+      "args": "p_report_id uuid",
+      "chars": 934,
+      "checksum": "826c61a832be54ea810efb4faea4731f",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_empty_site_delete_preview",
+      "args": "p_site_id uuid",
+      "chars": 3143,
+      "checksum": "9c5c0318276f4e2e2194ae511a65301c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_field_finance_delete_preview",
+      "args": "p_kind text, p_id uuid",
+      "chars": 630,
+      "checksum": "eba2587f7fd4212a91af4adba3b00d5f",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_location_checkin_delete_preview",
+      "args": "p_location_id uuid",
+      "chars": 887,
+      "checksum": "f9f702f54cd032f83bc5fdf231f46c37",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_quote_delete_preview",
+      "args": "p_id uuid",
+      "chars": 388,
+      "checksum": "fc681e20be93fdf1913fd1d59f368b29",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_quote_version_delete_preview",
+      "args": "p_id uuid",
+      "chars": 1128,
+      "checksum": "fea77314f0d259d4b99a290bbe9d9d13",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_salary_delete_preview",
+      "args": "p_kind text, p_id uuid",
+      "chars": 3529,
+      "checksum": "6778267ba5d776a5f952043a6f2fad77",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_site_history_counts",
+      "args": "p_site uuid",
+      "chars": 1162,
+      "checksum": "428567a4b6673babab364af37401795a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_site_purge_cleanup",
+      "args": "p_site_id uuid",
+      "chars": 1364,
+      "checksum": "6631ae722e7109f6b11ad419a631f5af",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_site_purge_inventory",
+      "args": "p_site_id uuid",
+      "chars": 21784,
+      "checksum": "2b1e9335bf50c1c026f0220e012ff13f",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "get_temporary_location_delete_preview",
+      "args": "p_id uuid",
+      "chars": 1637,
+      "checksum": "38478c0962d6e2603db148620fe3c902",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_attendance_correction_operation",
+      "args": "",
+      "chars": 419,
+      "checksum": "466e5532d79e7001b7d571ec4c3142e0",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_audit_profile_update",
+      "args": "",
+      "chars": 1527,
+      "checksum": "a8c90845a97d149b02ff5f50732411c3",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_billing_allocation_target",
+      "args": "",
+      "chars": 508,
+      "checksum": "ea2c328d12162ffa020ed35acfdb5e73",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_direct_attendance_site_change",
+      "args": "",
+      "chars": 343,
+      "checksum": "37af746804d8f9f4a324f6254770bdbf",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_direct_salary_correction",
+      "args": "",
+      "chars": 457,
+      "checksum": "a049e0b10bec03000107c569ed0c971c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_finance_attachment_delete_intent",
+      "args": "",
+      "chars": 1016,
+      "checksum": "e623d16fa285f9638ebf798ec232b8ca",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_linked_receipt_payment",
+      "args": "",
+      "chars": 1960,
+      "checksum": "fa7eb807ede16774a97682e2c3d9379c",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_location_checkin_insert",
+      "args": "",
+      "chars": 1849,
+      "checksum": "6267d48c46149b6c0a3d0b0d020a1630",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_org_spend_settings_insert",
+      "args": "",
+      "chars": 487,
+      "checksum": "f45ce258933ca2d01f045b405cba9459",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_org_spend_settings_write",
+      "args": "",
+      "chars": 371,
+      "checksum": "4f5a6b1f65a89b241f742ff8eb96d530",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_photo_delete_intent",
+      "args": "",
+      "chars": 639,
+      "checksum": "4a9d1fe5f4e8ca00594a4d67bd5e69b7",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_photo_identity",
+      "args": "",
+      "chars": 654,
+      "checksum": "66bd4bef365a942e0946c6581fff12f3",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_quotation_item_parent",
+      "args": "",
+      "chars": 354,
+      "checksum": "fd03ef8f180158a899fadbbe85e57933",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_receipt_history_links",
+      "args": "",
+      "chars": 787,
+      "checksum": "f0f194b7a2fb475e4d97f65c1b429fe1",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_report_photo_delete_intent",
+      "args": "",
+      "chars": 488,
+      "checksum": "80a34a6060a873e9b55f1f414cdbcb99",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_salary_period_write",
+      "args": "",
+      "chars": 1284,
+      "checksum": "3cfc9121c248c489ee5d08556fd3c723",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_settlement_expense",
+      "args": "",
+      "chars": 778,
+      "checksum": "ae44d595a30a79cdd6be3f9a5430efc8",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "guard_site_details_edit",
+      "args": "",
+      "chars": 1253,
+      "checksum": "24ebeebc7824b30a820cf262ccbb4a3f",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "link_receipt_payment",
+      "args": "p_receipt uuid, p_payment uuid, p_method text",
+      "chars": 2792,
+      "checksum": "c21efe10f1e3fe2d46efae1a54aa2bc7",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "link_report_photo_atomic",
+      "args": "",
+      "chars": 1601,
+      "checksum": "4a2657d8170d8c00a2101ae4c84bc00e",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "list_approver_ids",
+      "args": "p_exclude_self boolean",
+      "chars": 523,
+      "checksum": "40df785365193b81a79e661e3b47be82",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "list_deleted_daily_wage_dates",
+      "args": "p_employee uuid, p_year integer, p_month integer",
+      "chars": 1071,
+      "checksum": "5d6b6d9baff68d98a1af9930eccb1051",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "list_pending_site_purge_cleanups",
+      "args": "",
+      "chars": 876,
+      "checksum": "b61530dc1745778c04e65ad6ced891bc",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "manage_billing_record",
+      "args": "p_quote uuid, p_id uuid, p_action text, p_title text, p_amount numeric",
+      "chars": 2684,
+      "checksum": "1209768c25f1d003d1d5c99f104dafe2",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "manage_temporary_location",
+      "args": "p_temporary_location_id uuid, p_name text, p_is_active boolean",
+      "chars": 1499,
+      "checksum": "52d3819c208609d52be5c0772392c5e6",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "mark_password_changed",
+      "args": "",
+      "chars": 557,
+      "checksum": "7b1fcec1f6729ae637ade445a3c62e85",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "merge_temporary_location_into_site",
+      "args": "p_temporary_location_id uuid, p_site_id uuid",
+      "chars": 4463,
+      "checksum": "e3e155dda8c412dd7ac3c2c4491b68cf",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "normalize_temporary_location_name",
+      "args": "p_name text",
+      "chars": 250,
+      "checksum": "43cc1567cbe91012e8d57ac28064287e",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "photo_path_allowed",
+      "args": "p_path text, p_write boolean",
+      "chars": 1720,
+      "checksum": "af00f8a0e7a7dd79ba074a33279b349a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "photo_path_is_finance",
+      "args": "p_path text",
+      "chars": 883,
+      "checksum": "9003c5a50fa42dfa02290195911b8648",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "photo_site_allowed",
+      "args": "p_site uuid",
+      "chars": 638,
+      "checksum": "99507d7c9d1bf22809dd015cb0e07622",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "prepare_construction_photo_delete",
+      "args": "p_ids uuid[]",
+      "chars": 744,
+      "checksum": "ea02e8e76d2f29f9c85f1070ac8116fb",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "prepare_line_draft_media_delete",
+      "args": "p_org uuid, p_user uuid, p_batch uuid",
+      "chars": 1984,
+      "checksum": "1d700d23b5b1a45873e5cebc4489f280",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_accepted_change_order_items",
+      "args": "",
+      "chars": 658,
+      "checksum": "6ef70833c70e119da637af5405935c1c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_attendance_correction_review",
+      "args": "",
+      "chars": 935,
+      "checksum": "4077a3cd533cad7b6b3f7f59ee38f681",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_frozen_quotation",
+      "args": "",
+      "chars": 586,
+      "checksum": "673f4d58600bf84c382e4cb5329cd913",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_frozen_quotation_items",
+      "args": "",
+      "chars": 674,
+      "checksum": "73c6251651690c2d74710bf6f4d2db11",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_issued_billing_document",
+      "args": "",
+      "chars": 1502,
+      "checksum": "5ff7e20fa0c4773a2ce974f9af7b94c3",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_issued_billing_items",
+      "args": "",
+      "chars": 647,
+      "checksum": "bf15ec275d0615fdef5ce5c13f2f4c99",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_profile_privileged_columns",
+      "args": "",
+      "chars": 1059,
+      "checksum": "05f02017eaede38b84f827185a1c040e",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_quotation_privileged_transition",
+      "args": "",
+      "chars": 1374,
+      "checksum": "80650d07c1f686b92f250f0710ac7f22",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "protect_quotation_version_immutable",
+      "args": "",
+      "chars": 1049,
+      "checksum": "0795f1bb0f3216fc5e37537f2fcfee13",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "publish_org_announcement",
+      "args": "p_title text, p_body text, p_id uuid",
+      "chars": 1345,
+      "checksum": "1677baede4ecc19943d77d8c68c1c34c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "recalc_change_order_amounts",
+      "args": "p_co_id uuid",
+      "chars": 1447,
+      "checksum": "5191e4371d8e33d227f2e9ddd6723b5a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "recalc_quotation_amounts_from_items",
+      "args": "p_quote_id uuid",
+      "chars": 1533,
+      "checksum": "d81b68548d3de89069e4c34a035ead6a",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "release_line_event_lease",
+      "args": "p_user_id text, p_token uuid",
+      "chars": 256,
+      "checksum": "960a831279ba791a611ce85fadd4367c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "release_salary_statement",
+      "args": "p_id uuid",
+      "chars": 2137,
+      "checksum": "1dccc3dfd15268a8db7657dc07108544",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "review_cash_receipt_atomic",
+      "args": "p_id uuid, p_decision text, p_note text",
+      "chars": 2135,
+      "checksum": "a3a3b38fa10db2f99820abbd0f252290",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "set_org_id_from_profile",
+      "args": "",
+      "chars": 402,
+      "checksum": "3592cba00e02ccc93e642320f3cd8d6b",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "set_site_members_atomic",
+      "args": "p_site_id uuid, p_user_ids uuid[]",
+      "chars": 2187,
+      "checksum": "f8a422223303e655811b38aae624c8e2",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "settle_employee_advances_atomic",
+      "args": "p_ids uuid[], p_note text",
+      "chars": 2295,
+      "checksum": "5a4279ae1104a93d47e2603c83973e6b",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "site_purge_cleanup_allowed",
+      "args": "p_path text",
+      "chars": 1070,
+      "checksum": "568891205efd45fa991f25bee064093b",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "site_purge_path_reserved",
+      "args": "p_path text",
+      "chars": 353,
+      "checksum": "0d39c576fbef6820cf05fc8504f172ec",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "submit_line_cash_atomic",
+      "args": "p_draft_id uuid, p_org uuid, p_user uuid, p_line_user_id text",
+      "chars": 7020,
+      "checksum": "b5f7409c9d5df8d4eab006fc9cb93ec5",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "swap_expense_category_order_atomic",
+      "args": "p_first uuid, p_second uuid, p_first_order integer, p_second_order integer",
+      "chars": 2254,
+      "checksum": "120d11475e57278acd6714a58093002a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "sync_finance_temporary_location",
+      "args": "",
+      "chars": 1295,
+      "checksum": "b20c387ec43b98ce3e4cc5da8f4bffd5",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "touch_quotation_updated_at",
+      "args": "",
+      "chars": 180,
+      "checksum": "17f2f0d2400bc5554b986e5d98ce0e51",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "trg_recalc_change_order_amounts",
+      "args": "",
+      "chars": 359,
+      "checksum": "cc043bbe5f864c40e82b23b9c7870a9a",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "trg_recalc_quotation_amounts",
+      "args": "",
+      "chars": 368,
+      "checksum": "e55829c43c72f5f8c68d73150e5b50a2",
+      "owner": "postgres",
+      "acl": "{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "upsert_employee_pay_setting_atomic",
+      "args": "p_user_id uuid, p_pay_type text, p_base_amount numeric, p_effective_from date, p_note text",
+      "chars": 2273,
+      "checksum": "0c261ca97e10fa8370e0ccae3f760399",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "upsert_temporary_location",
+      "args": "p_name text",
+      "chars": 1180,
+      "checksum": "e42c0ccf17c887b1e541eb2bad0ce139",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "v11_billing_milestone_target",
+      "args": "",
+      "chars": 528,
+      "checksum": "173727991946c9905e0478b515a2990b",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "v11_guard_advance_document",
+      "args": "",
+      "chars": 800,
+      "checksum": "815e1a07ca70074c605ccce942e51034",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "v11_guard_payment_dependency",
+      "args": "",
+      "chars": 1062,
+      "checksum": "ce5db230c4da99f49121fbab91de4e4b",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "void_linked_receipt_payment",
+      "args": "p_receipt uuid, p_reason text",
+      "chars": 2576,
+      "checksum": "50e6ce11ccd52d8e24a1e19daa4f1f6c",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}",
+      "potential_secret": false
+    },
+    {
+      "schema": "public",
+      "name": "withdraw_org_announcement",
+      "args": "p_id uuid",
+      "chars": 683,
+      "checksum": "6724bb787746d897ea9840bea796b777",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+      "potential_secret": false
+    }
+  ]
+}
