@@ -16,6 +16,8 @@ import {
 } from '@/domain/attendanceTimeline'
 import { isBossLike } from '@/domain/roleGroups'
 import { selectOpenSites } from '@/domain/siteStatus'
+import { AttendanceCorrectionList } from '@/components/AttendanceCorrectionList'
+import { correctionPersonName } from '@/domain/attendanceCorrectionList'
 import { AttendanceDeleteButton } from '@/components/AttendanceDeleteButton'
 import { LocationDeleteButton } from '@/components/LocationDeleteButton'
 import { useAttendance } from '@/hooks/useAttendance'
@@ -42,12 +44,6 @@ function isoToTaipeiLocal(iso?: string | null): string {
   return formatTaipei(iso, "yyyy-MM-dd'T'HH:mm")
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  pending: '待核准',
-  approved: '已核准',
-  rejected: '已駁回',
-}
-
 export function AttendancePage() {
   const { user } = useUser()
   const { sites } = useSites()
@@ -56,6 +52,8 @@ export function AttendancePage() {
     openShift,
     history,
     corrections,
+    isLoadingCorrections,
+    correctionsError,
     pendingCorrections,
     canApproveCorrections,
     clockIn,
@@ -114,14 +112,6 @@ export function AttendancePage() {
   const daySummary = dayRecords.length
     ? summarizeDayShifts(dayRecords)
     : null
-
-  const ownPendingCorrections = useMemo(
-    () =>
-      corrections.filter(
-        (c) => c.userId === user?.id && c.status === 'pending',
-      ),
-    [corrections, user?.id],
-  )
 
   const timelineQuery = useQuery({
     queryKey: ['attendance-timeline', user?.id, selectedDay, dayTimelineOpen],
@@ -287,7 +277,7 @@ export function AttendancePage() {
                 </span>
               </div>
               <p style={{ margin: 0 }}>
-                {c.userName ? `${c.userName} · ` : ''}
+                {correctionPersonName(c, user?.id, user?.name)} · 
                 擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
                 {c.proposedClockOutAt
                   ? ` → ${formatTaipei(c.proposedClockOutAt, 'HH:mm')}`
@@ -437,60 +427,15 @@ export function AttendancePage() {
         </form>
       </section>
 
-      <section className="panel stack">
-        <strong>{isBossLike(user) ? '團隊補打卡紀錄' : '我的補打卡紀錄'}</strong>
-        <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-          管理員可自行核准補打卡；主管及師傅須由其他具核准權限的人員處理。
-        </p>
-        {ownPendingCorrections.length > 0 ? (
-          <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-            目前有 {ownPendingCorrections.length} 筆待核准；管理員可在上方直接處理。
-          </p>
-        ) : null}
-        {corrections.length === 0 ? (
-          <div className="empty">尚無補打卡申請</div>
-        ) : (
-          corrections
-            .filter((c) => isBossLike(user) || c.userId === user?.id)
-            .map((c) => (
-              <div key={c.id} className="site-link">
-                <div className="row between">
-                  <span
-                    className={`badge ${c.status === 'approved' ? 'ok' : ''}`}
-                  >
-                    {STATUS_LABEL[c.status] ?? c.status}
-                  </span>
-                  <span className="muted">
-                    {formatTaipei(c.createdAt, 'MM/dd HH:mm')}
-                  </span>
-                </div>
-                <p style={{ marginTop: 8 }}>
-                  {isBossLike(user) && c.userName ? `${c.userName} · ` : ''}擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
-                  {c.proposedClockOutAt
-                    ? ` → ${formatTaipei(c.proposedClockOutAt, 'HH:mm')}`
-                    : ''}
-                </p>
-                {c.status === 'approved' && c.effectiveClockInAt ? (
-                  <p className="muted" style={{ margin: 0 }}>
-                    有效工時 {formatTaipei(c.effectiveClockInAt, 'MM/dd HH:mm')}
-                    {c.effectiveClockOutAt
-                      ? ` → ${formatTaipei(c.effectiveClockOutAt, 'HH:mm')}`
-                      : ''}
-                  </p>
-                ) : null}
-                {c.status === 'rejected' && c.reviewNote ? (
-                  <p className="muted" style={{ margin: 0 }}>
-                    駁回：{c.reviewNote}
-                  </p>
-                ) : null}
-                <p className="muted" style={{ margin: 0 }}>
-                  {c.reason}
-                </p>
-                <AttendanceDeleteButton attendanceId={c.id} correction />
-              </div>
-            ))
-        )}
-      </section>
+      <AttendanceCorrectionList
+        key={user?.id}
+        records={corrections}
+        userId={user?.id}
+        userName={user?.name}
+        isManager={isBossLike(user)}
+        isLoading={isLoadingCorrections}
+        error={correctionsError}
+      />
 
       <section className="panel stack">
         <strong>最近出勤</strong>
