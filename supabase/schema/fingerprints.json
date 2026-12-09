@@ -1,5 +1,5 @@
 {
-  "source": "Production PostgreSQL 17.11 read-only snapshot minus four objects verified by isolated Database Check #372; production migration pending",
+  "source": "Production PostgreSQL 17.11 catalog, verified after restricted ERP cleanup 2026-12-09",
   "migration": "20261209231400_v11_retire_erp_types_and_guard",
   "counts": {
     "constraint": 304,
