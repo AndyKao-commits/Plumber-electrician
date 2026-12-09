@@ -90,7 +90,7 @@ function parseChineseInteger(value: string): number | undefined {
   return total + section + digit
 }
 
-function extractAmount(text: string): { amount?: number; ambiguous: boolean } {
+export function extractAmount(text: string): { amount?: number; ambiguous: boolean } {
   const matches = [...text.matchAll(new RegExp(MONEY.source, 'gi'))]
   if (matches.length !== 1) return { ambiguous: matches.length > 1 }
   const [, raw, unit] = matches[0]
@@ -108,7 +108,7 @@ function taipeiDate(now: Date, offset = 0): string {
   }).format(shifted)
 }
 
-function extractDate(text: string, now: Date): string | undefined {
+export function extractDate(text: string, now: Date): string | undefined {
   const relative = text.match(/今天|昨天|明天/g)
   if (!relative || new Set(relative).size !== 1) return undefined
   return taipeiDate(now, relative[0] === '昨天' ? -1 : relative[0] === '明天' ? 1 : 0)
