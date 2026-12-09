@@ -59,7 +59,7 @@
 - object_attributes.json：12 個型別的 ACL／所有權、53 張表的物理屬性、特殊欄位屬性及午夜自動下班排程命令比對結果（不保存命令）。
 - supabase/tests/assemble-schema-baseline.mjs：依序組裝型別、表、函式、約束、索引、外鍵、RLS、觸發器、政策、個別物件 ACL 與 Storage bucket 設定。純檔案讀取，不連接資料庫。
 - node supabase/tests/assemble-schema-baseline.mjs --check：檢查 53 張表、151 個函式的來源 MD5、304 個約束、90 個觸發器、135 條政策及授權解析。
-- --emit-sql 僅輸出候選 SQL；尚非可部署或已驗證的初始化腳本。不得套用至正式資料庫。
+- --emit-app-sql 與 --emit-storage-sql 分別輸出候選 SQL；尚非可部署或已驗證的初始化腳本。不得套用至正式資料庫。
 - 正式 PostgreSQL 為 17.11；現行 Database Check 服務映像為 PostgreSQL 15.8。正式 ACL 包含 PG17 MAINTAIN 權限，因此不刪減權限以假裝等價。靜態檢查可先在既有 CI 執行；完整初始化需使用相容的 PostgreSQL 17 既有隔離 CI，並檢查 Supabase 管理 schema、預設 ACL、排程與功能回歸。
 - 3 個無引用的舊 ERP 型別仍留在現行基準中，尚未執行正式刪除。待完成依賴及程式碼清查後使用獨立 Migration 移除，並重新擷取基準。
 
@@ -71,3 +71,7 @@
 - compare-schema-fingerprints.mjs：逐項比對，缺少、多餘或變更即使 CI 失敗；不跳過 ACL 差異。
 - 只有完整比對成功才進入既有業務回歸；目前待 CI 實際執行。預設 ACL、cron 排程及 Supabase 管理物件的完整平台等價仍須另行核對，不把此候選視為正式初始化器。
 - 本輪未變更正式資料庫、任何歷史 Migration 或正式部署流程。
+
+## PostgreSQL 17 前置修正
+
+Database Check #362 確認原 PostgreSQL 15 回歸與新 Storage fixture 建立均通過；後續因一般 postgres 角色對 storage.buckets 沒有 DDL 所有權而失敗。修正後不再由應用角色修改 Storage 表，應用物件仍以 postgres 建立，Storage 政策與 bucket 設定以隔離容器內 supabase_admin 建立。新增獨立 preflight 步驟，檢查空應用 schema、PG17、Auth/Storage 物件、pgcrypto、角色、必要欄位、讀取／執行權限與 RLS。不降低既有權限比對標準、不改正式資料庫。不把 CI fixture 視為完整 Storage API 環境，仍須通過實際 CI。
