@@ -74,3 +74,70 @@ jobs:
 
       - name: Organization announcement authorization and dismissal
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql
+
+  isolated-baseline-postgres17:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: supabase/postgres:17.12.0.006
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize current schema independently and compare production fingerprints
+        run: bash supabase/tests/initialize-schema-baseline.sh
+      - name: V1.1 manager authorization regression
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_manager_authority.sql
+      - name: Atomic site assignment and membership authorization
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_site_assignment_atomic.sql
+      - name: Atomic LINE cash submission and rollback
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_line_cash_atomic.sql
+      - name: Atomic authenticated field finance audit
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_field_finance_audit.sql
+      - name: Atomic salary setting and correction rollback
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_salary_correction_atomic.sql
+      - name: Atomic expense category reorder and authorization
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_expense_category_swap.sql
+      - name: Atomic access and todo audit and LINE expiry guards
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_access_todo_expiry_guards.sql
+      - name: Atomic notice completion and spend setting audit
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_notice_spend_audit.sql
+      - name: Disabled account authorization and reactivation
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_disabled_account_guard.sql
+      - name: Signup tenant isolation and existing membership
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_signup_tenant_isolation.sql
+      - name: Billing lifecycle authorization and atomic history
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_billing_lifecycle.sql
+      - name: Atomic construction report and photo association
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_construction_report_atomic.sql
+      - name: Site purge dependency preview authorization and counts
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_site_purge_inventory.sql
+      - name: Concurrent receipt confirmations
+        run: bash supabase/tests/v11_receipt_concurrency.sh
+      - name: Concurrent field receipt and Payment ID linking
+        run: bash supabase/tests/v11_receipt_payment_concurrency.sh
+      - name: Concurrent billing lifecycle and attendance approval
+        run: bash supabase/tests/v11_billing_attendance_concurrency.sh
+      - name: Concurrent salary statement confirmation and isolated period writes
+        run: bash supabase/tests/v11_salary_concurrency.sh
+      - name: Concurrent new site purge and finance writer
+        run: bash supabase/tests/v11_site_purge_concurrency.sh
+      - name: Concurrent site deletion and finance confirmation
+        run: bash supabase/tests/v11_site_delete_concurrency.sh
+
+      - name: Organization announcement authorization and dismissal
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql
