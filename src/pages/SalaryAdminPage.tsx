@@ -1,3 +1,4 @@
+import { SalaryDeleteButton } from '@/components/SalaryDeleteButton'
 import { runSalaryMemberBatch, assertCompleteSalaryExport } from '@/domain/salaryBatch'
 import { beginOnlineOperation } from '@/lib/onlineOperation'
 import { useSearchParams } from 'react-router-dom'
@@ -142,7 +143,6 @@ export function SalaryAdminPage() {
   const byDay = useMemo(() => {
     const map = new Map<string, SalaryEntry[]>()
     for (const e of entries) {
-      if (e.status === 'cancelled') continue
       const list = map.get(e.entryDate) ?? []
       list.push(e)
       map.set(e.entryDate, list)
@@ -317,6 +317,7 @@ export function SalaryAdminPage() {
                   <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${s.employee_name}_${year}-${month}_V${s.version}`)}>CSV</button>
                   <button type="button" className="btn btn-ghost" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${s.employee_name}_${year}-${month}_V${s.version}`).catch(err=>setFormError(String(err)))}>PDF</button>
                 </div>
+                <SalaryDeleteButton kind="statement" recordId={s.id} disabled={batchExporting || statements.busy || isSaving} />
               </div>)}
               {!statements.loading && !statements.statements.length ? <p>尚無正式薪資單</p> : null}
             </>}
@@ -507,7 +508,7 @@ export function SalaryAdminPage() {
                     <SalaryEntryCard
                       key={e.id}
                       entry={e}
-                      busy={isSaving}
+                      busy={isSaving || batchExporting || statements.busy}
                       onConfirm={() =>
                         void updateEntryStatus({
                           id: e.id,
@@ -618,6 +619,7 @@ export function SalaryAdminPage() {
                         {p.paidOn} · NT${p.amount.toLocaleString()}
                       </span>
                     </div>
+                    <SalaryDeleteButton kind="payment" recordId={p.id} disabled={isSaving || batchExporting || statements.busy} />
                   </div>
                 ))}
               </div>
@@ -770,6 +772,7 @@ function SalaryEntryCard(props: {
           </button>
         ) : null}
       </div>
+      <SalaryDeleteButton kind="entry" recordId={e.id} disabled={busy} />
       {correcting ? (
         <div className="stack">
           <input
