@@ -96,4 +96,28 @@ begin
  if (select count(*) from public.audit_logs where organization_id=public.current_user_org_id() and action in ('salary.entry.delete','salary.payment.delete','salary.statement.delete','salary.correction.delete'))<>5 then raise exception 'salary delete audit mismatch'; end if;
 end $salary_delete$;
 reset role;
+
+-- Independent pay-setting deletion uses remaining latest setting; salary stays.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2200000-0000-4000-8000-000000000001',true);
+do $setting_delete$
+declare uid uuid:='b2200000-0000-4000-8000-000000000002'; old_id uuid; latest_id uuid; p jsonb;
+begin
+ select id into strict old_id from public.employee_pay_settings where user_id=uid and effective_from='2026-12-01';
+ latest_id:=(public.upsert_employee_pay_setting_atomic(uid,'monthly',30000,'2026-12-02',null)).id;
+ p:=public.get_salary_delete_preview('setting',latest_id);
+ perform set_config('request.jwt.claim.sub','b2200000-0000-4000-8000-000000000002',true);
+ begin perform public.delete_salary_confirmed('setting',latest_id,p); raise exception 'worker setting deletion accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b2200000-0000-4000-8000-000000000001',true);
+ perform public.delete_salary_confirmed('setting',latest_id,p);
+ if exists(select 1 from public.employee_pay_settings where id=latest_id)
+ or not exists(select 1 from public.employee_pay_settings where id=old_id and base_amount=2000)
+ or not exists(select 1 from public.profiles where id=uid and pay_type='daily')
+ then raise exception 'remaining setting not restored'; end if;
+ perform public.delete_salary_confirmed('setting',old_id,public.get_salary_delete_preview('setting',old_id));
+ if exists(select 1 from public.employee_pay_settings where user_id=uid)
+ or not exists(select 1 from public.salary_entries where user_id=uid and attendance_date='2026-12-04' and amount=2000)
+ then raise exception 'setting deletion altered salary or failed'; end if;
+end $setting_delete$;
+reset role;
 rollback;
