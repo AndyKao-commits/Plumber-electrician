@@ -651,3 +651,75 @@ do $$ begin
  then raise exception 'metadata/storage/audit mismatch'; end if;
 end $$;
 rollback;
+
+
+-- Independent field finance deletion with actual settlement and shared attachments.
+begin;
+insert into public.organizations(id,name) values
+ ('a2410000-0000-4000-8000-000000000001','CI temp purge'),
+ ('a2410000-0000-4000-8000-000000000002','CI temp outside');
+insert into public.profiles(id,organization_id,name,role,access_template) values
+ ('b2410000-0000-4000-8000-000000000001','a2410000-0000-4000-8000-000000000001','CI manager','boss','owner'),
+ ('b2410000-0000-4000-8000-000000000002','a2410000-0000-4000-8000-000000000001','CI worker','employee','member'),
+ ('b2410000-0000-4000-8000-000000000003','a2410000-0000-4000-8000-000000000002','CI outside','boss','owner');
+select set_config('request.jwt.claim.sub','b2410000-0000-4000-8000-000000000001',true);
+insert into public.temporary_locations(id,organization_id,name,normalized_name,is_active,created_by) values
+ ('c2410000-0000-4000-8000-000000000001',public.current_user_org_id(),'CI temp target','ci temp target',true,auth.uid()),
+ ('c2410000-0000-4000-8000-000000000002',public.current_user_org_id(),'CI temp keep','ci temp keep',true,auth.uid());
+insert into public.photo_uploads(id,organization_id,uploaded_by,storage_path,source,status) values
+ ('d2410000-0000-4000-8000-000000000001',public.current_user_org_id(),'b2410000-0000-4000-8000-000000000002','a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-exclusive.jpg','app-receipt','linked'),
+ ('d2410000-0000-4000-8000-000000000002',public.current_user_org_id(),'b2410000-0000-4000-8000-000000000002','a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-shared.jpg','app-receipt','linked');
+insert into storage.objects(bucket_id,name) values
+ ('site-photos','a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-exclusive.jpg'),
+ ('site-photos','a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-shared.jpg');
+insert into public.expense_reports(id,organization_id,temporary_location_id,item,amount,status,reported_by,reported_by_name,receipt_photo_path) values
+ ('e2410000-0000-4000-8000-000000000001',public.current_user_org_id(),'c2410000-0000-4000-8000-000000000001','CI own expense',100,'pending_review','b2410000-0000-4000-8000-000000000002','CI worker','a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-exclusive.jpg'),
+ ('e2410000-0000-4000-8000-000000000002',public.current_user_org_id(),'c2410000-0000-4000-8000-000000000002','CI other expense',200,'pending_review','b2410000-0000-4000-8000-000000000002','CI worker','a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-shared.jpg');
+insert into public.cash_receipt_reports(id,organization_id,temporary_location_id,amount,status,reported_by,reported_by_name,proof_photo_path) values
+ ('e2410000-0000-4000-8000-000000000003',public.current_user_org_id(),'c2410000-0000-4000-8000-000000000001',300,'pending_confirm','b2410000-0000-4000-8000-000000000002','CI worker','a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-shared.jpg');
+insert into public.employee_advances(id,organization_id,employee_id,employee_name,temporary_location_id,item,amount,status) values
+ ('e2410000-0000-4000-8000-000000000004',public.current_user_org_id(),'b2410000-0000-4000-8000-000000000002','CI worker','c2410000-0000-4000-8000-000000000001','CI advance',123,'open');
+select public.settle_employee_advances_atomic(array['e2410000-0000-4000-8000-000000000004'::uuid]);
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b2410000-0000-4000-8000-000000000001',true);
+do $finance_delete$
+declare expense_id uuid:='e2410000-0000-4000-8000-000000000001'; receipt_id uuid:='e2410000-0000-4000-8000-000000000003'; advance_id uuid:='e2410000-0000-4000-8000-000000000004'; linked_id uuid; p jsonb; result jsonb;
+begin
+ select expense_report_id into strict linked_id from public.employee_advances where id=advance_id;
+ if linked_id is null then raise exception 'settlement fixture missing'; end if;
+ p:=public.get_field_finance_delete_preview('expense',expense_id);
+ if p->>'attachmentCount' is distinct from '1' then raise exception 'exclusive attachment preview wrong: %',p; end if;
+ perform set_config('request.jwt.claim.sub','b2410000-0000-4000-8000-000000000002',true);
+ begin perform public.delete_field_finance_confirmed('expense',expense_id,p); raise exception 'worker deletion accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b2410000-0000-4000-8000-000000000003',true);
+ begin perform public.get_field_finance_delete_preview('expense',expense_id); raise exception 'cross organization preview accepted'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','b2410000-0000-4000-8000-000000000001',true);
+ begin perform public.delete_field_finance_confirmed('expense',expense_id,p||'{"revision":"stale"}'); raise exception 'stale finance preview accepted'; exception when raise_exception then if sqlerrm not like '%重新確認%' then raise; end if; end;
+ result:=public.delete_field_finance_confirmed('expense',expense_id,p);
+ if result->>'storage_pending' is distinct from '1' then raise exception 'exclusive cleanup missing'; end if;
+ begin perform public.delete_field_finance_confirmed('expense',expense_id,p); raise exception 'duplicate deletion accepted'; exception when insufficient_privilege then null; end;
+ p:=public.get_field_finance_delete_preview('receipt',receipt_id);
+ if p->>'sharedAttachmentCount' is distinct from '1' then raise exception 'shared attachment not detected: %',p; end if;
+ result:=public.delete_field_finance_confirmed('receipt',receipt_id,p);
+ if result->>'storage_pending' is distinct from '0' then raise exception 'shared attachment scheduled for deletion'; end if;
+ p:=public.get_field_finance_delete_preview('advance',advance_id);
+ if not (p->'expenseIds' @> jsonb_build_array(linked_id)) then raise exception 'settlement expense missing from preview'; end if;
+ perform public.delete_field_finance_confirmed('advance',advance_id,p);
+ if exists(select 1 from public.expense_reports where id in (expense_id,linked_id))
+ or exists(select 1 from public.cash_receipt_reports where id=receipt_id)
+ or exists(select 1 from public.employee_advances where id=advance_id)
+ or not exists(select 1 from public.expense_reports where id='e2410000-0000-4000-8000-000000000002')
+ or (select count(*) from public.temporary_locations where organization_id=public.current_user_org_id())<>2
+ then raise exception 'finance deletion scope incorrect'; end if;
+ if not public.site_purge_cleanup_allowed('a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-exclusive.jpg')
+ or public.site_purge_cleanup_allowed('a2410000-0000-4000-8000-000000000001/b2410000-0000-4000-8000-000000000002/receipt-shared.jpg') then raise exception 'cleanup scope incorrect'; end if;
+end $finance_delete$;
+reset role;
+do $$ begin
+ if exists(select 1 from public.photo_uploads where id='d2410000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.photo_uploads where id='d2410000-0000-4000-8000-000000000002')
+ or (select count(*) from public.audit_logs where organization_id='a2410000-0000-4000-8000-000000000001' and action in ('field_finance.expense.delete','field_finance.advance.delete','field_finance.receipt.delete'))<>3
+ then raise exception 'field finance media or audit mismatch'; end if;
+end $$;
+rollback;
