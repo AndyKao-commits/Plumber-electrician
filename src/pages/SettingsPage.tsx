@@ -35,7 +35,13 @@ export function SettingsPage() {
     isUpdating: isUpdatingCategory,
     updateError: categoryUpdateError,
   } = useExpenseCategories(user, { includeInactive: true })
+  const [showMergedLocations, setShowMergedLocations] = useState(false)
+  const [deletingTemporaryLocation, setDeletingTemporaryLocation] = useState<string | null>(null)
+  const temporaryDeleteLock = useRef(false)
+  const [temporaryDeleteMessage, setTemporaryDeleteMessage] = useState('')
+  const [temporaryDeleteError, setTemporaryDeleteError] = useState('')
   const {
+    deleteTemporaryLocation,
     temporaryLocations,
     isLoadingTemporaryLocations,
     temporaryLocationsError,
@@ -47,7 +53,7 @@ export function SettingsPage() {
     mergeTemporaryLocationError,
   } = useTemporaryLocations(user, {
     includeInactive: true,
-    includeMerged: false,
+    includeMerged: showMergedLocations,
   })
 
   const categoryMoveLock = useRef(false)
@@ -107,6 +113,25 @@ export function SettingsPage() {
     } catch {
       window.alert('排序操作尚未確認完成，請重新整理確認目前排序後再操作。')
     } finally { categoryMoveLock.current = false }
+  }
+
+  async function removeTemporaryLocation(id: string) {
+    if (temporaryDeleteLock.current || isUpdatingTemporaryLocation || isMergingTemporaryLocation) return
+    temporaryDeleteLock.current = true
+    setDeletingTemporaryLocation(id)
+    setTemporaryDeleteMessage('')
+    setTemporaryDeleteError('')
+    try {
+      const result = await deleteTemporaryLocation(id, message => window.confirm(message))
+      if (result) setTemporaryDeleteMessage(result.storagePending
+        ? '暫存地點及帳務已刪除，部分附件尚待確認。請至工地頁的待清除附件手動處理。'
+        : '暫存地點及專屬關聯資料已刪除。')
+    } catch (error) {
+      setTemporaryDeleteError(error instanceof Error ? error.message : '刪除結果未確認，請重新整理')
+    } finally {
+      temporaryDeleteLock.current = false
+      setDeletingTemporaryLocation(null)
+    }
   }
 
   async function createLineRichMenu() {
@@ -370,10 +395,16 @@ export function SettingsPage() {
         <div>
           <strong>暫存地點管理</strong>
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            這裡只管理尚未合併的暫存地點；已合併項目會自動從清單移除，但歷史資料與稽核紀錄仍保留。
+            永久刪除會一併移除仍直接關聯的支出、收款、代墊與專屬附件。已合併至正式工地的帳務不會被刪除。
           </p>
         </div>
 
+        <label className="row">
+          <input type="checkbox" checked={showMergedLocations} onChange={e => setShowMergedLocations(e.target.checked)} disabled={Boolean(deletingTemporaryLocation)} />
+          顯示已合併地點
+        </label>
+        {temporaryDeleteMessage ? <p role="status">{temporaryDeleteMessage} <Link to="/sites">工地列表</Link></p> : null}
+        {temporaryDeleteError ? <p role="alert" style={{ color: 'var(--danger)' }}>{temporaryDeleteError}</p> : null}
         {temporaryLocationsError ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>
             {(temporaryLocationsError as Error).message}
@@ -412,7 +443,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         className="btn btn-ghost"
-                        disabled={isUpdatingTemporaryLocation}
+                        disabled={isUpdatingTemporaryLocation || Boolean(deletingTemporaryLocation)}
                         onClick={() => {
                           const name = window
                             .prompt('修改暫存地點名稱', location.name)
@@ -433,7 +464,7 @@ export function SettingsPage() {
                         className={`btn ${
                           location.isActive ? 'btn-danger' : 'btn-steel'
                         }`}
-                        disabled={isUpdatingTemporaryLocation}
+                        disabled={isUpdatingTemporaryLocation || Boolean(deletingTemporaryLocation)}
                         onClick={() =>
                           void updateTemporaryLocation({
                             id: location.id,
@@ -473,7 +504,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         className="btn btn-steel"
-                        disabled={isMergingTemporaryLocation || !targetSiteId}
+                        disabled={isMergingTemporaryLocation || Boolean(deletingTemporaryLocation) || !targetSiteId}
                         onClick={() => {
                           const site = openSites.find((x) => x.id === targetSiteId)
                           if (!site) return
@@ -508,6 +539,11 @@ export function SettingsPage() {
                     此暫存地點已完成合併，不會再出現在前台記帳選單。
                   </p>
                 )}
+                <button type="button" className="btn btn-danger"
+                  disabled={Boolean(deletingTemporaryLocation) || isUpdatingTemporaryLocation || isMergingTemporaryLocation}
+                  onClick={() => void removeTemporaryLocation(location.id)}>
+                  {deletingTemporaryLocation === location.id ? '刪除中…' : '永久刪除'}
+                </button>
               </div>
             )
           })
