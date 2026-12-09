@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import {
-  canSoftDeleteQuoteCase,
-  canSoftDeleteQuoteVersion,
-} from '@/domain/quoteDelete'
+import { QuoteFinanceDeleteButton } from '@/components/QuoteFinanceDeleteButton'
 import { hasPermission, PERMISSIONS } from '@/domain/permissions'
 import { permissionRoleOf } from '@/domain/roleGroups'
 import {
@@ -59,8 +56,6 @@ export function QuoteDetailPage() {
     reorderItems,
     exportVersion,
     setStatus,
-    softDeleteVersion,
-    softDeleteCase,
     createChangeOrder,
     addChangeOrderItem,
     removeChangeOrderItem,
@@ -311,60 +306,6 @@ export function QuoteDetailPage() {
     }
   }
 
-  function confirmDeleteVersion(v: {
-    id: string
-    versionNo: number
-    exportedAt: string
-    snapshot: QuoteExportSnapshot
-  }) {
-    if (!user || !quote) return
-    const gate = canSoftDeleteQuoteVersion(effectiveRole, quote, v)
-    if (!gate.ok) {
-      setActionError(gate.reason)
-      return
-    }
-    const amount = `NT$ ${Number(v.snapshot.total || 0).toLocaleString('zh-TW')}`
-    const when = formatTaipei(v.exportedAt, 'yyyy/MM/dd HH:mm')
-    const ok = window.confirm(
-      `確定要刪除報價版本 v${v.versionNo} 嗎？刪除後將無法在一般列表中查看。\n\n建立時間：${when}\n金額：${amount}`,
-    )
-    if (!ok) return
-    setActionError(null)
-    setActionSuccess(null)
-    void softDeleteVersion({ versionId: v.id })
-      .then(() => setActionSuccess(`已刪除版本 v${v.versionNo}`))
-      .catch((e: unknown) =>
-        setActionError(e instanceof Error ? e.message : '刪除版本失敗'),
-      )
-  }
-
-  function confirmDeleteCase() {
-    if (!user || !quote) return
-    const gate = canSoftDeleteQuoteCase(effectiveRole, quote)
-    if (!gate.ok) {
-      setActionError(gate.reason)
-      return
-    }
-    const amount = `NT$ ${Number(quote.amountAfterTax || 0).toLocaleString('zh-TW')}`
-    const ok = window.confirm(
-      `確定要刪除這個報價案件嗎？\n\n案件：${quote.title}\n客戶：${quote.customerName || '—'}\n目前報價金額：${amount}\n\n刪除後案件會從一般列表隱藏，但系統會保留稽核紀錄。`,
-    )
-    if (!ok) return
-    const ok2 = window.confirm(
-      '再次確認：刪除後案件會從一般列表隱藏，但系統會保留稽核紀錄。確定刪除？',
-    )
-    if (!ok2) return
-    setActionError(null)
-    setActionSuccess(null)
-    void softDeleteCase()
-      .then(() => {
-        navigate('/quotes', { replace: true })
-      })
-      .catch((e: unknown) =>
-        setActionError(e instanceof Error ? e.message : '刪除案件失敗'),
-      )
-  }
-
   const busy = saving || exporting
 
   if (isLoading) {
@@ -382,10 +323,6 @@ export function QuoteDetailPage() {
       </div>
     )
   }
-
-  const caseDeleteGate = user
-    ? canSoftDeleteQuoteCase(effectiveRole, quote)
-    : { ok: false as const, reason: '尚未登入' }
 
   return (
     <div className="stack fade-up">
@@ -407,24 +344,7 @@ export function QuoteDetailPage() {
           <br />
           更新：{formatTaipei(quote.updatedAt, 'yyyy/MM/dd HH:mm')}
         </p>
-        {canDelete ? (
-          <div>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={busy || !caseDeleteGate.ok}
-              title={!caseDeleteGate.ok ? caseDeleteGate.reason : undefined}
-              onClick={() => confirmDeleteCase()}
-            >
-              刪除案件
-            </button>
-            {!caseDeleteGate.ok ? (
-              <p className="muted" style={{ margin: '6px 0 0' }}>
-                {caseDeleteGate.reason}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
+        {canDelete ? <QuoteFinanceDeleteButton kind="quote" recordId={quote.id} disabled={busy} onDeleted={()=>navigate('/quotes',{replace:true})} /> : null}
       </section>
 
       <section className="panel stack" id="export-panel">
@@ -524,9 +444,6 @@ export function QuoteDetailPage() {
           <div className="stack">
             <strong>歷史版本</strong>
             {versions.map((v) => {
-              const vGate = user
-                ? canSoftDeleteQuoteVersion(effectiveRole, quote, v)
-                : { ok: false as const, reason: '尚未登入' }
               return (
                 <div key={v.id} className="row between" style={{ gap: 8 }}>
                   <span>
@@ -551,17 +468,7 @@ export function QuoteDetailPage() {
                     >
                       列印
                     </button>
-                    {canDelete ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={busy || !vGate.ok}
-                        title={!vGate.ok ? vGate.reason : undefined}
-                        onClick={() => confirmDeleteVersion(v)}
-                      >
-                        刪除
-                      </button>
-                    ) : null}
+                    {canDelete ? <QuoteFinanceDeleteButton kind="version" recordId={v.id} disabled={busy} /> : null}
                   </div>
                 </div>
               )
