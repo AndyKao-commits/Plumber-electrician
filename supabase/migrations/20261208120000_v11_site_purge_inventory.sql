@@ -1822,3 +1822,54 @@ end $delete$;
 revoke all on function public.delete_field_finance_confirmed(text,uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.delete_field_finance_confirmed(text,uuid,jsonb) to authenticated;
 notify pgrst,'reload schema';
+
+-- Independent billing preview: exact document or milestone, not whole site.
+create function private.billing_delete_scope(p_kind text,p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $scope$
+declare v_org uuid:=public.current_user_org_id(); v_record jsonb; q uuid; sid uuid; docs uuid[]:=array[]::uuid[]; m uuid; related jsonb;
+begin
+ if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) or not coalesce(public.current_user_feature_enabled('quotes'),false)
+ then raise exception '無權永久刪除請款' using errcode='42501'; end if;
+ if p_kind='document' then
+  select to_jsonb(d),d.quotation_id,d.milestone_id into v_record,q,m from public.billing_documents d where d.id=p_id and d.organization_id=v_org;
+  docs:=array[p_id];
+ elsif p_kind='milestone' then
+  select to_jsonb(x),x.quotation_id,x.id into v_record,q,m from public.billing_milestones x where x.id=p_id and x.organization_id=v_org;
+  select coalesce(array_agg(id order by id),array[]::uuid[]) into docs from public.billing_documents where milestone_id=p_id;
+ else raise exception '未知請款刪除類型'; end if;
+ if v_record is null then raise exception '找不到請款紀錄' using errcode='42501'; end if;
+ select project_id into sid from public.quotations where id=q and organization_id=v_org;
+ if not found or sid is null or not exists(select 1 from public.sites where id=sid and organization_id=v_org) then raise exception '請款案件關聯不一致'; end if;
+ if not exists(select 1 from public.billing_milestones where id=m and quotation_id=q and organization_id=v_org)
+ or exists(select 1 from public.billing_documents where id=any(docs) and (organization_id is distinct from v_org or quotation_id is distinct from q or milestone_id is distinct from m))
+ or exists(select 1 from public.billing_document_items where billing_document_id=any(docs) and organization_id is distinct from v_org)
+ or exists(select 1 from public.payment_allocations a left join public.customer_payments p on p.id=a.payment_id where a.billing_document_id=any(docs) and (a.organization_id is distinct from v_org or p.id is null or p.organization_id is distinct from v_org or p.quotation_id is distinct from q))
+ or exists(select 1 from public.advance_applications a left join public.customer_advances p on p.id=a.advance_id where a.billing_document_id=any(docs) and (a.organization_id is distinct from v_org or p.id is null or p.organization_id is distinct from v_org or p.quotation_id is distinct from q))
+ or exists(select 1 from public.customer_credit_notes where billing_document_id=any(docs) and (organization_id is distinct from v_org or quotation_id is distinct from q))
+ then raise exception '請款帳務關聯不一致'; end if;
+ select coalesce(jsonb_agg(to_jsonb(x) order by x.kind,x.id),'[]'::jsonb) into related from (
+ select 'milestone' kind,id,to_jsonb(t) payload from public.billing_milestones t where id=m
+ union all select 'document',id,to_jsonb(t) from public.billing_documents t where milestone_id=m
+ union all select 'item',id,to_jsonb(t) from public.billing_document_items t where billing_document_id=any(docs)
+ union all select 'allocation',id,to_jsonb(t) from public.payment_allocations t where billing_document_id=any(docs)
+ union all select 'application',id,to_jsonb(t) from public.advance_applications t where billing_document_id=any(docs)
+ union all select 'credit',id,to_jsonb(t) from public.customer_credit_notes t where billing_document_id=any(docs)
+ union all select 'advance',id,to_jsonb(t) from public.customer_advances t where id in (select advance_id from public.advance_applications where billing_document_id=any(docs))
+ ) x;
+ return jsonb_build_object('id',p_id,'kind',p_kind,'quotationId',q,'siteId',sid,'milestoneId',m,'documentIds',to_jsonb(docs),'description',v_record->>'title','status',v_record->>'status',
+ 'amount',coalesce(v_record->'amount_after_tax',v_record->'planned_amount'),
+ 'allocationCount',(select count(*) from public.payment_allocations where billing_document_id=any(docs)),
+ 'applicationCount',(select count(*) from public.advance_applications where billing_document_id=any(docs)),
+ 'creditCount',(select count(*) from public.customer_credit_notes where billing_document_id=any(docs)),
+ 'record',v_record,'related',related);
+end $scope$;
+revoke all on function private.billing_delete_scope(text,uuid) from public,anon,authenticated,service_role;
+create function public.get_billing_delete_preview(p_kind text,p_id uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $preview$
+declare s jsonb:=private.billing_delete_scope(p_kind,p_id);
+begin
+ return (s-'record'-'related')||jsonb_build_object('revision',md5(s::text));
+end $preview$;
+revoke all on function public.get_billing_delete_preview(text,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.get_billing_delete_preview(text,uuid) to authenticated;
+notify pgrst,'reload schema';
