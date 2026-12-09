@@ -1873,3 +1873,72 @@ end $preview$;
 revoke all on function public.get_billing_delete_preview(text,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.get_billing_delete_preview(text,uuid) to authenticated;
 notify pgrst,'reload schema';
+
+-- Confirm and delete only the selected billing scope. Keep the cash events.
+create function public.delete_billing_confirmed(p_kind text,p_id uuid,p_preview jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $delete$
+declare v_org uuid:=public.current_user_org_id(); actor uuid:=auth.uid(); s jsonb; preview jsonb; docs uuid[]; m uuid; sid uuid; restored record;
+begin
+ if actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) or not coalesce(public.current_user_feature_enabled('quotes'),false)
+ then raise exception '無權永久刪除請款' using errcode='42501'; end if;
+ lock table public.quotations,public.billing_milestones,public.billing_documents,public.billing_document_items,public.payment_allocations,public.advance_applications,public.customer_payments,public.customer_advances,public.customer_credit_notes in share row exclusive mode nowait;
+ s:=private.billing_delete_scope(p_kind,p_id);
+ preview:=public.get_billing_delete_preview(p_kind,p_id);
+ if preview is distinct from p_preview then raise exception '請款資料已變更，請重新確認'; end if;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into docs from jsonb_array_elements_text(s->'documentIds') x;
+ m:=(s->>'milestoneId')::uuid;
+ sid:=(s->>'siteId')::uuid;
+ if exists(select 1 from pg_constraint k
+ join pg_class ch on ch.oid=k.conrelid join pg_class pa on pa.oid=k.confrelid
+ join pg_namespace ns on ns.oid=ch.relnamespace
+ left join pg_attribute ca on ca.attrelid=k.conrelid and ca.attnum=k.conkey[1]
+ left join pg_attribute pc on pc.attrelid=k.confrelid and pc.attnum=k.confkey[1]
+ where k.contype='f' and k.confrelid in ('public.billing_milestones'::regclass,'public.billing_documents'::regclass,'public.billing_document_items'::regclass,'public.payment_allocations'::regclass,'public.advance_applications'::regclass,'public.customer_credit_notes'::regclass)
+ and not (ns.nspname='public' and cardinality(k.conkey)=1 and cardinality(k.confkey)=1 and pc.attname='id'
+ and (pa.relname||':'||ch.relname||'.'||ca.attname) in ('billing_milestones:billing_documents.milestone_id','billing_documents:billing_document_items.billing_document_id','billing_documents:payment_allocations.billing_document_id','billing_documents:advance_applications.billing_document_id','billing_documents:customer_credit_notes.billing_document_id')))
+ then raise exception '存在未確認的請款關聯，未執行刪除'; end if;
+ -- Return allocated advances to the available balance, without changing receipts.
+ -- Derive the delta after deleting applications: existing installations may have
+ -- an application-delete trigger that already returns the allocated amount.
+ for restored in
+  select a.id,a.amount,a.remaining_amount,sum(x.amount) as released
+  from public.customer_advances a join public.advance_applications x on x.advance_id=a.id
+  where x.billing_document_id=any(docs) and a.organization_id=v_org
+  group by a.id,a.amount,a.remaining_amount
+ loop
+  if restored.remaining_amount+restored.released>restored.amount then
+   raise exception '預收款抵充餘額不一致，未執行刪除';
+  end if;
+  delete from public.advance_applications where advance_id=restored.id and billing_document_id=any(docs) and organization_id=v_org;
+  update public.customer_advances set remaining_amount=restored.remaining_amount+restored.released
+  where id=restored.id and organization_id=v_org and remaining_amount=restored.remaining_amount;
+  if not exists(select 1 from public.customer_advances where id=restored.id and remaining_amount=restored.remaining_amount+restored.released)
+  then raise exception '預收款餘額未確認'; end if;
+ end loop;
+ delete from public.payment_allocations where billing_document_id=any(docs) and organization_id=v_org;
+ delete from public.customer_credit_notes where billing_document_id=any(docs) and organization_id=v_org;
+ insert into private.site_finance_purge_context(transaction_id,actor_id,organization_id,site_id,relation_name,row_id)
+ select txid_current(),actor,v_org,sid,x.kind,x.id from (
+ select 'billing_documents' kind,id from public.billing_documents where id=any(docs) and organization_id=v_org
+ union all select 'billing_document_items',id from public.billing_document_items where billing_document_id=any(docs) and organization_id=v_org
+ ) x;
+ delete from public.billing_document_items where billing_document_id=any(docs) and organization_id=v_org;
+ delete from public.billing_documents where id=any(docs) and organization_id=v_org;
+ if p_kind='milestone' then
+  delete from public.billing_milestones where id=m and organization_id=v_org;
+  if not found then raise exception '請款節點刪除未確認'; end if;
+ else
+  update public.billing_milestones set status='planned',updated_at=now()
+  where id=m and organization_id=v_org and status='billed'
+  and not exists(select 1 from public.billing_documents where milestone_id=m and status='issued');
+ end if;
+ if exists(select 1 from public.billing_documents where id=any(docs)) then raise exception '請款文件刪除未確認'; end if;
+ delete from private.site_finance_purge_context where transaction_id=txid_current() and actor_id=actor and site_id=sid;
+ insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
+ select v_org,'billing.'||p_kind||'.delete',actor,name,p_kind,p_id::text,s::text,'ok' from public.profiles where id=actor and organization_id=v_org;
+ if not found then raise exception '請款刪除稽核失敗'; end if;
+ return preview;
+end $delete$;
+revoke all on function public.delete_billing_confirmed(text,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.delete_billing_confirmed(text,uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
