@@ -1702,7 +1702,7 @@ end $media$;
 revoke all on function private.field_finance_media_plan(uuid[],uuid[],uuid[]) from public,anon,authenticated,service_role;
 create function private.field_finance_delete_scope(p_kind text,p_id uuid)
 returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $scope$
-declare v_org uuid:=public.current_user_org_id(); v_row jsonb; e uuid[]:=array[]::uuid[]; r uuid[]:=array[]::uuid[]; a uuid[]:=array[]::uuid[]; v_link uuid; v_related jsonb; v_media jsonb;
+declare v_org uuid:=public.current_user_org_id(); v_row jsonb; e uuid[]:=array[]::uuid[]; r uuid[]:=array[]::uuid[]; a uuid[]:=array[]::uuid[]; v_link uuid; v_related jsonb; v_media jsonb; pay_ids uuid[]:=array[]::uuid[];
 begin
  if auth.uid() is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可永久刪除收支' using errcode='42501'; end if;
  case p_kind
@@ -1726,16 +1726,34 @@ begin
  or exists(select 1 from public.employee_advances where expense_report_id=any(e) and not id=any(a))
  or cardinality(a)>1
  then raise exception '核銷關聯不一致，未執行刪除'; end if;
- if exists(select 1 from public.receipt_payment_links where receipt_id=any(r)) then raise exception '此收款已連結正式付款，須先處理付款關聯'; end if;
+ select coalesce(array_agg(l.payment_id order by l.payment_id),array[]::uuid[]) into pay_ids from public.receipt_payment_links l where l.receipt_id=any(r);
+ if exists(select 1 from public.receipt_payment_links l
+ left join public.customer_payments p on p.id=l.payment_id
+ join public.cash_receipt_reports x on x.id=l.receipt_id
+ where l.receipt_id=any(r) and (l.organization_id is distinct from v_org or p.id is null
+ or p.organization_id is distinct from v_org or p.quotation_id is distinct from x.quotation_id or p.amount is distinct from x.amount))
+ or exists(select 1 from public.payment_allocations z join public.customer_payments p on p.id=z.payment_id
+ left join public.billing_documents d on d.id=z.billing_document_id where z.payment_id=any(pay_ids)
+ and (z.organization_id is distinct from v_org or d.id is null or d.organization_id is distinct from v_org or d.quotation_id is distinct from p.quotation_id))
+ or exists(select 1 from public.customer_refunds z join public.customer_payments p on p.id=z.payment_id
+ where z.payment_id=any(pay_ids) and (z.organization_id is distinct from v_org or z.quotation_id is distinct from p.quotation_id))
+ then raise exception '正式付款關聯不一致，未執行刪除'; end if;
  select coalesce(jsonb_agg(to_jsonb(q) order by q.kind,q.id),'[]') into v_related from (
  select 'expense' kind,id,to_jsonb(x) payload from public.expense_reports x where id=any(e)
  union all select 'advance',id,to_jsonb(x) from public.employee_advances x where id=any(a)
  union all select 'receipt',id,to_jsonb(x) from public.cash_receipt_reports x where id=any(r)
+ union all select 'payment',id,to_jsonb(x) from public.customer_payments x where id=any(pay_ids)
+ union all select 'payment_link',receipt_id,to_jsonb(x) from public.receipt_payment_links x where receipt_id=any(r)
+ union all select 'allocation',id,to_jsonb(x) from public.payment_allocations x where payment_id=any(pay_ids)
+ union all select 'refund',id,to_jsonb(x) from public.customer_refunds x where payment_id=any(pay_ids)
  ) q;
  v_media:=private.field_finance_media_plan(e,r,a);
  return jsonb_build_object('id',p_id,'kind',p_kind,'amount',v_row->'amount','status',v_row->>'status',
  'description',coalesce(v_row->>'item',v_row->>'source_note','收款'),
  'expenseIds',to_jsonb(e),'advanceIds',to_jsonb(a),'receiptIds',to_jsonb(r),
+ 'paymentIds',to_jsonb(pay_ids),
+ 'allocationCount',(select count(*) from public.payment_allocations where payment_id=any(pay_ids)),
+ 'refundCount',(select count(*) from public.customer_refunds where payment_id=any(pay_ids)),
  'related',v_related,'media',v_media);
 end $scope$;
 revoke all on function private.field_finance_delete_scope(text,uuid) from public,anon,authenticated,service_role;
@@ -1753,10 +1771,10 @@ notify pgrst,'reload schema';
 
 create function public.delete_field_finance_confirmed(p_kind text,p_id uuid,p_preview jsonb)
 returns jsonb language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $delete$
-declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); s jsonb; current_preview jsonb; m jsonb; e uuid[]; r uuid[]; a uuid[]; photos uuid[]; drafts uuid[]; pending int;
+declare v_org uuid:=public.current_user_org_id(); v_actor uuid:=auth.uid(); s jsonb; current_preview jsonb; m jsonb; e uuid[]; r uuid[]; a uuid[]; photos uuid[]; drafts uuid[]; pending int; pay_ids uuid[];
 begin
  if v_actor is null or v_org is null or not coalesce(public.current_user_is_boss_like(),false) then raise exception '僅管理員可永久刪除收支' using errcode='42501'; end if;
- lock table public.expense_reports,public.cash_receipt_reports,public.employee_advances,public.receipt_payment_links,public.photo_uploads,public.construction_reports,public.line_flow_drafts,public.line_event_leases in share row exclusive mode nowait;
+ lock table public.expense_reports,public.cash_receipt_reports,public.employee_advances,public.receipt_payment_links,public.photo_uploads,public.construction_reports,public.line_flow_drafts,public.line_event_leases,public.customer_payments,public.payment_allocations,public.customer_refunds,public.billing_documents in share row exclusive mode nowait;
  if exists(select 1 from public.line_event_leases l join public.profiles p on p.line_user_id=l.line_user_id where p.organization_id=v_org and l.expires_at>clock_timestamp()) then raise exception '團隊 LINE 操作處理中，請稍後重新確認' using errcode='55P03'; end if;
  s:=private.field_finance_delete_scope(p_kind,p_id);
  current_preview:=public.get_field_finance_delete_preview(p_kind,p_id);
@@ -1764,6 +1782,7 @@ begin
  select coalesce(array_agg(x::uuid),array[]::uuid[]) into e from jsonb_array_elements_text(s->'expenseIds') x;
  select coalesce(array_agg(x::uuid),array[]::uuid[]) into r from jsonb_array_elements_text(s->'receiptIds') x;
  select coalesce(array_agg(x::uuid),array[]::uuid[]) into a from jsonb_array_elements_text(s->'advanceIds') x;
+ select coalesce(array_agg(x::uuid),array[]::uuid[]) into pay_ids from jsonb_array_elements_text(s->'paymentIds') x;
  m:=s->'media';
  if exists(select 1 from public.sites where id=p_id) or exists(select 1 from public.temporary_locations where id=p_id) or exists(select 1 from private.site_purge_media_cleanup where site_id=p_id) then raise exception '清除識別碼重複'; end if;
  if exists(select 1 from jsonb_array_elements(m->'paths') x where x->>'disposition' not in ('eligible','preserve_shared')
@@ -1774,22 +1793,27 @@ begin
  if exists(select 1 from public.photo_uploads p where p.id=any(photos) and (p.organization_id is distinct from v_org or p.site_id is not null or (p.batch_id is not null and not exists(select 1 from public.line_flow_drafts d where d.id=any(drafts) and d.cash_submission_batch_id=p.batch_id and d.profile_id=p.uploaded_by))))
  or exists(select 1 from public.line_flow_drafts d join public.photo_uploads p on p.batch_id=d.cash_submission_batch_id where d.id=any(drafts) and (p.organization_id is distinct from v_org or p.uploaded_by is distinct from d.profile_id or not p.id=any(photos)))
  then raise exception '附件批次關聯異常，未執行刪除'; end if;
- if exists(select 1 from pg_constraint k where k.contype='f' and k.confrelid in ('public.expense_reports'::regclass,'public.employee_advances'::regclass,'public.cash_receipt_reports'::regclass,'public.photo_uploads'::regclass)
+ if exists(select 1 from pg_constraint k where k.contype='f' and k.confrelid in ('public.expense_reports'::regclass,'public.employee_advances'::regclass,'public.cash_receipt_reports'::regclass,'public.photo_uploads'::regclass,'public.customer_payments'::regclass,'public.payment_allocations'::regclass,'public.customer_refunds'::regclass,'public.receipt_payment_links'::regclass)
  and not (cardinality(k.conkey)=1 and cardinality(k.confkey)=1 and k.confkey[1]=(select attnum from pg_attribute where attrelid=k.confrelid and attname='id' and not attisdropped) and
  ((k.confrelid='public.expense_reports'::regclass and k.conrelid='public.employee_advances'::regclass and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='expense_report_id' and not attisdropped))
  or (k.confrelid='public.cash_receipt_reports'::regclass and k.conrelid='public.receipt_payment_links'::regclass and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='receipt_id' and not attisdropped))
+ or (k.confrelid='public.customer_payments'::regclass and k.conrelid in ('public.receipt_payment_links'::regclass,'public.payment_allocations'::regclass,'public.customer_refunds'::regclass) and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='payment_id' and not attisdropped))
  or (k.confrelid='public.photo_uploads'::regclass and k.conrelid='public.construction_reports'::regclass and k.conkey[1]=(select attnum from pg_attribute where attrelid=k.conrelid and attname='photo_upload_id' and not attisdropped)))))
  then raise exception '存在未確認的收支關聯，未執行刪除'; end if;
  insert into private.site_purge_media_cleanup(site_id,site_name,organization_id,actor_id,storage_path,object_id,object_version)
  select p_id,'收支：'||(s->>'description'),v_org,v_actor,x->>'path',(x->'catalog_rows'->0->>'id')::uuid,x->'catalog_rows'->0->>'version'
  from jsonb_array_elements(m->'paths') x where x->>'disposition'='eligible';
  get diagnostics pending=row_count;
+ delete from public.receipt_payment_links where receipt_id=any(r) and payment_id=any(pay_ids) and organization_id=v_org;
+ delete from public.payment_allocations where payment_id=any(pay_ids) and organization_id=v_org;
+ delete from public.customer_refunds where payment_id=any(pay_ids) and organization_id=v_org;
+ delete from public.customer_payments where id=any(pay_ids) and organization_id=v_org;
  delete from public.employee_advances where id=any(a) and organization_id=v_org;
  delete from public.expense_reports where id=any(e) and organization_id=v_org;
  delete from public.cash_receipt_reports where id=any(r) and organization_id=v_org;
  delete from public.photo_uploads where id=any(photos) and organization_id=v_org;
  delete from public.line_flow_drafts where id=any(drafts) and organization_id=v_org;
- if exists(select 1 from public.employee_advances where id=any(a)) or exists(select 1 from public.expense_reports where id=any(e)) or exists(select 1 from public.cash_receipt_reports where id=any(r)) then raise exception '收支刪除未確認'; end if;
+ if exists(select 1 from public.employee_advances where id=any(a)) or exists(select 1 from public.expense_reports where id=any(e)) or exists(select 1 from public.cash_receipt_reports where id=any(r)) or exists(select 1 from public.customer_payments where id=any(pay_ids)) then raise exception '收支刪除未確認'; end if;
  insert into public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,before_json,result)
  select v_org,'field_finance.'||p_kind||'.delete',v_actor,name,p_kind,p_id::text,s::text,'ok' from public.profiles where id=v_actor and organization_id=v_org;
  if not found then raise exception '收支刪除稽核失敗'; end if;
