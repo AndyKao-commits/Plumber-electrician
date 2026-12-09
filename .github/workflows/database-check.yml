@@ -106,6 +106,17 @@ jobs:
         run: |
           [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
           docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < supabase/tests/pg17-storage-fixture.sql
+      - name: Enable pg_cron in the ephemeral PostgreSQL 17 service
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
+          docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS pg_cron;
+          GRANT USAGE ON SCHEMA cron TO postgres;
+          GRANT EXECUTE ON FUNCTION cron.schedule(text,text,text) TO postgres;
+          GRANT SELECT ON cron.job TO postgres;
+          SQL
       - name: Verify PostgreSQL 17 application prerequisites
         run: bash supabase/tests/initialize-schema-baseline.sh --preflight
       - name: Initialize current schema independently and compare production fingerprints
