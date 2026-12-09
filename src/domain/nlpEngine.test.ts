@@ -42,7 +42,7 @@ describe('工程管家第一階段語意判斷', () => {
     expect(understandWorkText('打烊', now, rules).actions).toMatchObject([{ intent: 'attendance.clock_out', execution: 'none' }])
     expect(understandWorkText('秘密詞', now, rules).status).toBe('unknown')
     expect(understandWorkText('買水管花了800元', now, [
-      { kind: 'synonym', intentId: 'expense.create', term: '花了', priority: 0, enabled: true },
+      { kind: 'synonym', intentId: 'expense.create', term: '花了', priority: 100, enabled: true },
     ]).actions).toHaveLength(1)
   })
 
