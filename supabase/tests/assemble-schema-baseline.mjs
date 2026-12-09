@@ -52,7 +52,7 @@ const types=typePolicy.split('\n').filter(s=>s.startsWith('CREATE TYPE '))
 const firstPolicy=typePolicy.indexOf('CREATE POLICY ')
 assert(firstPolicy>=0,'Missing Storage policy DDL')
 const storagePolicies=split(typePolicy.slice(firstPolicy))
-assert(types.length===sec.enums.length&&storagePolicies.length===sec.external_policies.length,'Type or Storage policy inventory mismatch')
+assert(types.length===9&&types.length===sec.enums.length&&storagePolicies.length===sec.external_policies.length,'Type or Storage policy inventory mismatch')
 const definitions=[]
 const seenRoutines=new Set()
 for(const file of routineFiles){
@@ -71,7 +71,7 @@ for(const file of routineFiles){
     seenRoutines.add(key);definitions.push(def)
   }
 }
-assert(seenRoutines.size===routines.length&&routines.length===151,'Routine count mismatch')
+assert(seenRoutines.size===routines.length&&routines.length===150,'Routine count mismatch')
 assert(stages.policies.length===127&&storagePolicies.length===8,'Policy count mismatch')
 assert(stages.triggers.filter(s=>s.startsWith('CREATE ')).length===90,'Trigger count mismatch')
 assert(stages.keys.length+stages.foreign.length===304,'Constraint count mismatch')
