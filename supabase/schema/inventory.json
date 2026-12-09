@@ -1,0 +1,984 @@
+{
+  "status": "phase_1_catalog_inventory_only",
+  "source": "Production PostgreSQL system catalogs, read-only",
+  "captured_on": "2026-12-09",
+  "migration": "20261209202600_v11_retire_sync_and_push_outbox",
+  "groups": {
+    "01_accounts": [
+      "organizations",
+      "profiles",
+      "org_role_groups",
+      "org_spend_settings",
+      "audit_logs"
+    ],
+    "02_projects": [
+      "sites",
+      "site_members",
+      "site_defects",
+      "construction_reports",
+      "daily_logs",
+      "daily_log_versions",
+      "photo_uploads",
+      "temporary_locations"
+    ],
+    "03_attendance": [
+      "attendance",
+      "attendance_corrections",
+      "location_checkins"
+    ],
+    "04_finance": [
+      "advance_applications",
+      "case_operating_costs",
+      "cash_receipt_reports",
+      "customer_advances",
+      "customer_credit_notes",
+      "customer_payments",
+      "customer_refunds",
+      "employee_advances",
+      "expense_categories",
+      "expense_reports",
+      "payment_allocations",
+      "receipt_payment_links"
+    ],
+    "05_quotations": [
+      "quotations",
+      "quotation_items",
+      "quotation_versions",
+      "billing_milestones",
+      "billing_documents",
+      "billing_document_items",
+      "change_orders",
+      "change_order_items"
+    ],
+    "06_payroll": [
+      "employee_pay_settings",
+      "salary_entries",
+      "salary_entry_corrections",
+      "salary_payments",
+      "salary_statements"
+    ],
+    "07_notifications": [
+      "notices",
+      "org_announcements",
+      "org_announcement_dismissals"
+    ],
+    "08_line": [
+      "line_bind_codes",
+      "line_event_leases",
+      "line_flow_drafts"
+    ]
+  },
+  "table_count": 47,
+  "routine_count": 151,
+  "policy_count": 135,
+  "constraint_count": 297,
+  "trigger_count": 90,
+  "routines": [
+    {
+      "name": "assign_attendance_site_internal",
+      "schema": "private",
+      "arguments": "p_user_id uuid, p_org_id uuid, p_site_id uuid, p_expected_attendance_id uuid",
+      "security_definer": false
+    },
+    {
+      "name": "auto_close_expired_attendance",
+      "schema": "private",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "billing_delete_scope",
+      "schema": "private",
+      "arguments": "p_kind text, p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "check_construction_photo_delete",
+      "schema": "private",
+      "arguments": "p_ids uuid[]",
+      "security_definer": false
+    },
+    {
+      "name": "field_finance_delete_scope",
+      "schema": "private",
+      "arguments": "p_kind text, p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "field_finance_media_plan",
+      "schema": "private",
+      "arguments": "p_expense_ids uuid[], p_receipt_ids uuid[], p_advance_ids uuid[]",
+      "security_definer": true
+    },
+    {
+      "name": "guard_deleted_daily_wage",
+      "schema": "private",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_line_draft_site_exists",
+      "schema": "private",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_site_purge_reserved_photo",
+      "schema": "private",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "purge_site_field_only_atomic",
+      "schema": "private",
+      "arguments": "p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "quote_delete_scope",
+      "schema": "private",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "receipt_payment_void_active",
+      "schema": "private",
+      "arguments": "p_receipt uuid, p_payment uuid",
+      "security_definer": true
+    },
+    {
+      "name": "require_new_quote_site",
+      "schema": "private",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "site_finance_purge_allowed",
+      "schema": "private",
+      "arguments": "p_relation text, p_id uuid, p_org uuid",
+      "security_definer": true
+    },
+    {
+      "name": "site_purge_active",
+      "schema": "private",
+      "arguments": "p_site uuid",
+      "security_definer": true
+    },
+    {
+      "name": "site_purge_media_plan",
+      "schema": "private",
+      "arguments": "p_site_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "site_purge_path_allowed",
+      "schema": "private",
+      "arguments": "p_path text",
+      "security_definer": true
+    },
+    {
+      "name": "temporary_location_media_plan",
+      "schema": "private",
+      "arguments": "p_temp_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "admin_purge_member_profile",
+      "schema": "public",
+      "arguments": "p_target_id uuid, p_confirm_name text",
+      "security_definer": true
+    },
+    {
+      "name": "approve_attendance_correction_atomic",
+      "schema": "public",
+      "arguments": "p_correction_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "assert_billing_parent_accepted",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "assert_change_order_parent_accepted",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "assert_empty_site_before_delete",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "assign_attendance_site_atomic",
+      "schema": "public",
+      "arguments": "p_site_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "assign_attendance_site_line_atomic",
+      "schema": "public",
+      "arguments": "p_user_id uuid, p_org_id uuid, p_site_id uuid, p_expected_attendance_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "attendance_day_end",
+      "schema": "public",
+      "arguments": "p_clock_in_at timestamp with time zone",
+      "security_definer": false
+    },
+    {
+      "name": "audit_authenticated_field_finance",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "audit_authenticated_salary_write",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "audit_own_todo_completion",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "audit_spend_setting_write",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "authorize_quotation_version_soft_delete",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "auto_close_my_expired_attendance",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "boss_set_member_access",
+      "schema": "public",
+      "arguments": "p_target_user_id uuid, p_role_group_name text, p_access_template text, p_finance_authorized boolean, p_role_group_id uuid, p_features jsonb, p_permission_overrides jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "cancel_employee_advance_atomic",
+      "schema": "public",
+      "arguments": "p_id uuid, p_note text",
+      "security_definer": false
+    },
+    {
+      "name": "claim_line_event_lease",
+      "schema": "public",
+      "arguments": "p_user_id text, p_token uuid",
+      "security_definer": false
+    },
+    {
+      "name": "complete_line_todo_atomic",
+      "schema": "public",
+      "arguments": "p_id uuid, p_org uuid, p_profile uuid, p_line_user_id text",
+      "security_definer": true
+    },
+    {
+      "name": "complete_signup",
+      "schema": "public",
+      "arguments": "p_name text, p_org_name text, p_login_id text",
+      "security_definer": false
+    },
+    {
+      "name": "confirm_construction_photo_delete",
+      "schema": "public",
+      "arguments": "p_ids uuid[]",
+      "security_definer": true
+    },
+    {
+      "name": "confirm_line_draft_media_delete",
+      "schema": "public",
+      "arguments": "p_org uuid, p_user uuid, p_batch uuid, p_ids uuid[]",
+      "security_definer": true
+    },
+    {
+      "name": "confirm_salary_statement",
+      "schema": "public",
+      "arguments": "p_employee uuid, p_year integer, p_month integer",
+      "security_definer": true
+    },
+    {
+      "name": "confirm_site_purge_cleanup",
+      "schema": "public",
+      "arguments": "p_site_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "construction_photo_remove_allowed",
+      "schema": "public",
+      "arguments": "p_path text",
+      "security_definer": true
+    },
+    {
+      "name": "consume_line_bind_code",
+      "schema": "public",
+      "arguments": "p_code text, p_line_user_id text",
+      "security_definer": true
+    },
+    {
+      "name": "correct_salary_entry_atomic",
+      "schema": "public",
+      "arguments": "p_id uuid, p_amount numeric, p_title text, p_note text, p_note_provided boolean, p_reason text, p_expected_updated_at timestamp with time zone",
+      "security_definer": true
+    },
+    {
+      "name": "create_assigned_todo_atomic",
+      "schema": "public",
+      "arguments": "p_assignee uuid, p_title text, p_detail text, p_href text",
+      "security_definer": true
+    },
+    {
+      "name": "create_line_bind_code",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "create_notices_for_roles",
+      "schema": "public",
+      "arguments": "p_roles text[], p_kind text, p_title text, p_detail text, p_href text, p_as_todo boolean, p_exclude_self boolean",
+      "security_definer": true
+    },
+    {
+      "name": "create_org_notices",
+      "schema": "public",
+      "arguments": "p_recipient_ids uuid[], p_kind text, p_title text, p_detail text, p_href text, p_as_todo boolean",
+      "security_definer": true
+    },
+    {
+      "name": "current_user_feature_enabled",
+      "schema": "public",
+      "arguments": "p_feature text",
+      "security_definer": true
+    },
+    {
+      "name": "current_user_is_boss_like",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "current_user_org_id",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "current_user_role",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "delete_attendance_confirmed",
+      "schema": "public",
+      "arguments": "p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_attendance_correction_confirmed",
+      "schema": "public",
+      "arguments": "p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_billing_confirmed",
+      "schema": "public",
+      "arguments": "p_kind text, p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_construction_report_confirmed",
+      "schema": "public",
+      "arguments": "p_report_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_construction_report_with_photo_confirmed",
+      "schema": "public",
+      "arguments": "p_report_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_empty_site_confirmed",
+      "schema": "public",
+      "arguments": "p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_field_finance_confirmed",
+      "schema": "public",
+      "arguments": "p_kind text, p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_location_checkin_confirmed",
+      "schema": "public",
+      "arguments": "p_location_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_quote_confirmed",
+      "schema": "public",
+      "arguments": "p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_quote_version_confirmed",
+      "schema": "public",
+      "arguments": "p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_salary_confirmed",
+      "schema": "public",
+      "arguments": "p_kind text, p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_site_atomic",
+      "schema": "public",
+      "arguments": "p_site_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "delete_site_permanently",
+      "schema": "public",
+      "arguments": "p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "delete_temporary_location_confirmed",
+      "schema": "public",
+      "arguments": "p_id uuid, p_preview jsonb",
+      "security_definer": true
+    },
+    {
+      "name": "dismiss_org_announcement",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "enforce_attendance_same_day",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "expense_reports_sync_category",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "expire_line_draft_atomic",
+      "schema": "public",
+      "arguments": "p_id uuid, p_org uuid, p_profile uuid, p_last_activity timestamp with time zone",
+      "security_definer": true
+    },
+    {
+      "name": "get_attendance_correction_delete_preview",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_attendance_delete_preview",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_billing_delete_preview",
+      "schema": "public",
+      "arguments": "p_kind text, p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_construction_report_delete_preview",
+      "schema": "public",
+      "arguments": "p_report_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_empty_site_delete_preview",
+      "schema": "public",
+      "arguments": "p_site_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_field_finance_delete_preview",
+      "schema": "public",
+      "arguments": "p_kind text, p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_location_checkin_delete_preview",
+      "schema": "public",
+      "arguments": "p_location_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_quote_delete_preview",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_quote_version_delete_preview",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_salary_delete_preview",
+      "schema": "public",
+      "arguments": "p_kind text, p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_site_history_counts",
+      "schema": "public",
+      "arguments": "p_site uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_site_purge_cleanup",
+      "schema": "public",
+      "arguments": "p_site_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_site_purge_inventory",
+      "schema": "public",
+      "arguments": "p_site_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "get_temporary_location_delete_preview",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "guard_attendance_correction_operation",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_audit_profile_update",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_billing_allocation_target",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_direct_attendance_site_change",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_direct_salary_correction",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_finance_attachment_delete_intent",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_linked_receipt_payment",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_location_checkin_insert",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_org_spend_settings_insert",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_org_spend_settings_write",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_photo_delete_intent",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_photo_identity",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_quotation_item_parent",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_receipt_history_links",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_report_photo_delete_intent",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_salary_period_write",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "guard_settlement_expense",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "guard_site_details_edit",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "link_receipt_payment",
+      "schema": "public",
+      "arguments": "p_receipt uuid, p_payment uuid, p_method text",
+      "security_definer": true
+    },
+    {
+      "name": "link_report_photo_atomic",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "list_approver_ids",
+      "schema": "public",
+      "arguments": "p_exclude_self boolean",
+      "security_definer": true
+    },
+    {
+      "name": "list_deleted_daily_wage_dates",
+      "schema": "public",
+      "arguments": "p_employee uuid, p_year integer, p_month integer",
+      "security_definer": true
+    },
+    {
+      "name": "list_pending_site_purge_cleanups",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "manage_billing_record",
+      "schema": "public",
+      "arguments": "p_quote uuid, p_id uuid, p_action text, p_title text, p_amount numeric",
+      "security_definer": false
+    },
+    {
+      "name": "manage_temporary_location",
+      "schema": "public",
+      "arguments": "p_temporary_location_id uuid, p_name text, p_is_active boolean",
+      "security_definer": false
+    },
+    {
+      "name": "mark_password_changed",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "merge_temporary_location_into_site",
+      "schema": "public",
+      "arguments": "p_temporary_location_id uuid, p_site_id uuid",
+      "security_definer": false
+    },
+    {
+      "name": "normalize_temporary_location_name",
+      "schema": "public",
+      "arguments": "p_name text",
+      "security_definer": false
+    },
+    {
+      "name": "photo_path_allowed",
+      "schema": "public",
+      "arguments": "p_path text, p_write boolean",
+      "security_definer": true
+    },
+    {
+      "name": "photo_path_is_finance",
+      "schema": "public",
+      "arguments": "p_path text",
+      "security_definer": true
+    },
+    {
+      "name": "photo_site_allowed",
+      "schema": "public",
+      "arguments": "p_site uuid",
+      "security_definer": true
+    },
+    {
+      "name": "prepare_construction_photo_delete",
+      "schema": "public",
+      "arguments": "p_ids uuid[]",
+      "security_definer": true
+    },
+    {
+      "name": "prepare_line_draft_media_delete",
+      "schema": "public",
+      "arguments": "p_org uuid, p_user uuid, p_batch uuid",
+      "security_definer": true
+    },
+    {
+      "name": "protect_accepted_change_order_items",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "protect_attendance_correction_review",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "protect_frozen_quotation",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "protect_frozen_quotation_items",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "protect_issued_billing_document",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "protect_issued_billing_items",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "protect_profile_privileged_columns",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "protect_purchase_approval_transition",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "protect_quotation_privileged_transition",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "protect_quotation_version_immutable",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "publish_org_announcement",
+      "schema": "public",
+      "arguments": "p_title text, p_body text, p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "recalc_change_order_amounts",
+      "schema": "public",
+      "arguments": "p_co_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "recalc_quotation_amounts_from_items",
+      "schema": "public",
+      "arguments": "p_quote_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "release_line_event_lease",
+      "schema": "public",
+      "arguments": "p_user_id text, p_token uuid",
+      "security_definer": false
+    },
+    {
+      "name": "release_salary_statement",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    },
+    {
+      "name": "review_cash_receipt_atomic",
+      "schema": "public",
+      "arguments": "p_id uuid, p_decision text, p_note text",
+      "security_definer": true
+    },
+    {
+      "name": "set_org_id_from_profile",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "set_site_members_atomic",
+      "schema": "public",
+      "arguments": "p_site_id uuid, p_user_ids uuid[]",
+      "security_definer": true
+    },
+    {
+      "name": "settle_employee_advances_atomic",
+      "schema": "public",
+      "arguments": "p_ids uuid[], p_note text",
+      "security_definer": false
+    },
+    {
+      "name": "site_purge_cleanup_allowed",
+      "schema": "public",
+      "arguments": "p_path text",
+      "security_definer": true
+    },
+    {
+      "name": "site_purge_path_reserved",
+      "schema": "public",
+      "arguments": "p_path text",
+      "security_definer": true
+    },
+    {
+      "name": "submit_line_cash_atomic",
+      "schema": "public",
+      "arguments": "p_draft_id uuid, p_org uuid, p_user uuid, p_line_user_id text",
+      "security_definer": true
+    },
+    {
+      "name": "swap_expense_category_order_atomic",
+      "schema": "public",
+      "arguments": "p_first uuid, p_second uuid, p_first_order integer, p_second_order integer",
+      "security_definer": false
+    },
+    {
+      "name": "sync_finance_temporary_location",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "touch_quotation_updated_at",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": false
+    },
+    {
+      "name": "trg_recalc_change_order_amounts",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "trg_recalc_quotation_amounts",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "upsert_employee_pay_setting_atomic",
+      "schema": "public",
+      "arguments": "p_user_id uuid, p_pay_type text, p_base_amount numeric, p_effective_from date, p_note text",
+      "security_definer": true
+    },
+    {
+      "name": "upsert_temporary_location",
+      "schema": "public",
+      "arguments": "p_name text",
+      "security_definer": false
+    },
+    {
+      "name": "v11_billing_milestone_target",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "v11_guard_advance_document",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "v11_guard_payment_dependency",
+      "schema": "public",
+      "arguments": "",
+      "security_definer": true
+    },
+    {
+      "name": "void_linked_receipt_payment",
+      "schema": "public",
+      "arguments": "p_receipt uuid, p_reason text",
+      "security_definer": true
+    },
+    {
+      "name": "withdraw_org_announcement",
+      "schema": "public",
+      "arguments": "p_id uuid",
+      "security_definer": true
+    }
+  ]
+}
