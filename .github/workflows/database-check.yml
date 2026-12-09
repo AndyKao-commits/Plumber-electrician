@@ -29,6 +29,8 @@ jobs:
       PGDATABASE: postgres
     steps:
       - uses: actions/checkout@v4
+      - name: Current schema reference static integrity and ordered assembly
+        run: node supabase/tests/assemble-schema-baseline.mjs --check
       - name: Bootstrap isolated database and replay migrations
         run: bash supabase/tests/replay-isolated.sh
       - name: V1.1 manager authorization regression
