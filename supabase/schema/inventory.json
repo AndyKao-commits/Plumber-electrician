@@ -1,8 +1,8 @@
 {
-  "status": "phase_1_catalog_inventory_only",
-  "source": "Production PostgreSQL system catalogs, read-only",
+  "status": "post_cleanup_baseline_candidate",
+  "source": "Production catalog snapshot 2026-12-09 minus four ERP objects; isolated cleanup verified in Database Check #372; production migration pending",
   "captured_on": "2026-12-09",
-  "migration": "20261209202600_v11_retire_sync_and_push_outbox",
+  "migration": "20261209231400_v11_retire_erp_types_and_guard",
   "groups": {
     "01_accounts": [
       "organizations",
@@ -69,7 +69,7 @@
     ]
   },
   "table_count": 47,
-  "routine_count": 151,
+  "routine_count": 150,
   "policy_count": 135,
   "constraint_count": 297,
   "trigger_count": 90,
@@ -817,12 +817,6 @@
       "schema": "public",
       "arguments": "",
       "security_definer": true
-    },
-    {
-      "name": "protect_purchase_approval_transition",
-      "schema": "public",
-      "arguments": "",
-      "security_definer": false
     },
     {
       "name": "protect_quotation_privileged_transition",
