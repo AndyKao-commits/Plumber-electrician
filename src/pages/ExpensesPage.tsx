@@ -416,9 +416,9 @@ export function ExpensesPage() {
     <div className="stack fade-up">
       <section className="panel stack">
         <strong>收支管理</strong>
-        <div className="grid-2">
-          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>＋ 回報支出</button>
-          <button type="button" className="btn btn-steel" disabled={submittingEntry} aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>＋ 回報收款</button>
+        <div className="finance-actions">
+          <button type="button" className="btn btn-primary" disabled={submittingEntry} aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>＋ 回報支出</button>
+          <button type="button" className="btn btn-primary" disabled={submittingEntry} aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>＋ 回報收款</button>
         </div>
       </section>
       <section id="report-expense" className="panel stack" hidden={entryForm !== 'expense'} style={{ display: entryForm === 'expense' ? undefined : 'none' }}>
@@ -728,9 +728,10 @@ export function ExpensesPage() {
         </form>
       </section>
 
-      <section className="panel stack">
+      <section className={`panel stack finance-pending ${pendingExpenses.length + pendingReceipts.length > 0 ? 'has-pending' : ''}`}>
         <strong>{isBoss ? '待你處理' : '等老闆確認'}</strong>
-        <p>{pendingExpenses.length + pendingReceipts.length} 筆 · 支出待審核 {pendingExpenses.length} · 收款待確認 {pendingReceipts.length}</p>
+        <h2 className="finance-pending-count">{pendingExpenses.length + pendingReceipts.length} 筆</h2>
+        <p className="muted" style={{ margin: 0 }}>支出待審核 {pendingExpenses.length} · 收款待確認 {pendingReceipts.length}</p>
         {pendingExpenses.length + pendingReceipts.length === 0 ? <p className="muted">目前沒有待處理的支出或收款</p> : null}
         <button type="button" className="btn btn-steel" onClick={() => showPending('all')}>只看這些</button>
         <button type="button" className="btn btn-ghost" onClick={() => showPending('expense')}>待審核支出 · {pendingExpenses.length} 筆</button>
@@ -739,20 +740,21 @@ export function ExpensesPage() {
       </section>
       <section className="panel stack">
         <strong>本月摘要</strong>
-        <div className="grid-2">
-          <div className="site-link">
-            <p>支出合計（已確認）</p>
-            <h3>NT${ledgerSummary.expenseTotal.toLocaleString()}</h3>
-          </div>
-          <div className="site-link">
-            <p>收款合計（已確認）</p>
+        <div className="finance-summary">
+          <div>
+            <p>收款</p>
             <h3>NT${ledgerSummary.receiptTotal.toLocaleString()}</h3>
           </div>
-          <div className="site-link">
-            <p>淨額（收−支）</p>
+          <div>
+            <p>支出</p>
+            <h3>NT${ledgerSummary.expenseTotal.toLocaleString()}</h3>
+          </div>
+          <div>
+            <p>淨額</p>
             <h3>NT${ledgerSummary.net.toLocaleString()}</h3>
           </div>
         </div>
+        <p className="muted" style={{ margin: 0 }}>僅計入已確認收支</p>
       </section>
 
       <section id="finance-advances" className="panel stack">
@@ -867,7 +869,7 @@ export function ExpensesPage() {
 
 
       <details id="finance-details" className="panel" open={detailsOpen} onToggle={e => setDetailsOpen(e.currentTarget.open)}>
-        <summary>收支明細、分類統計與匯出</summary>
+        <summary className="finance-details-toggle">明細與匯出</summary>
         <div className="stack" style={{ marginTop: 16 }}>
       {progressSite ? (
         <section className="panel stack">
@@ -1077,16 +1079,7 @@ export function ExpensesPage() {
                   <span className={`badge ${(exp?.status ?? rc?.status)?.includes('pending') ? 'pending' : (exp?.status ?? rc?.status) === 'returned' ? 'danger' : (exp?.status ?? rc?.status) === 'cancelled' ? 'cancel' : 'ok'}`}>{row.statusLabel}</span>
                 </div>
                 {isBoss && exp?.status === 'pending_review' ? (
-                  <div className="row">
-                    <button
-                      className="btn btn-steel"
-                      type="button"
-                      onClick={() =>
-                        void reviewExpense({ id: exp.id, decision: 'confirm' })
-                      }
-                    >
-                      確認
-                    </button>
+                  <div className="finance-actions">
                     <button
                       className="btn btn-ghost"
                       type="button"
@@ -1099,6 +1092,15 @@ export function ExpensesPage() {
                       }
                     >
                       退回修改
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      type="button"
+                      onClick={() =>
+                        void reviewExpense({ id: exp.id, decision: 'confirm' })
+                      }
+                    >
+                      確認
                     </button>
                   </div>
                 ) : null}
@@ -1113,14 +1115,7 @@ export function ExpensesPage() {
                   </button>
                 ) : null}
                 {isBoss && rc?.status === 'pending_confirm' ? (
-                  <div className="row">
-                    <button
-                      className="btn btn-steel"
-                      type="button"
-                      onClick={() => void onConfirmReceipt(rc.id)}
-                    >
-                      確認收款
-                    </button>
+                  <div className="finance-actions">
                     <button
                       className="btn btn-ghost"
                       type="button"
@@ -1133,6 +1128,13 @@ export function ExpensesPage() {
                       }
                     >
                       退回修改
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      type="button"
+                      onClick={() => void onConfirmReceipt(rc.id)}
+                    >
+                      確認收款
                     </button>
                   </div>
                 ) : null}
