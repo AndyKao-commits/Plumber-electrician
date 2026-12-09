@@ -1,6 +1,6 @@
 -- Reference only: current enum definitions and Storage policies. Not a migration.
 -- Existing Supabase managed schemas/extensions are prerequisites.
--- Post-cleanup candidate: three retired ERP enum definitions excluded; production migration pending.
+-- Verified post-cleanup baseline: three retired ERP enum definitions excluded from production.
 
 CREATE TYPE "public"."attendance_status" AS ENUM ('clocked_in', 'clocked_out');
 CREATE TYPE "public"."job_type" AS ENUM ('project', 'repair', 'purchase', 'office', 'other');
