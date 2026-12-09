@@ -35,12 +35,13 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
   const [loaded, setLoaded] = useState(false)
 
   const reload = useCallback(async () => {
-    if (!supabase) return
+    if (!supabase) { setMessage('資料庫未連線，標註功能暫停。'); setLoaded(true); return }
     const { data, error } = await supabase.from('nlp_training_cases')
       .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified')
       .eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(500)
     if (error) setMessage('標註資料載入失敗，請確認資料庫版本及權限。')
-    else { setCases((data ?? []) as StoredCase[]); setLoaded(true) }
+    else setCases((data ?? []) as StoredCase[])
+    setLoaded(true)
   }, [organizationId])
   useEffect(() => { void reload() }, [reload])
 
