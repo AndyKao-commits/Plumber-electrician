@@ -56,15 +56,42 @@ function compileRules(managed: readonly ManagedSemanticRule[]): Rule[] {
   })
 }
 const RULES: readonly Rule[] = [
-  { id: 'expense.advance', terms: ['代墊', '先墊', '我先付', '自己先付', '我墊的', '墊錢'], weight: 6 },
-  { id: 'receipt.create', terms: ['收款', '收到錢', '客人付款', '客人付錢', '客戶付款', '收到款'], weight: 5 },
-  { id: 'expense.create', terms: ['支出', '買', '購買', '花了', '花費', '記支出'], weight: 4 },
-  { id: 'attendance.clock_out', terms: ['下班', '收工', '收班', '做完了'], weight: 5 },
-  { id: 'attendance.clock_in', terms: ['上班', '開工', '上工', '打卡上班', '開始工作'], weight: 5 },
-  { id: 'todo.create', terms: ['新增待辦', '加入待辦', '記得要', '提醒我', '待辦事項'], weight: 3 },
-  { id: 'todo.query', terms: ['查待辦', '查詢待辦', '待辦有哪些', '我的待辦'], weight: 4 },
-  { id: 'site.query', terms: ['查工程', '查工地', '看工地', '查案件', '查詢案件', '工程進度', '案件進度', '施工資訊'], weight: 4 },
-  { id: 'quote.query', terms: ['查報價', '查詢報價', '看報價', '報價單', '報價資料'], weight: 4 },
+  { id: 'expense.advance', terms: [
+    '代墊', '先墊', '我先付', '自己先付', '我墊的', '墊錢',
+    '我先墊付', '錢我先墊', '先用我的錢', '我自己先刷卡', '這筆我代墊', '先刷我的卡',
+  ], weight: 6 },
+  { id: 'receipt.create', terms: [
+    '收款', '收到錢', '客人付款', '客人付錢', '客戶付款', '收到款',
+    '客戶付了', '收到工程款', '收到訂金', '收到尾款', '業主付錢了', '收到款項',
+  ], weight: 5 },
+  { id: 'expense.create', terms: [
+    '支出', '買', '購買', '花了', '花費', '記支出',
+    '登記材料費', '記油錢', '記一筆材料支出', '新增費用', '買材料費用', '報材料支出',
+  ], weight: 4 },
+  { id: 'attendance.clock_out', terms: [
+    '下班', '收工', '收班', '做完了',
+    '下工', '打卡收工', '今天下工', '準備下班', '結束工作', '已經下班',
+  ], weight: 5 },
+  { id: 'attendance.clock_in', terms: [
+    '上班', '開工', '上工', '打卡上班', '開始工作',
+    '到班', '開始出勤', '今天出工', '打卡開工', '開始施工',
+  ], weight: 5 },
+  { id: 'todo.create', terms: [
+    '新增待辦', '加入待辦', '記得要', '提醒我', '待辦事項',
+    '新增工作事項', '幫我記一件事', '加到待辦', '列入待辦', '建立待辦', '記個待辦',
+  ], weight: 3 },
+  { id: 'todo.query', terms: [
+    '查待辦', '查詢待辦', '待辦有哪些', '我的待辦',
+    '查工作清單', '看待辦清單', '我還有什麼待辦', '列出待辦', '查看待辦', '今天待辦有什麼',
+  ], weight: 4 },
+  { id: 'site.query', terms: [
+    '查工程', '查工地', '看工地', '查案件', '查詢案件', '工程進度', '案件進度', '施工資訊',
+    '查施工案件', '查看工程資料', '看案件資訊', '查工地清單', '查工程進度', '查看施工地點',
+  ], weight: 4 },
+  { id: 'quote.query', terms: [
+    '查報價', '查詢報價', '看報價', '報價單', '報價資料',
+    '查估價單', '查看報價內容', '查工程報價', '看案件報價', '找報價單', '報價有哪些',
+  ], weight: 4 },
 ]
 /** Display-only inventory; managed rules remain separate in Supabase. */
 export function listBuiltInTerms(): ReadonlyArray<{ intent: IntentId; terms: readonly string[] }> {
