@@ -191,7 +191,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       // siteHint 只是文字，不能視為已授權的案件 ID。
       missing.push('siteId')
       if (rule.id !== 'receipt.create') {
-        const item = text.match(/(?:買|購買)\s*([^,，。 ]{1,30}?)(?:花了|花費|[0-9零〇一二兩三四五六七八九十百千萬])/u)
+        const item = text.match(/(?:買|購買)\s*([^,，。 ]{1,30}?)(?:花了|花費|花(?=[0-9零〇一二兩三四五六七八九十百千萬])|[0-9零〇一二兩三四五六七八九十百千萬])/u)
         if (item?.[1]) slots.item = item[1]
         else missing.push('item')
       }
