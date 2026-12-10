@@ -104,7 +104,7 @@ export function NlpTestPage() {
           const turn = continueSemanticDraft(draft, followup, new Date(), rules)
           setDraft(turn.draft); setDraftNotice(turn.message); setFollowup('')
         }} style={{ minHeight: 48 }}>測試下一輪</button>
-        <p>已擷取：{JSON.stringify(draft.action.slots)}</p>
+        <p>已擷取：{Object.entries(draft.action.slots).map(([key, value]) => `${SLOT_LABELS[key] ?? '資料'}：${value}`).join('、') || '尚無'}</p>
         <p>仍需確認：{draft.action.missing.map(key => SLOT_LABELS[key] ?? key).join('、') || '待後端驗證'}</p>
       </section>}
       {draftNotice && <p role="status">{draftNotice}</p>}
