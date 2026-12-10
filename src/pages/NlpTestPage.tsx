@@ -74,7 +74,7 @@ export function NlpTestPage() {
         <p className="muted">只在目前頁面判斷文字，不會保存語句或變更工程資料。</p>
         <Link to="/nlp-training">管理規則與版本</Link>
         {rulesLoading && <p>載入規則中…</p>}
-        {ruleError && <p role="alert">自訂規則載入失敗，測試暫停。請確認資料庫版本與權限。</p>}
+        {ruleError && <p role="alert">自訂規則尚未載入；目前只使用內建規則測試。培訓功能需先確認資料庫版本與權限。</p>}
         {!rulesLoading && !ruleError && <p>已載入自訂規則：{rules.length} 筆</p>}
         <label htmlFor="nlp-text">輸入工作用語</label>
         <textarea
@@ -86,7 +86,7 @@ export function NlpTestPage() {
           placeholder="例如：今天錦州街買水管花了八百塊，我先墊的"
           style={{ width: '100%', minHeight: 100 }}
         />
-        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading || ruleError} onClick={() => { const now = new Date(); const next = understandWorkText(input, now, rules); setResult(next); setDraft(next.actions.length === 1 && next.actions[0].missing.length ? beginSemanticDraft(next.actions[0], now) : null); setDraftNotice('') }}>測試判斷</button>
+        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading} onClick={() => { const now = new Date(); const next = understandWorkText(input, now, rules); setResult(next); setDraft(next.actions.length === 1 && next.actions[0].missing.length ? beginSemanticDraft(next.actions[0], now) : null); setDraftNotice('') }}>測試判斷</button>
       </section>
       {draft && <section className="panel stack">
         <h2>多輪草稿測試</h2>
