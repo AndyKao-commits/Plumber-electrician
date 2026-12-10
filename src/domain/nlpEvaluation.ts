@@ -1,4 +1,4 @@
-import { understandWorkText, type IntentId, type ManagedSemanticRule, type SemanticStatus } from './nlpEngine'
+import { normalizeWorkText, understandWorkText, type IntentId, type ManagedSemanticRule, type SemanticStatus } from './nlpEngine'
 
 export type ExpectedSlots = Partial<Record<'amount' | 'date' | 'time' | 'siteHint' | 'item' | 'task', string | number>>
 export interface TrainingCase {
@@ -56,4 +56,38 @@ export function evaluateTrainingCases(
     verifiedPassed: verdicts.filter(v => v.passed && verifiedIds.has(v.id)).length,
     verdicts,
   }
+}
+
+/**
+ * Enable one reviewed rule at a time. Other pending examples may still fail
+ * because their own rules are disabled; they must not block this rule.
+ * Previously passing verified examples must continue to pass.
+ */
+export function checkRuleActivation(
+  cases: readonly TrainingCase[],
+  rules: readonly ManagedSemanticRule[],
+  candidateIndex: number,
+): 'pass' | 'missing_sample' | 'sample_failed' | 'regression' {
+  const candidate = rules[candidateIndex]
+  if (!candidate || candidate.enabled) return 'missing_sample'
+  const term = normalizeWorkText(candidate.term)
+  if (term.length < 2 || term.length > 80) return 'missing_sample'
+  const relevant = cases.filter(item => item.verified && (
+    candidate.kind === 'example'
+      ? normalizeWorkText(item.redactedText) === term
+      : normalizeWorkText(item.redactedText).includes(term)
+  ))
+  if (!relevant.some(item => item.expectedIntent === candidate.intentId)) return 'missing_sample'
+
+  const before = evaluateTrainingCases(cases, rules)
+  const proposed = rules.map((rule, index) =>
+    index === candidateIndex ? { ...rule, enabled: true } : rule)
+  const after = evaluateTrainingCases(cases, proposed)
+  const beforePassed = new Set(before.verdicts.filter(verdict => verdict.passed).map(verdict => verdict.id))
+  if (after.verdicts.some(verdict =>
+    beforePassed.has(verdict.id) && cases.some(item => item.id === verdict.id && item.verified) && !verdict.passed
+  )) return 'regression'
+  const afterPassed = new Set(after.verdicts.filter(verdict => verdict.passed).map(verdict => verdict.id))
+  if (relevant.some(item => !afterPassed.has(item.id))) return 'sample_failed'
+  return 'pass'
 }
