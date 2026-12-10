@@ -150,7 +150,7 @@ describe('工程管家第一階段語意判斷', () => {
     const mixed = understandWorkText('下班後買材料', now)
     expect(mixed.status).toBe('needs_clarification')
     expect(mixed.actions.map(action => action.intent)).toEqual(['attendance.clock_out', 'expense.create'])
-    expect(mixed.actions.every(action => action.ambiguities.includes('多種操作同分，請選擇'))).toBe(true)
+    expect(mixed.actions.every(action => action.ambiguities.includes('多種操作相近，請選擇'))).toBe(true)
     const advance = understandWorkText('今天買水管花了800元，我先墊的', now)
     expect(advance.actions.map(action => action.intent)).toEqual(['expense.advance'])
   })
