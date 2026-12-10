@@ -10,6 +10,8 @@ describe('backend environment guard', () => {
     expect(validateBackendConfig({ deployment: 'preview', url: DEFAULT_SUPABASE_URL, anonKey: 'fixture' })).toBe('blocked')
     expect(validateBackendConfig({ url: DEFAULT_SUPABASE_URL, anonKey: 'fixture' })).toBe('blocked')
     expect(validateBackendConfig({ deployment: 'production', url: DEFAULT_SUPABASE_URL, anonKey: 'fixture' })).toBe('configured')
+    expect(validateBackendConfig({ deployment: 'preview', url: DEFAULT_SUPABASE_URL, anonKey: 'fixture', previewReadOnly: true })).toBe('configured')
+    expect(validateBackendConfig({ deployment: 'development', url: DEFAULT_SUPABASE_URL, anonKey: 'fixture', previewReadOnly: true })).toBe('blocked')
   })
   it('accepts explicit isolated backend and local demo only', () => {
     expect(validateBackendConfig({ deployment: 'preview', url: 'https://test.supabase.co', anonKey: 'fixture' })).toBe('configured')
