@@ -8,6 +8,7 @@ import type { ManagedSemanticRule, SemanticStatus } from '@/domain/nlpEngine'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
 import { isPreviewReadOnly } from '@/lib/supabaseConfig'
+import { intentLabel, NLP_KIND_LABELS } from '@/domain/nlpLabels'
 
 const INTENTS: IntentId[] = [
   'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
@@ -133,10 +134,10 @@ export function NlpTrainingPage() {
       </section>
       <section className="panel stack">
         <h2>內建基礎語句</h2>
-        <p className="muted">目前支援 {builtIn.length} 種意圖、{builtIn.reduce((n, rule) => n + rule.terms.length, 0)} 個內建說法，可直接參與測試；下方自訂規則另行管理。</p>
+        <p className="muted">目前支援 {builtIn.length} 種操作、{builtIn.reduce((n, rule) => n + rule.terms.length, 0)} 個內建說法，可直接參與測試；下方自訂規則另行管理。</p>
         <details>
           <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>查看內建說法</summary>
-          {builtIn.map(rule => <p key={rule.intent}><strong>{rule.intent}</strong>：{rule.terms.join('、')}</p>)}
+          {builtIn.map(rule => <p key={rule.intent}><strong>{intentLabel(rule.intent)}</strong>：{rule.terms.join('、')}</p>)}
         </details>
       </section>
       <section className="panel stack">
@@ -145,9 +146,9 @@ export function NlpTrainingPage() {
         <select id="nlp-kind" value={kind} onChange={e => setKind(e.target.value as Kind)} style={{ minHeight: 48 }}>
           <option value="synonym">同義詞</option><option value="intent">意圖詞</option><option value="example">完整語句範例</option>
         </select>
-        <label htmlFor="nlp-intent">正確意圖</label>
+        <label htmlFor="nlp-intent">這句話要做什麼？</label>
         <select id="nlp-intent" value={intent} onChange={e => setIntent(e.target.value as IntentId)} style={{ minHeight: 48 }}>
-          {INTENTS.map(id => <option key={id} value={id}>{id}</option>)}
+          {INTENTS.map(id => <option key={id} value={id}>{intentLabel(id)}</option>)}
         </select>
         <label htmlFor="nlp-term">詞彙或語句</label>
         <input id="nlp-term" maxLength={80} value={term} onChange={e => setTerm(e.target.value)} style={{ minHeight: 48 }} />
@@ -157,8 +158,8 @@ export function NlpTrainingPage() {
         <h2>規則管理</h2>
         {!loading && rows.length === 0 && <p>尚無自訂規則。</p>}
         {rows.map(row => <div key={row.id} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
-          <strong>{row.payload?.term ?? '(空白)'} · {row.intent_id}</strong>
-          <span>類別：{row.kind}　版本：{row.revision}　狀態：{row.enabled ? '已啟用' : '已停用'}</span>
+          <strong>{row.payload?.term ?? '(空白)'} · {intentLabel(row.intent_id)}</strong>
+          <span>類別：{NLP_KIND_LABELS[row.kind]}　版本：{row.revision}　狀態：{row.enabled ? '已啟用' : '已停用'}</span>
           <div className="row">
             <button type="button" disabled={busy} onClick={() => void toggleRule(row)}>{row.enabled ? '停用' : '驗證並啟用'}</button>
             <button type="button" disabled={busy} onClick={() => {
@@ -183,7 +184,7 @@ export function NlpTrainingPage() {
         <h2>版本紀錄</h2>
         {!loading && versions.length === 0 && <p>尚無修改紀錄。</p>}
         {versions.map(v => <div key={v.id} className="row between">
-          <span>{v.snapshot?.payload?.term ?? v.rule_id} · 第 {v.revision} 版 · {v.change_kind}</span>
+          <span>{v.snapshot?.payload?.term ?? v.rule_id} · {intentLabel(v.snapshot?.intent_id)} · 第 {v.revision} 版 · {({ created: '新增', updated: '修改', deleted: '刪除' } as Record<string, string>)[v.change_kind] ?? '變更'}</span>
           <button type="button" disabled={busy} onClick={() => {
             if (!supabase || !window.confirm('確定回復這筆規則？回復後會保持停用，請重新測試。')) return
             const current = rows.find(row => row.id === v.rule_id)
@@ -212,15 +213,15 @@ export function NlpTrainingPage() {
             return { error: result.error }
           })
         }}>加入待分類</button>
-        <label htmlFor="nlp-unknown-intent">人工分類意圖</label>
+        <label htmlFor="nlp-unknown-intent">這句話要做什麼？</label>
         <select id="nlp-unknown-intent" value={unknownIntent} onChange={e => setUnknownIntent(e.target.value as IntentId)} style={{ minHeight: 48 }}>
-          {INTENTS.map(id => <option key={id} value={id}>{id}</option>)}
+          {INTENTS.map(id => <option key={id} value={id}>{intentLabel(id)}</option>)}
         </select>
         {!loading && unknown.length === 0 && <p>目前沒有經授權收集的未知語句。</p>}
         {unknown.map(item => <div key={item.id} className="stack">
           <p>{item.redacted_text} · {item.status}</p>
           {item.status === 'pending' && <button type="button" disabled={busy} onClick={() => {
-            if (supabase && window.confirm('確認將這筆去識別語句標註為 ' + unknownIntent + '？此動作不會自動啟用規則。')) void mutate(async () => {
+            if (supabase && window.confirm('確認將這筆去識別語句標註為「' + intentLabel(unknownIntent) + '」？此動作不會自動啟用規則。')) void mutate(async () => {
               const result = await supabase!.from('nlp_unknown_phrases').update({
                 status: 'classified', classified_intent: unknownIntent, reviewed_by: user!.id, reviewed_at: new Date().toISOString(),
               }).eq('id', item.id).eq('organization_id', user!.organizationId)
