@@ -155,6 +155,10 @@ export function extractTime(text: string): string | undefined {
   return String(adjusted).padStart(2, '0') + ':' + String(minute).padStart(2, '0')
 }
 
+function hasExplicitTime(text: string): boolean {
+  return /(?:上午|早上|下午|晚上|中午|凌晨)\s*(?:\d{1,2}|[一二兩三四五六七八九十]{1,3})點|\d{1,2}:\d{2}/.test(text)
+}
+
 function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
   if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|開工|記帳|收款|收到錢|客人付款|代墊|先墊|買|花了|待辦)/.test(text)) return []
@@ -180,6 +184,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       if (money.ambiguous) ambiguities.push('金額有多個或格式不明')
       slots.date = extractDate(text, now)
       slots.time = extractTime(text)
+      if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
       if (!slots.date) missing.push('date')
       const site = text.match(/(?:在|於|今天|昨天|明天)\s*([\p{Script=Han}A-Za-z0-9]{2,20}?)(?:工地|案件|買|購買|收款|收到)/u)
       if (site?.[1]) slots.siteHint = site[1]
@@ -194,6 +199,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
     if (rule.id === 'attendance.clock_in' || rule.id === 'attendance.clock_out') {
       slots.date = extractDate(text, now)
       slots.time = extractTime(text)
+      if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
     }
     if (rule.id === 'todo.create') {
       const task = text.replace(/^(?:新增待辦|記得要|提醒我|待辦事項)\s*/, '').trim()
