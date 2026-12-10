@@ -99,39 +99,45 @@ export function NlpTrainingPage() {
 
   async function toggleRule(row: Row) {
     if (!supabase || !user || busy) return
-    if (!row.enabled) {
-      const inventory = await supabase.from('nlp_rules').select('id', { count: 'exact', head: true })
-        .eq('organization_id', user.organizationId)
-      if (inventory.error || inventory.count !== rows.length) {
-        setMessage('規則清單未完整載入，無法驗證所有規則；請整理規則後再啟用。'); return
-      }
-      const result = await supabase.from('nlp_training_cases')
-        .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified', { count: 'exact' })
-        .eq('organization_id', user.organizationId).limit(500)
-      if (result.error || !result.data || result.count !== result.data.length) {
-        setMessage('無法完整讀取回歸樣本，規則保持停用。'); return
-      }
-      const cases: TrainingCase[] = result.data.map(item => ({
-        id: item.id, redactedText: item.redacted_text, expectedIntent: item.expected_intent,
-        expectedStatus: item.expected_status as SemanticStatus, expectedSlots: item.expected_slots,
-        referenceAt: item.reference_at, verified: item.verified,
-      }))
-      const managed: ManagedSemanticRule[] = rows
-        .filter(item => typeof item.payload?.term === 'string')
-        .map(item => ({
-          kind: item.kind, intentId: item.intent_id, term: item.payload.term!,
-          priority: item.priority, enabled: item.enabled || item.id === row.id,
+    setBusy(true)
+    try {
+      if (!row.enabled) {
+        const inventory = await supabase.from('nlp_rules').select('id', { count: 'exact', head: true })
+          .eq('organization_id', user.organizationId)
+        if (inventory.error || inventory.count !== rows.length) {
+          setMessage('規則清單未完整載入，無法驗證所有規則；請整理規則後再啟用。'); return
+        }
+        const result = await supabase.from('nlp_training_cases')
+          .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified', { count: 'exact' })
+          .eq('organization_id', user.organizationId).limit(500)
+        if (result.error || !result.data || result.count !== result.data.length) {
+          setMessage('無法完整讀取回歸樣本，規則保持停用。'); return
+        }
+        const cases: TrainingCase[] = result.data.map(item => ({
+          id: item.id, redactedText: item.redacted_text, expectedIntent: item.expected_intent,
+          expectedStatus: item.expected_status as SemanticStatus, expectedSlots: item.expected_slots,
+          referenceAt: item.reference_at, verified: item.verified,
         }))
-      const check = evaluateTrainingCases(cases, managed)
-      if (!check.verifiedTotal || check.verifiedPassed !== check.verifiedTotal) {
-        setMessage('需至少一筆已確認標註，且所有已確認樣本通過，才能啟用規則。'); return
+        const managed: ManagedSemanticRule[] = rows
+          .filter(item => typeof item.payload?.term === 'string')
+          .map(item => ({
+            kind: item.kind, intentId: item.intent_id, term: item.payload.term!,
+            priority: item.priority, enabled: item.enabled || item.id === row.id,
+          }))
+        const check = evaluateTrainingCases(cases, managed)
+        if (!check.verifiedTotal || check.verifiedPassed !== check.verifiedTotal) {
+          setMessage('需至少一筆已確認標註，且所有已確認樣本通過，才能啟用規則。'); return
+        }
       }
-    }
-    await mutate(async () => {
-      const result = await supabase!.from('nlp_rules').update({ enabled: !row.enabled })
+      const result = await supabase.from('nlp_rules').update({ enabled: !row.enabled })
         .eq('id', row.id).eq('organization_id', user.organizationId)
-      return { error: result.error }
-    })
+      if (result.error) { setMessage('規則更新失敗，請確認權限。'); return }
+      const refreshed = await load()
+      setMessage(refreshed ? (row.enabled ? '規則已停用。' : '規則已啟用，請到語意測試頁確認。')
+        : '已寫入，但清單更新失敗。請重新整理頁面。')
+    } catch {
+      setMessage('連線中斷，無法確認結果。請重新整理清單後再試。')
+    } finally { setBusy(false) }
   }
 
   if (userLoading) return <section className="panel stack"><p>載入帳號中…</p></section>
