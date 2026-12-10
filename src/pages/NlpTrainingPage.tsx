@@ -129,7 +129,13 @@ export function NlpTrainingPage() {
   return (
     <div className="stack fade-up nlp-management">
       <section className="panel stack">
-        <h1>語意培訓中心</h1>
+        <h1>教系統新的說法</h1>
+        <p>「意圖」就是你希望系統做的事，例如「收工」代表下班打卡。新增一句話後，還要人工確認例句，才能啟用。</p>
+        <ol>
+          <li>新增一句常用說法，指定它代表哪種操作。</li>
+          <li>建立並確認一筆沒有個資的測試例句。</li>
+          <li>按「檢查並啟用」，再到語意測試頁試說一次。</li>
+        </ol>
         {isPreviewReadOnly() && <p role="status">預覽站連接正式資料庫；僅允許管理者修改語意規則、標註與未知語句，業務操作維持停用。</p>}
         <p className="muted">規則由管理者確認後啟用；此處不能授予新的業務操作權限。</p>
         <Link to="/nlp-test">前往語意測試</Link>
@@ -146,27 +152,33 @@ export function NlpTrainingPage() {
         </details>
       </section>
       <section className="panel stack">
-        <h2>新增詞彙／句型</h2>
-        <label htmlFor="nlp-kind">類別</label>
-        <select id="nlp-kind" value={kind} onChange={e => setKind(e.target.value as Kind)} style={{ minHeight: 48 }}>
-          <option value="synonym">同義詞</option><option value="intent">操作詞</option><option value="example">完整語句範例</option>
-        </select>
+        <h2>第 1 步：新增一句說法</h2>
+        <p className="muted">例如輸入「準備打烊」，選「下班打卡」。新增後先保持停用，確認例句後再啟用。</p>
+        <details>
+          <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>進階：說法類別</summary>
+          <label htmlFor="nlp-kind">類別</label>
+          <select id="nlp-kind" value={kind} onChange={e => setKind(e.target.value as Kind)} style={{ minHeight: 48 }}>
+            <option value="synonym">同義詞</option><option value="intent">操作詞</option><option value="example">完整語句範例</option>
+          </select>
+        </details>
         <label htmlFor="nlp-intent">這句話要做什麼？</label>
         <select id="nlp-intent" value={intent} onChange={e => setIntent(e.target.value as IntentId)} style={{ minHeight: 48 }}>
           {INTENTS.map(id => <option key={id} value={id}>{intentLabel(id)}</option>)}
         </select>
-        <label htmlFor="nlp-term">詞彙或語句</label>
+        <label htmlFor="nlp-term">師傅會怎麼說？</label>
         <input id="nlp-term" maxLength={80} value={term} onChange={e => setTerm(e.target.value)} style={{ minHeight: 48 }} />
-        <button type="button" disabled={busy || !supabase} onClick={() => void create()} style={{ minHeight: 48 }}>新增為停用規則</button>
+        <button type="button" disabled={busy || !supabase} onClick={() => void create()} style={{ minHeight: 48 }}>先保存這句說法</button>
       </section>
+      {user && <NlpCasePanel organizationId={user.organizationId} userId={user.id} rules={rows} />}
       <section className="panel stack">
-        <h2>規則管理</h2>
+        <h2>第 3 步：檢查並啟用</h2>
+        <p className="muted">只有已確認的例句全部判斷相符，才能啟用。啟用後仍只用於判斷，不會直接執行業務操作。</p>
         {!loading && rows.length === 0 && <p>尚無自訂規則。</p>}
         {rows.map(row => <div key={row.id} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
           <strong>{row.payload?.term ?? '(空白)'} · {intentLabel(row.intent_id)}</strong>
           <span>類別：{NLP_KIND_LABELS[row.kind]}　版本：{row.revision}　狀態：{row.enabled ? '已啟用' : '已停用'}</span>
           <div className="row">
-            <button type="button" disabled={busy} onClick={() => void toggleRule(row)}>{row.enabled ? '停用' : '驗證並啟用'}</button>
+            <button type="button" disabled={busy} onClick={() => void toggleRule(row)}>{row.enabled ? '停用' : '檢查並啟用'}</button>
             <button type="button" disabled={busy} onClick={() => {
               const value = window.prompt('修改詞彙或語句（2 至 80 字）', row.payload?.term ?? '')?.normalize('NFKC').trim()
               if (!value) return
@@ -203,7 +215,6 @@ export function NlpTrainingPage() {
           }}>回復為停用</button>
         </div>)}
       </section>
-      {user && <NlpCasePanel organizationId={user.organizationId} userId={user.id} rules={rows} />}
       <section className="panel stack">
         <h2>未知語句</h2>
         <p className="muted">僅管理者手動登錄已去識別語句；不自動保存 LINE 訊息。</p>
