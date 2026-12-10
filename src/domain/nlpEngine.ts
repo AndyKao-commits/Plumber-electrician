@@ -125,8 +125,10 @@ export function extractDate(text: string, now: Date): string | undefined {
   if (relative.length) {
     const offsets: Record<string, number> = { 前天: -2, 昨天: -1, 今天: 0, 明天: 1, 後天: 2 }
     const term = relative[0]
-    if (!term || offsets[term] === undefined) return undefined
-    return taipeiDate(now, offsets[term])
+    if (!term) return undefined
+    const offset = offsets[term]
+    if (offset === undefined) return undefined
+    return taipeiDate(now, offset)
   }
   const found = absolute[0]
   if (found[1]) return validCalendarDate(Number(found[1]), Number(found[2]), Number(found[3]))
