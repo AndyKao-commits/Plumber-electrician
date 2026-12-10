@@ -26,6 +26,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
   const [status, setStatus] = useState<SemanticStatus>('unknown')
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState('')
+  const [time, setTime] = useState('')
   const [site, setSite] = useState('')
   const [item, setItem] = useState('')
   const [task, setTask] = useState('')
@@ -75,6 +76,10 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { setMessage('日期格式請使用 YYYY-MM-DD。'); return }
       slots.date = date
     }
+    if (time) {
+      if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) { setMessage('時間格式請使用 24 小時 HH:mm。'); return }
+      slots.time = time
+    }
     if (site.trim()) slots.siteHint = site.trim()
     if (item.trim()) slots.item = item.trim()
     if (task.trim()) slots.task = task.trim()
@@ -119,6 +124,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
     <p className="muted">預期擷取欄位（可留空）</p>
     <label htmlFor="nlp-case-amount">金額</label><input id="nlp-case-amount" inputMode="numeric" value={amount} onChange={e => setAmount(e.target.value)} />
     <label htmlFor="nlp-case-date">日期 YYYY-MM-DD</label><input id="nlp-case-date" value={date} onChange={e => setDate(e.target.value)} />
+    <label htmlFor="nlp-case-time">時間 HH:mm</label><input id="nlp-case-time" value={time} onChange={e => setTime(e.target.value)} />
     <label htmlFor="nlp-case-site">案件線索</label><input id="nlp-case-site" value={site} onChange={e => setSite(e.target.value)} />
     <label htmlFor="nlp-case-item">品項</label><input id="nlp-case-item" value={item} onChange={e => setItem(e.target.value)} />
     <label htmlFor="nlp-case-task">待辦內容</label><input id="nlp-case-task" value={task} onChange={e => setTask(e.target.value)} />
