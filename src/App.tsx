@@ -59,6 +59,7 @@ export default function App() {
     return <main role="alert" style={{ padding: 16 }}><h1>系統連線設定異常</h1><p>目前無法安全連線，已停止所有操作。請聯絡管理者確認環境設定。</p></main>
   }
   if (isPreviewReadOnly()) {
+    if (!online) return <main role="alert" style={{ padding: 16 }}><h1>目前網路未連線</h1><p>工程管家僅支援連線使用。</p></main>
     return <QueryClientProvider client={queryClient}><BrowserRouter><Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/nlp-test" element={<Protected><NlpTestPage /></Protected>} />
