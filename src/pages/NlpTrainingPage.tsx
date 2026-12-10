@@ -34,6 +34,7 @@ export function NlpTrainingPage() {
   const [kind, setKind] = useState<Kind>('synonym')
   const [intent, setIntent] = useState<IntentId>('expense.advance')
   const [message, setMessage] = useState('')
+  const [ruleNotice, setRuleNotice] = useState<{ id: string; text: string } | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const manager = isBossLike(user)
@@ -106,18 +107,23 @@ export function NlpTrainingPage() {
   async function toggleRule(row: Row) {
     if (!supabase || !user || busy) return
     setBusy(true)
+    setRuleNotice(null)
+    const report = (text: string) => {
+      setMessage(text)
+      setRuleNotice({ id: row.id, text })
+    }
     try {
       if (!row.enabled) {
         const inventory = await supabase.from('nlp_rules').select('id', { count: 'exact', head: true })
           .eq('organization_id', user.organizationId)
         if (inventory.error || inventory.count !== rows.length) {
-          setMessage('規則清單未完整載入，無法驗證所有規則；請整理規則後再啟用。'); return
+          report('規則清單未完整載入，無法驗證所有規則；請整理規則後再啟用。'); return
         }
         const result = await supabase.from('nlp_training_cases')
           .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified', { count: 'exact' })
           .eq('organization_id', user.organizationId).limit(500)
         if (result.error || !result.data || result.count !== result.data.length) {
-          setMessage('無法完整讀取回歸樣本，規則保持停用。'); return
+          report('無法完整讀取回歸樣本，規則保持停用。'); return
         }
         const cases: TrainingCase[] = result.data.map(item => ({
           id: item.id, redactedText: item.redacted_text, expectedIntent: item.expected_intent,
@@ -130,8 +136,8 @@ export function NlpTrainingPage() {
         }))
         const check = checkRuleActivation(cases, managed, rows.findIndex(item => item.id === row.id))
         if (check !== 'pass') {
-          setMessage(check === 'missing_sample'
-            ? '這條說法還需要一筆已人工確認的對應例句，才能啟用。'
+          report(check === 'missing_sample'
+            ? `請先在第 2 步找到或新增「${row.payload?.term ?? '這句話'}」的例句，確認它應判成「${intentLabel(row.intent_id)}」，按「確認標註」後再回來啟用。`
             : check === 'regression'
               ? '啟用後會讓原本通過的例句判斷錯誤，規則保持停用。'
               : '這條說法的已確認例句仍不相符，請核對分類與擷取結果。')
@@ -141,17 +147,17 @@ export function NlpTrainingPage() {
       const result = await supabase.from('nlp_rules').update({ enabled: !row.enabled })
         .eq('id', row.id).eq('organization_id', user.organizationId)
         .eq('revision', row.revision).select('id')
-      if (result.error) { setMessage('規則更新失敗，請確認權限。'); return }
+      if (result.error) { report('規則更新失敗，請確認權限。'); return }
       if (!result.data?.length) {
         await load()
-        setMessage('規則已被其他操作修改，清單已更新；請重新檢查後再操作。')
+        report('規則已被其他操作修改，清單已更新；請重新檢查後再操作。')
         return
       }
       const refreshed = await load()
-      setMessage(refreshed ? (row.enabled ? '規則已停用。' : '規則已啟用，請到語意測試頁確認。')
+      report(refreshed ? (row.enabled ? '規則已停用。' : '規則已啟用，請到語意測試頁確認。')
         : '已寫入，但清單更新失敗。請重新整理頁面。')
     } catch {
-      setMessage('連線中斷，無法確認結果。請重新整理清單後再試。')
+      report('連線中斷，無法確認結果。請重新整理清單後再試。')
     } finally { setBusy(false) }
   }
 
@@ -228,6 +234,7 @@ export function NlpTrainingPage() {
               })
             }}>刪除</button>
           </div>
+          {ruleNotice?.id === row.id && <p role="status">{ruleNotice.text}</p>}
         </div>)}
       </section>
       <section className="panel stack">
