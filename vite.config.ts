@@ -16,6 +16,9 @@ const supabaseAnonKey =
 export default defineConfig({
   define: {
     'import.meta.env.VITE_DEPLOYMENT_ENV': JSON.stringify(process.env.VERCEL_ENV || process.env.VITE_DEPLOYMENT_ENV || ''),
+    'import.meta.env.VITE_PREVIEW_READ_ONLY': JSON.stringify(
+      process.env.VERCEL_ENV === 'preview' && process.env.VITE_PREVIEW_READ_ONLY === 'true' ? 'true' : 'false',
+    ),
     'import.meta.env.SUPABASE_URL': JSON.stringify(supabaseUrl),
     'import.meta.env.SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
     'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(
