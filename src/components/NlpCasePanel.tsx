@@ -38,13 +38,17 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
 
   const reload = useCallback(async (): Promise<boolean> => {
     if (!supabase) { setMessage('資料庫未連線，標註功能暫停。'); setLoaded(true); return false }
-    const { data, error } = await supabase.from('nlp_training_cases')
-      .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified')
-      .eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(500)
-    if (error) setMessage('標註資料載入失敗，請確認資料庫版本及權限。')
-    else setCases((data ?? []) as StoredCase[])
-    setLoaded(true)
-    return !error
+    try {
+      const { data, error } = await supabase.from('nlp_training_cases')
+        .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified')
+        .eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(500)
+      if (error) { setMessage('標註資料載入失敗，請確認資料庫版本及權限。'); return false }
+      setCases((data ?? []) as StoredCase[])
+      return true
+    } catch {
+      setMessage('連線中斷，標註清單未更新。請重新整理頁面。')
+      return false
+    } finally { setLoaded(true) }
   }, [organizationId])
   useEffect(() => { void reload() }, [reload])
 
