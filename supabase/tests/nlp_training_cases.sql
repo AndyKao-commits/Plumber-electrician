@@ -11,7 +11,7 @@ select set_config('request.jwt.claim.sub','b2930000-0000-4000-8000-000000000001'
 insert into public.nlp_training_cases
 (id,organization_id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified,created_by,verified_by)
 values ('c2930000-0000-4000-8000-000000000001','a2930000-0000-4000-8000-000000000001',
-'今天工地買水管花了八百塊','expense.create','needs_clarification','{"amount":800}',
+'今天工地買水管花了八百塊','expense.create','needs_clarification','{"amount":800,"time":"15:30"}',
 '2026-12-09T17:30:00Z',true,'b2930000-0000-4000-8000-000000000001','b2930000-0000-4000-8000-000000000001');
 insert into public.nlp_unknown_phrases (id,organization_id,redacted_text)
 values ('d2930000-0000-4000-8000-000000000001','a2930000-0000-4000-8000-000000000001','修剪後待分類句');
