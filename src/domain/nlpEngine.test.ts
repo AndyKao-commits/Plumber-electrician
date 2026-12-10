@@ -47,6 +47,34 @@ describe('工程管家第一階段語意判斷', () => {
     ]).actions).toHaveLength(1)
   })
 
+  it('基本工作語句只辨識已定義意圖，仍保留欄位確認', () => {
+    const examples = [
+      ['上工', 'attendance.clock_in'],
+      ['收班', 'attendance.clock_out'],
+      ['查詢案件', 'site.query'],
+      ['看報價', 'quote.query'],
+      ['查詢待辦', 'todo.query'],
+      ['加入待辦：檢查電箱', 'todo.create'],
+    ] as const
+    for (const [phrase, intent] of examples) {
+      expect(understandWorkText(phrase, now).actions[0]?.intent).toBe(intent)
+    }
+    const advance = understandWorkText('今天買水管花800元，自己先付', now)
+    expect(advance.actions[0]).toMatchObject({
+      intent: 'expense.advance', execution: 'none',
+      slots: { amount: 800, date: '2026-12-10', item: '水管' },
+    })
+    expect(advance.actions[0].missing).toContain('siteId')
+    const receipt = understandWorkText('今天客人付錢800元', now)
+    expect(receipt.actions[0]).toMatchObject({
+      intent: 'receipt.create', execution: 'none',
+      slots: { amount: 800, date: '2026-12-10' },
+    })
+    expect(understandWorkText('先付', now).status).toBe('unknown')
+    expect(understandWorkText('不要上工', now).status).toBe('unknown')
+    expect(understandWorkText('不要查案件', now).status).toBe('unknown')
+  })
+
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
