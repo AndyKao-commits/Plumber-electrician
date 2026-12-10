@@ -7,20 +7,15 @@ import { useUser } from '@/hooks/useUser'
 import { useSites } from '@/hooks/useSites'
 import { resolveAuthorizedSiteHint, type SiteCandidate } from '@/domain/nlpSiteResolution'
 import { supabase } from '@/lib/supabase'
+import { intentLabel, statusLabel } from '@/domain/nlpLabels'
 
-const INTENT_LABELS: Record<string, string> = {
-  'attendance.clock_in': '上班',
-  'attendance.clock_out': '下班',
-  'expense.create': '新增支出',
-  'expense.advance': '新增代墊支出',
-  'receipt.create': '新增收款',
-  'todo.create': '新增待辦',
-  'todo.query': '查詢待辦',
-  'site.query': '查詢工程',
-  'quote.query': '查詢報價',
-}
+const EXAMPLES = [
+  { label: '下班打卡', text: '收工' },
+  { label: '員工代墊', text: '今天買水管花了八百塊，我先墊的' },
+  { label: '查詢案件', text: '查案件' },
+] as const
 const SLOT_LABELS: Record<string, string> = {
-  amount: '金額', date: '日期', time: '時間', siteHint: '案件線索', siteId: '已驗證案件 ID',
+  amount: '金額', date: '日期', time: '時間', siteHint: '案件線索', siteId: '案件（尚未確認）',
   item: '品項', task: '待辦內容',
 }
 
@@ -64,6 +59,14 @@ export function NlpTestPage() {
       })
     return () => { active = false }
   }, [user])
+  function runTest(text: string) {
+    const now = new Date()
+    const next = understandWorkText(text, now, rules)
+    setInput(text)
+    setResult(next)
+    setDraft(next.actions.length === 1 && next.actions[0].missing.length ? beginSemanticDraft(next.actions[0], now) : null)
+    setDraftNotice('')
+  }
   if (!isBossLike(user)) {
     return <section className="panel stack" role="alert"><h1>權限不足</h1><p>此功能僅供管理者使用。</p><Link to="/more">返回更多</Link></section>
   }
@@ -73,6 +76,10 @@ export function NlpTestPage() {
         <h1>語意測試</h1>
         <p className="muted">只在目前頁面判斷文字，不會保存語句或變更工程資料。</p>
         <Link to="/nlp-training">管理規則與版本</Link>
+        <p className="muted">先選一句示範，看看系統判斷成哪種操作與哪些資料還需要確認。</p>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {EXAMPLES.map(example => <button key={example.label} type="button" disabled={rulesLoading} style={{ minHeight: 44 }} onClick={() => runTest(example.text)}>試試：{example.label}</button>)}
+        </div>
         {rulesLoading && <p>載入規則中…</p>}
         {ruleError && <p role="alert">自訂規則尚未載入；目前只使用內建規則測試。培訓功能需先確認資料庫版本與權限。</p>}
         {!rulesLoading && !ruleError && <p>已載入自訂規則：{rules.length} 筆</p>}
@@ -86,7 +93,7 @@ export function NlpTestPage() {
           placeholder="例如：今天錦州街買水管花了八百塊，我先墊的"
           style={{ width: '100%', minHeight: 100 }}
         />
-        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading} onClick={() => { const now = new Date(); const next = understandWorkText(input, now, rules); setResult(next); setDraft(next.actions.length === 1 && next.actions[0].missing.length ? beginSemanticDraft(next.actions[0], now) : null); setDraftNotice('') }}>測試判斷</button>
+        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading} onClick={() => runTest(input)}>測試判斷</button>
       </section>
       {draft && <section className="panel stack">
         <h2>多輪草稿測試</h2>
@@ -104,17 +111,17 @@ export function NlpTestPage() {
       {result && (
         <section className="panel stack" aria-live="polite">
           <h2>判斷結果</h2>
-          <p>{result.status === 'unknown' ? '目前無法辨識' : result.status === 'needs_clarification' ? '需要補充或確認資料' : '已辨識，尚未執行'}</p>
+          <p>{statusLabel(result.status)}</p>
           {result.reason && <p>{result.reason}</p>}
           {result.actions.map((action, index) => (
             <div key={index} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
-              <strong>{INTENT_LABELS[action.intent] ?? action.intent}</strong>
+              <strong>{intentLabel(action.intent)}</strong>
               <p>命中詞：{action.matchedRules.join('、')} · 規則分數：{action.score}（不是正確機率）</p>
               {Object.entries(action.slots).map(([key, value]) => <p key={key}>{SLOT_LABELS[key] ?? key}：{value}</p>)}
               <CasePreview hint={action.slots.siteHint} sites={sites} loading={sitesLoading} error={Boolean(sitesError)} />
               {action.missing.length > 0 && <p>尚需確認：{action.missing.map(key => SLOT_LABELS[key] ?? key).join('、')}</p>}
               {action.ambiguities.map((value, n) => <p key={n} role="alert">{value}</p>)}
-              <p className="muted">預計功能：{action.intent}；此頁不會執行操作。</p>
+              <p className="muted">判斷用途：{intentLabel(action.intent)}；此頁不會執行操作。</p>
             </div>
           ))}
         </section>
