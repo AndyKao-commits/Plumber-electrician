@@ -136,7 +136,7 @@ export function extractDate(text: string, now: Date): string | undefined {
 }
 
 export function extractTime(text: string): string | undefined {
-  const clock = [...text.matchAll(/(?:^|[^0-9])([01]?\d|2[0-3]):([0-5]\d)(?![0-9:])/g)]
+  const clock = [...text.matchAll(/(?:^|[^0-9:])([01]?\d|2[0-3]):([0-5]\d)(?![0-9:])/g)]
   const verbal = [...text.matchAll(/(上午|早上|下午|晚上|中午|凌晨)\s*(\d{1,2}|[一二兩三四五六七八九十]{1,3})點(半|(?:[0-5]?\d|[零〇一二兩三四五六七八九十]{1,3})分?)?(?![0-9零〇一二兩三四五六七八九十半分刻點幾])/g)]
   if (clock.length + verbal.length !== 1) return undefined
   if (clock.length) return String(Number(clock[0][1])).padStart(2, '0') + ':' + clock[0][2]
