@@ -40,7 +40,7 @@ export function evaluateTrainingCases(
     const differences: string[] = []
     if (result.status !== testCase.expectedStatus) differences.push('狀態')
     if ((action?.intent ?? null) !== testCase.expectedIntent) differences.push('意圖')
-    if (result.actions.length > 1) differences.push('多個候選意圖')
+    if (result.actions.length > 1) differences.push('多個候選操作')
     for (const [key, value] of Object.entries(testCase.expectedSlots)) {
       if (!action || action.slots[key as keyof ExpectedSlots] !== value) differences.push(key)
     }
