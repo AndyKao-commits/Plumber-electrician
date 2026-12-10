@@ -116,6 +116,33 @@ describe('工程管家第一階段語意判斷', () => {
     }
   })
 
+  it('現場常用句不把詢問或否定當成打卡與記帳', () => {
+    for (const phrase of ['不上班', '不買材料', '下班了嗎？', '客人匯款了嗎？', '查支出', '查看收款']) {
+      expect(understandWorkText(phrase, now).status).toBe('unknown')
+    }
+    expect(understandWorkText('我還有什麼待辦？', now).actions[0]?.intent).toBe('todo.query')
+    expect(understandWorkText('查報價內容？', now).actions[0]?.intent).toBe('quote.query')
+  })
+
+  it('擴充常見工程、收支和打卡說法，保留資料完整性檢查', () => {
+    const examples = [
+      ['打上班卡', 'attendance.clock_in'],
+      ['今天收工了', 'attendance.clock_out'],
+      ['今天材料費支出800元', 'expense.create'],
+      ['今天材料錢我先出800元', 'expense.advance'],
+      ['昨天客人匯款了1000元', 'receipt.create'],
+      ['工地進度', 'site.query'],
+      ['看估價單', 'quote.query'],
+    ] as const
+    for (const [phrase, intent] of examples) {
+      const result = understandWorkText(phrase, now)
+      expect(result.actions[0]?.intent).toBe(intent)
+      expect(result.actions.every(action => action.execution === 'none')).toBe(true)
+    }
+    expect(understandWorkText('幫我記待辦：買管件', now).actions[0].slots.task).toBe('買管件')
+    expect(understandWorkText('今天材料錢我先出800元', now).actions[0].missing).toContain('siteId')
+  })
+
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
