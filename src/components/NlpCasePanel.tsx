@@ -85,24 +85,40 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
     if (item.trim()) slots.item = item.trim()
     if (task.trim()) slots.task = task.trim()
     setBusy(true)
-    const { error } = await supabase.from('nlp_training_cases').insert({
-      organization_id: organizationId, redacted_text: value, expected_intent: intent || null,
-      expected_status: status, expected_slots: slots, reference_at: new Date().toISOString(),
-      verified: false, created_by: userId,
-    })
-    setBusy(false)
-    if (error) setMessage('儲存標註失敗，請檢查欄位及權限。')
-    else { setText(''); setConsent(false); setMessage('已建立待確認標註。'); await reload() }
+    try {
+      const { error } = await supabase.from('nlp_training_cases').insert({
+        organization_id: organizationId, redacted_text: value, expected_intent: intent || null,
+        expected_status: status, expected_slots: slots, reference_at: new Date().toISOString(),
+        verified: false, created_by: userId,
+      })
+      if (error) { setMessage('儲存標註失敗，請檢查欄位及權限。'); return }
+      setText(''); setConsent(false); await reload(); setMessage('已建立待確認標註。')
+    } catch { setMessage('連線中斷，無法確認結果。請重新整理清單後再試。') }
+    finally { setBusy(false) }
   }
 
   async function change(id: string, patch: Record<string, unknown>, success: string) {
     if (!supabase || busy) return
     setBusy(true)
-    const { error } = await supabase.from('nlp_training_cases').update(patch)
-      .eq('organization_id', organizationId).eq('id', id)
-    setBusy(false)
-    setMessage(error ? '更新失敗，請確認權限及資料狀態。' : success)
-    if (!error) await reload()
+    try {
+      const { error } = await supabase.from('nlp_training_cases').update(patch)
+        .eq('organization_id', organizationId).eq('id', id)
+      if (error) { setMessage('更新失敗，請確認權限及資料狀態。'); return }
+      await reload(); setMessage(success)
+    } catch { setMessage('連線中斷，無法確認結果。請重新整理清單後再試。') }
+    finally { setBusy(false) }
+  }
+
+  async function remove(id: string) {
+    if (!supabase || busy || !window.confirm('確定刪除此標註及其測試紀錄？')) return
+    setBusy(true)
+    try {
+      const { error } = await supabase.from('nlp_training_cases').delete()
+        .eq('organization_id', organizationId).eq('id', id)
+      if (error) { setMessage('刪除失敗，請確認權限。'); return }
+      await reload(); setMessage('標註已刪除。')
+    } catch { setMessage('連線中斷，無法確認結果。請重新整理清單後再試。') }
+    finally { setBusy(false) }
   }
 
   return <section className="panel stack">
@@ -157,16 +173,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
           {!row.verified && <button type="button" disabled={busy} onClick={() => {
             if (window.confirm('確認此語句及預期欄位的標註正確？')) void change(row.id, { verified: true, verified_by: userId }, '標註已確認。')
           }}>確認標註</button>}
-          <button type="button" disabled={busy} onClick={() => {
-            if (window.confirm('確定刪除此標註及其測試紀錄？') && supabase) {
-              setBusy(true)
-              void supabase.from('nlp_training_cases').delete().eq('organization_id', organizationId).eq('id', row.id)
-                .then(async ({ error }) => {
-                  setBusy(false); setMessage(error ? '刪除失敗。' : '標註已刪除。')
-                  if (!error) await reload()
-                })
-            }
-          }}>刪除</button>
+          <button type="button" disabled={busy} onClick={() => void remove(row.id)}>刪除</button>
         </div>
       </div>
     })}
