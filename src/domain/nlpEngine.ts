@@ -54,15 +54,15 @@ function compileRules(managed: readonly ManagedSemanticRule[]): Rule[] {
   })
 }
 const RULES: readonly Rule[] = [
-  { id: 'expense.advance', terms: ['代墊', '先墊', '我先付', '墊錢'], weight: 6 },
-  { id: 'receipt.create', terms: ['收款', '收到錢', '客人付款', '收到款'], weight: 5 },
-  { id: 'expense.create', terms: ['支出', '買', '購買', '花了', '花費'], weight: 4 },
-  { id: 'attendance.clock_out', terms: ['下班', '收工', '做完了'], weight: 5 },
-  { id: 'attendance.clock_in', terms: ['上班', '開工', '開始工作'], weight: 5 },
-  { id: 'todo.create', terms: ['新增待辦', '記得要', '提醒我', '待辦事項'], weight: 3 },
-  { id: 'todo.query', terms: ['查待辦', '待辦有哪些', '我的待辦'], weight: 4 },
-  { id: 'site.query', terms: ['查工程', '查工地', '工程進度', '施工資訊'], weight: 4 },
-  { id: 'quote.query', terms: ['查報價', '報價單', '報價資料'], weight: 4 },
+  { id: 'expense.advance', terms: ['代墊', '先墊', '我先付', '自己先付', '我墊的', '墊錢'], weight: 6 },
+  { id: 'receipt.create', terms: ['收款', '收到錢', '客人付款', '客人付錢', '客戶付款', '收到款'], weight: 5 },
+  { id: 'expense.create', terms: ['支出', '買', '購買', '花了', '花費', '記支出'], weight: 4 },
+  { id: 'attendance.clock_out', terms: ['下班', '收工', '收班', '做完了'], weight: 5 },
+  { id: 'attendance.clock_in', terms: ['上班', '開工', '上工', '打卡上班', '開始工作'], weight: 5 },
+  { id: 'todo.create', terms: ['新增待辦', '加入待辦', '記得要', '提醒我', '待辦事項'], weight: 3 },
+  { id: 'todo.query', terms: ['查待辦', '查詢待辦', '待辦有哪些', '我的待辦'], weight: 4 },
+  { id: 'site.query', terms: ['查工程', '查工地', '看工地', '查案件', '查詢案件', '工程進度', '案件進度', '施工資訊'], weight: 4 },
+  { id: 'quote.query', terms: ['查報價', '查詢報價', '看報價', '報價單', '報價資料'], weight: 4 },
 ]
 const MAX_LENGTH = 500
 const MONEY = /(?:nt\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(?:元|塊|塊錢)/i
@@ -161,7 +161,7 @@ function hasExplicitTime(text: string): boolean {
 
 function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
-  if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|開工|記帳|收款|收到錢|客人付款|代墊|先墊|買|花了|待辦)/.test(text)) return []
+  if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|收班|開工|上工|打卡|記帳|收款|收到錢|客人付款|客人付錢|客戶付款|代墊|先墊|先付|墊錢|買|花了|待辦|查工程|查工地|查案件|查報價)/.test(text)) return []
   const scored = rules.map(rule => {
     const hits = rule.terms.filter(term => rule.exact ? text === term : text.includes(term))
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
