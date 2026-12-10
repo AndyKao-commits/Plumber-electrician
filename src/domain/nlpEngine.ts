@@ -147,7 +147,11 @@ export function extractTime(text: string): string | undefined {
   if (period === '下午' || period === '晚上') adjusted = hour === 12 ? 12 : hour + 12
   if (period === '上午' || period === '早上' || period === '凌晨') adjusted = hour === 12 ? 0 : hour
   if (period === '中午' && hour !== 12) return undefined
-  const minute = minuteText === '半' ? 30 : minuteText ? Number(minuteText.replace('分', '')) : 0
+  const rawMinute = minuteText?.replace('分', '')
+  const minute = minuteText === '半' ? 30 : rawMinute
+    ? /^\\d/.test(rawMinute) ? Number(rawMinute) : parseChineseInteger(rawMinute)
+    : 0
+  if (minute === undefined || !Number.isInteger(minute) || minute < 0 || minute > 59) return undefined
   return String(adjusted).padStart(2, '0') + ':' + String(minute).padStart(2, '0')
 }
 
