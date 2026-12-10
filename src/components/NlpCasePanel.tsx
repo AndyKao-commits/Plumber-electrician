@@ -65,7 +65,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
       setMessage('請確認已移除個資，並輸入 2 至 500 字。'); return
     }
     if ((!intent && status !== 'unknown') || (intent && status === 'unknown')) {
-      setMessage('未知狀態不能指定意圖；已辨識狀態需要指定意圖。'); return
+      setMessage('選擇「無法辨識」時不要指定操作；其他狀態需選擇操作。'); return
     }
     const slots: Record<string, string | number> = {}
     if (amount) {
@@ -115,7 +115,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
       const value = e.target.value as IntentId | ''
       setIntent(value); setStatus(value ? 'recognized' : 'unknown')
     }} style={{ minHeight: 48 }}>
-      <option value="">未知，沒有意圖</option>{INTENTS.map(id => <option key={id} value={id}>{intentLabel(id)}</option>)}
+      <option value="">無法辨識（不指定操作）</option>{INTENTS.map(id => <option key={id} value={id}>{intentLabel(id)}</option>)}
     </select>
     <label htmlFor="nlp-case-status">預期狀態</label>
     <select id="nlp-case-status" value={status} onChange={e => setStatus(e.target.value as SemanticStatus)} style={{ minHeight: 48 }}>
