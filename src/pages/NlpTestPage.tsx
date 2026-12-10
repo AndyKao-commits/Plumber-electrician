@@ -50,7 +50,7 @@ export function NlpTestPage() {
     return <section className="panel stack" role="alert"><h1>權限不足</h1><p>此功能僅供管理者使用。</p><Link to="/more">返回更多</Link></section>
   }
   return (
-    <div className="stack fade-up">
+    <div className="stack fade-up nlp-management">
       <section className="panel stack">
         <h1>語意測試</h1>
         <p className="muted">只在目前頁面判斷文字，不會保存語句或變更工程資料。</p>
