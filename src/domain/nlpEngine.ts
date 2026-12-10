@@ -247,7 +247,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
   const taskDirective = Boolean(taskPrefix)
   const scored = rules.filter(rule => !taskDirective || rule.id === 'todo.create').map(rule => {
     const hits = distinctHits(text, rule)
-    return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
+    return { rule, hits, score: hits.length ? rule.weight + hits.length + Math.max(...hits.map(term => term.length)) / 100 : 0 }
   }).filter(candidate => candidate.score > 0)
   if (!scored.length) return []
   // 未來計畫與請人購買不是已發生的打卡或帳務紀錄。
@@ -271,7 +271,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
     if (candidate.score === best.score) return true
     const isAdvanceAndExpense = [best.rule.id, candidate.rule.id].includes('expense.advance') &&
       [best.rule.id, candidate.rule.id].includes('expense.create')
-    return best.score - candidate.score <= 1 &&
+    return Math.floor(best.score) - Math.floor(candidate.score) <= 1 &&
       WRITE_INTENTS.has(best.rule.id) && WRITE_INTENTS.has(candidate.rule.id) &&
       best.rule.id !== candidate.rule.id && !isAdvanceAndExpense
   })
