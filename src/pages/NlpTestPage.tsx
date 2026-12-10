@@ -18,7 +18,7 @@ const INTENT_LABELS: Record<string, string> = {
   'quote.query': '查詢報價',
 }
 const SLOT_LABELS: Record<string, string> = {
-  amount: '金額', date: '日期', siteHint: '案件線索', siteId: '已驗證案件 ID',
+  amount: '金額', date: '日期', time: '時間', siteHint: '案件線索', siteId: '已驗證案件 ID',
   item: '品項', task: '待辦內容',
 }
 
