@@ -135,7 +135,7 @@ export function NlpTrainingPage() {
         <h2>內建基礎語句</h2>
         <p className="muted">目前支援 {builtIn.length} 種意圖、{builtIn.reduce((n, rule) => n + rule.terms.length, 0)} 個內建說法，可直接參與測試；下方自訂規則另行管理。</p>
         <details>
-          <summary>查看內建說法</summary>
+          <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>查看內建說法</summary>
           {builtIn.map(rule => <p key={rule.intent}><strong>{rule.intent}</strong>：{rule.terms.join('、')}</p>)}
         </details>
       </section>
