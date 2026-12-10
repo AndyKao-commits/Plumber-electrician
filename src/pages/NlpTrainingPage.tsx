@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { listBuiltInTerms, type IntentId } from '@/domain/nlpEngine'
 import { NlpCasePanel } from '@/components/NlpCasePanel'
-import { evaluateTrainingCases, type TrainingCase } from '@/domain/nlpEvaluation'
+import { checkRuleActivation, type TrainingCase } from '@/domain/nlpEvaluation'
 import type { ManagedSemanticRule, SemanticStatus } from '@/domain/nlpEngine'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
@@ -118,15 +118,18 @@ export function NlpTrainingPage() {
           expectedStatus: item.expected_status as SemanticStatus, expectedSlots: item.expected_slots,
           referenceAt: item.reference_at, verified: item.verified,
         }))
-        const managed: ManagedSemanticRule[] = rows
-          .filter(item => typeof item.payload?.term === 'string')
-          .map(item => ({
-            kind: item.kind, intentId: item.intent_id, term: item.payload.term!,
-            priority: item.priority, enabled: item.enabled || item.id === row.id,
-          }))
-        const check = evaluateTrainingCases(cases, managed)
-        if (!check.verifiedTotal || check.verifiedPassed !== check.verifiedTotal) {
-          setMessage('需至少一筆已確認標註，且所有已確認樣本通過，才能啟用規則。'); return
+        const managed: ManagedSemanticRule[] = rows.map(item => ({
+          kind: item.kind, intentId: item.intent_id, term: item.payload?.term ?? '',
+          priority: item.priority, enabled: item.enabled,
+        }))
+        const check = checkRuleActivation(cases, managed, rows.findIndex(item => item.id === row.id))
+        if (check !== 'pass') {
+          setMessage(check === 'missing_sample'
+            ? '這條說法還需要一筆已人工確認的對應例句，才能啟用。'
+            : check === 'regression'
+              ? '啟用後會讓原本通過的例句判斷錯誤，規則保持停用。'
+              : '這條說法的已確認例句仍不相符，請核對分類與擷取結果。')
+          return
         }
       }
       const result = await supabase.from('nlp_rules').update({ enabled: !row.enabled })
@@ -188,7 +191,7 @@ export function NlpTrainingPage() {
       {user && <NlpCasePanel organizationId={user.organizationId} userId={user.id} rules={rows} />}
       <section className="panel stack">
         <h2>第 3 步：檢查並啟用</h2>
-        <p className="muted">只有已確認的例句全部判斷相符，才能啟用。啟用後仍只用於判斷，不會直接執行業務操作。</p>
+        <p className="muted">每條說法都要有自己的已確認例句；啟用時不能讓原本通過的例句退步。其他仍停用說法的例句可稍後逐條處理。啟用後仍只用於判斷，不會直接執行業務操作。</p>
         {!loading && rows.length === 0 && <p>尚無自訂規則。</p>}
         {rows.map(row => <div key={row.id} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
           <strong>{row.payload?.term ?? '(空白)'} · {intentLabel(row.intent_id)}</strong>
