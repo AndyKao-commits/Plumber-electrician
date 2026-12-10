@@ -146,6 +146,15 @@ describe('工程管家第一階段語意判斷', () => {
     expect(understandWorkText('今天材料錢我先出800元', now).actions[0].missing).toContain('siteId')
   })
 
+  it('打卡與支出寫在同一句時要求選擇，代墊仍優先於普通支出', () => {
+    const mixed = understandWorkText('下班後買材料', now)
+    expect(mixed.status).toBe('needs_clarification')
+    expect(mixed.actions.map(action => action.intent)).toEqual(['attendance.clock_out', 'expense.create'])
+    expect(mixed.actions.every(action => action.ambiguities.includes('多種操作同分，請選擇'))).toBe(true)
+    const advance = understandWorkText('今天買水管花了800元，我先墊的', now)
+    expect(advance.actions.map(action => action.intent)).toEqual(['expense.advance'])
+  })
+
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
