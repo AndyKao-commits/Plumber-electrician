@@ -39,23 +39,29 @@ export function NlpTrainingPage() {
   const manager = isBossLike(user)
   const builtIn = listBuiltInTerms()
 
-  const load = useCallback(async () => {
-    if (!user || !manager) return
-    if (!supabase) { setLoading(false); setMessage('資料庫未連線，規則管理暫停。'); return }
+  const load = useCallback(async (): Promise<boolean> => {
+    if (!user || !manager) return false
+    if (!supabase) { setLoading(false); setMessage('資料庫未連線，規則管理暫停。'); return false }
     setLoading(true)
-    const [rulesResult, versionsResult, unknownResult] = await Promise.all([
-      supabase.from('nlp_rules').select('id,rule_key,kind,intent_id,payload,priority,enabled,revision').eq('organization_id', user.organizationId).order('updated_at', { ascending: false }).limit(100),
-      supabase.from('nlp_rule_versions').select('id,rule_id,revision,change_kind,snapshot,changed_at').eq('organization_id', user.organizationId).order('changed_at', { ascending: false }).limit(30),
-      supabase.from('nlp_unknown_phrases').select('id,redacted_text,status,classified_intent').eq('organization_id', user.organizationId).order('created_at', { ascending: false }).limit(30),
-    ])
-    const error = rulesResult.error ?? versionsResult.error ?? unknownResult.error
-    setMessage(error ? '規則資料讀取失敗，請確認連線與資料庫版本。' : '')
-    if (!error) {
+    try {
+      const [rulesResult, versionsResult, unknownResult] = await Promise.all([
+        supabase.from('nlp_rules').select('id,rule_key,kind,intent_id,payload,priority,enabled,revision').eq('organization_id', user.organizationId).order('updated_at', { ascending: false }).limit(100),
+        supabase.from('nlp_rule_versions').select('id,rule_id,revision,change_kind,snapshot,changed_at').eq('organization_id', user.organizationId).order('changed_at', { ascending: false }).limit(30),
+        supabase.from('nlp_unknown_phrases').select('id,redacted_text,status,classified_intent').eq('organization_id', user.organizationId).order('created_at', { ascending: false }).limit(30),
+      ])
+      if (rulesResult.error || versionsResult.error || unknownResult.error) {
+        setMessage('規則資料讀取失敗，請確認連線與資料庫版本。')
+        return false
+      }
       setRows((rulesResult.data ?? []) as Row[])
       setVersions((versionsResult.data ?? []) as Version[])
       setUnknown((unknownResult.data ?? []) as Unknown[])
-    }
-    setLoading(false)
+      setMessage('')
+      return true
+    } catch {
+      setMessage('連線中斷，清單未更新。請重新整理頁面。')
+      return false
+    } finally { setLoading(false) }
   }, [user, manager])
 
   useEffect(() => { void load() }, [load])
@@ -65,8 +71,8 @@ export function NlpTrainingPage() {
     try {
       const result = await task()
       if (result.error) { setMessage('操作失敗，請檢查權限或規則內容。'); return false }
-      await load()
-      setMessage('已更新規則資料。測試確認後才啟用規則。')
+      const refreshed = await load()
+      setMessage(refreshed ? '已更新規則資料。測試確認後才啟用規則。' : '已寫入，但清單更新失敗。請重新整理頁面。')
       return true
     } catch {
       setMessage('連線中斷，無法確認結果。請重新整理清單後再試。')
