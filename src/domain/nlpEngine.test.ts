@@ -59,6 +59,7 @@ describe('工程管家第一階段語意判斷', () => {
     for (const [phrase, intent] of examples) {
       expect(understandWorkText(phrase, now).actions[0]?.intent).toBe(intent)
     }
+    expect(understandWorkText('加入待辦：檢查電箱', now).actions[0].slots.task).toBe('檢查電箱')
     const advance = understandWorkText('今天買水管花800元，自己先付', now)
     expect(advance.actions[0]).toMatchObject({
       intent: 'expense.advance', execution: 'none',
