@@ -54,7 +54,7 @@ describe('逐筆啟用語意規則', () => {
       { ...base, id: 'existing', redactedText: '收工', expectedIntent: 'attendance.clock_out', expectedStatus: 'recognized' },
       { ...base, id: 'new', redactedText: '收工', expectedIntent: 'attendance.clock_in', expectedStatus: 'recognized' },
     ]
-    const conflictingRule = [{ ...pendingRules[0], term: '收工' }]
+    const conflictingRule = [{ ...pendingRules[0], term: '收工', priority: 100 }]
     expect(checkRuleActivation(cases, conflictingRule, 0)).toBe('regression')
   })
 })
