@@ -45,7 +45,7 @@ describe('逐筆啟用語意規則', () => {
   it('沒有自己的已確認例句或例句判斷不符時不能啟用', () => {
     expect(checkRuleActivation(reviewedCases.map(item => ({ ...item, verified: false })), pendingRules, 0))
       .toBe('missing_sample')
-    expect(checkRuleActivation([{ ...reviewedCases[0], expectedStatus: 'needs_clarification' }], pendingRules, 0))
+    expect(checkRuleActivation([{ ...reviewedCases[0]!, expectedStatus: 'needs_clarification' }], pendingRules, 0))
       .toBe('sample_failed')
   })
 
