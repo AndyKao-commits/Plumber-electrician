@@ -90,6 +90,11 @@ export function NlpTrainingPage() {
   async function toggleRule(row: Row) {
     if (!supabase || !user || busy) return
     if (!row.enabled) {
+      const inventory = await supabase.from('nlp_rules').select('id', { count: 'exact', head: true })
+        .eq('organization_id', user.organizationId)
+      if (inventory.error || inventory.count !== rows.length) {
+        setMessage('規則清單未完整載入，無法驗證所有規則；請整理規則後再啟用。'); return
+      }
       const result = await supabase.from('nlp_training_cases')
         .select('id,redacted_text,expected_intent,expected_status,expected_slots,reference_at,verified', { count: 'exact' })
         .eq('organization_id', user.organizationId).limit(500)
