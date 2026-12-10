@@ -119,7 +119,7 @@ export function NlpTrainingPage() {
   if (userLoading) return <section className="panel stack"><p>載入帳號中…</p></section>
   if (!manager) return <section className="panel stack" role="alert"><h1>權限不足</h1><Link to="/more">返回更多</Link></section>
   return (
-    <div className="stack fade-up">
+    <div className="stack fade-up nlp-management">
       <section className="panel stack">
         <h1>語意培訓中心</h1>
         <p className="muted">規則由管理者確認後啟用；此處不能授予新的業務操作權限。</p>
