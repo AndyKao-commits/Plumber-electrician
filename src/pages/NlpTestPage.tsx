@@ -40,9 +40,10 @@ function CasePreview({ hint, sites, loading, error }: {
 
 export function NlpTestPage() {
   const { user } = useUser()
-  const { sites, isLoading: sitesLoading, error: sitesError } = useSites()
   const [input, setInput] = useState('')
   const [result, setResult] = useState<SemanticResult | null>(null)
+  const needsSites = isBossLike(user) && Boolean(result?.actions.some(action => action.slots.siteHint))
+  const { sites, isLoading: sitesLoading, error: sitesError } = useSites({ enabled: needsSites })
   const [draft, setDraft] = useState<SemanticDraft | null>(null)
   const [followup, setFollowup] = useState('')
   const [draftNotice, setDraftNotice] = useState('')
