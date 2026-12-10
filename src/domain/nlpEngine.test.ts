@@ -155,6 +155,33 @@ describe('工程管家第一階段語意判斷', () => {
     expect(advance.actions.map(action => action.intent)).toEqual(['expense.advance'])
   })
 
+  it('較口語的現場說法仍對應既有九類操作', () => {
+    const examples = [
+      ['今天我先掏腰包買水管800元', 'expense.advance'],
+      ['昨天尾款進來了1000元', 'receipt.create'],
+      ['今天登記停車費100元', 'expense.create'],
+      ['進場開工', 'attendance.clock_in'],
+      ['今天的工做完了', 'attendance.clock_out'],
+      ['待辦清單給我', 'todo.query'],
+      ['工地現在做到哪', 'site.query'],
+      ['這案報多少', 'quote.query'],
+    ] as const
+    for (const [phrase, intent] of examples) {
+      const result = understandWorkText(phrase, now)
+      expect(result.actions[0]?.intent).toBe(intent)
+      expect(result.actions.every(action => action.execution === 'none')).toBe(true)
+    }
+    expect(understandWorkText('幫我加待辦：買管件', now).actions[0])
+      .toMatchObject({ intent: 'todo.create', slots: { task: '買管件' } })
+  })
+
+  it('未授權修改與無關的「做完了」保持未知', () => {
+    for (const phrase of ['水管做完了', '修改報價單', '我要刪除估價單', '更新工程進度']) {
+      expect(understandWorkText(phrase, now).status).toBe('unknown')
+    }
+    expect(understandWorkText('做完了', now).actions[0]?.intent).toBe('attendance.clock_out')
+  })
+
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
