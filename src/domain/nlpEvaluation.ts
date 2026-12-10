@@ -1,6 +1,6 @@
 import { understandWorkText, type IntentId, type ManagedSemanticRule, type SemanticStatus } from './nlpEngine'
 
-export type ExpectedSlots = Partial<Record<'amount' | 'date' | 'siteHint' | 'item' | 'task', string | number>>
+export type ExpectedSlots = Partial<Record<'amount' | 'date' | 'time' | 'siteHint' | 'item' | 'task', string | number>>
 export interface TrainingCase {
   id: string
   redactedText: string
