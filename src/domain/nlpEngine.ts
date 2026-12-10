@@ -202,7 +202,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
     }
     if (rule.id === 'todo.create') {
-      const task = text.replace(/^(?:新增待辦|記得要|提醒我|待辦事項)\s*/, '').trim()
+      const task = text.replace(/^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項)\s*(?:[:：]\s*)?/, '').trim()
       if (task && task !== text) slots.task = task
       else missing.push('task')
     }
