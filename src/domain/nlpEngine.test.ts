@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeWorkText, understandWorkText } from './nlpEngine'
+import { extractAmount, extractDate, extractTime, normalizeWorkText, understandWorkText } from './nlpEngine'
 
 const now = new Date('2026-12-09T17:30:00Z') // 台灣 12/10 01:30
 
@@ -50,6 +50,25 @@ describe('工程管家第一階段語意判斷', () => {
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
+  })
+
+  it('解析明示的西元、民國日期與時間，拒絕無效或缺年份輸入', () => {
+    expect(extractDate('2026/12/10', now)).toBe('2026-12-10')
+    expect(extractDate('民國115年12月10日', now)).toBe('2026-12-10')
+    expect(extractDate('2026-02-30', now)).toBeUndefined()
+    expect(extractDate('12/10', now)).toBeUndefined()
+    expect(extractDate('今天和明天', now)).toBeUndefined()
+    expect(extractTime('下午三點半')).toBe('15:30')
+    expect(extractTime('09:05')).toBe('09:05')
+    expect(extractTime('晚上12點')).toBeUndefined()
+    expect(extractTime('3點')).toBeUndefined()
+  })
+
+  it('否定收款、負數金額與順便多操作保持保守', () => {
+    expect(understandWorkText('我沒有收到錢1000元', now).status).toBe('unknown')
+    expect(extractAmount('-800元').ambiguous).toBe(true)
+    expect(understandWorkText('上班順便查報價', now).actions.map(a => a.intent))
+      .toEqual(['attendance.clock_in', 'quote.query'])
   })
 
   it('僅將明示日期解析為台灣日期', () => {
