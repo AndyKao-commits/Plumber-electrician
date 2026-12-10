@@ -134,7 +134,13 @@ export function NlpTrainingPage() {
       }
       const result = await supabase.from('nlp_rules').update({ enabled: !row.enabled })
         .eq('id', row.id).eq('organization_id', user.organizationId)
+        .eq('revision', row.revision).select('id')
       if (result.error) { setMessage('規則更新失敗，請確認權限。'); return }
+      if (!result.data?.length) {
+        await load()
+        setMessage('規則已被其他操作修改，清單已更新；請重新檢查後再操作。')
+        return
+      }
       const refreshed = await load()
       setMessage(refreshed ? (row.enabled ? '規則已停用。' : '規則已啟用，請到語意測試頁確認。')
         : '已寫入，但清單更新失敗。請重新整理頁面。')
