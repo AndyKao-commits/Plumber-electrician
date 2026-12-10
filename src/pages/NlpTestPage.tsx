@@ -53,18 +53,22 @@ export function NlpTestPage() {
   useEffect(() => {
     if (!user || !isBossLike(user) || !supabase) { setRulesLoading(false); return }
     let active = true
-    void supabase.from('nlp_rules').select('kind,intent_id,payload,priority,enabled')
-      .eq('organization_id', user.organizationId).eq('enabled', true).limit(100).then(({ data, error }) => {
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from('nlp_rules').select('kind,intent_id,payload,priority,enabled')
+          .eq('organization_id', user.organizationId).eq('enabled', true).limit(100)
         if (!active) return
         setRuleError(Boolean(error))
         setRules(error ? [] : (data ?? []).filter(row => typeof row.payload?.term === 'string').map(row => ({
           kind: row.kind, intentId: row.intent_id, term: row.payload.term, priority: row.priority, enabled: row.enabled,
         })))
-        setRulesLoading(false)
-      }).catch(() => {
+      } catch {
         if (!active) return
-        setRuleError(true); setRules([]); setRulesLoading(false)
-      })
+        setRuleError(true); setRules([])
+      } finally {
+        if (active) setRulesLoading(false)
+      }
+    })()
     return () => { active = false }
   }, [user])
   function runTest(text: string) {
