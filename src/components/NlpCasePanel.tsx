@@ -108,11 +108,12 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
     if (!supabase || busy) return
     setBusy(true)
     try {
-      const { error } = await supabase.from('nlp_training_cases').update(patch)
-        .eq('organization_id', organizationId).eq('id', id)
+      const { data, error } = await supabase.from('nlp_training_cases').update(patch)
+        .eq('organization_id', organizationId).eq('id', id).eq('verified', false).select('id')
       if (error) { setMessage('更新失敗，請確認權限及資料狀態。'); return }
       const refreshed = await reload()
-      setMessage(refreshed ? success : '已寫入，但清單更新失敗。請重新整理頁面。')
+      setMessage(!data?.length ? '這筆例句已被修改或刪除，請核對更新後的清單。'
+        : refreshed ? success : '已寫入，但清單更新失敗。請重新整理頁面。')
     } catch { setMessage('連線中斷，無法確認結果。請重新整理清單後再試。') }
     finally { setBusy(false) }
   }
@@ -121,11 +122,12 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
     if (!supabase || busy || !window.confirm('確定刪除此標註及其測試紀錄？')) return
     setBusy(true)
     try {
-      const { error } = await supabase.from('nlp_training_cases').delete()
-        .eq('organization_id', organizationId).eq('id', id)
+      const { data, error } = await supabase.from('nlp_training_cases').delete()
+        .eq('organization_id', organizationId).eq('id', id).select('id')
       if (error) { setMessage('刪除失敗，請確認權限。'); return }
       const refreshed = await reload()
-      setMessage(refreshed ? '標註已刪除。' : '已刪除，但清單更新失敗。請重新整理頁面。')
+      setMessage(!data?.length ? '這筆例句已不在清單中，請核對更新後的資料。'
+        : refreshed ? '標註已刪除。' : '已刪除，但清單更新失敗。請重新整理頁面。')
     } catch { setMessage('連線中斷，無法確認結果。請重新整理清單後再試。') }
     finally { setBusy(false) }
   }
