@@ -70,7 +70,13 @@ export function NlpTrainingPage() {
     setBusy(true)
     try {
       const result = await task()
-      if (result.error) { setMessage('操作失敗，請檢查權限或規則內容。'); return false }
+      if (result.error) {
+        if (result.error.message === 'stale') {
+          await load()
+          setMessage('規則已被其他操作修改，清單已更新；請重新檢查後再操作。')
+        } else setMessage('操作失敗，請檢查權限或規則內容。')
+        return false
+      }
       const refreshed = await load()
       setMessage(refreshed ? '已更新規則資料。測試確認後才啟用規則。' : '已寫入，但清單更新失敗。請重新整理頁面。')
       return true
@@ -209,14 +215,16 @@ export function NlpTrainingPage() {
               if (!value) return
               if (value.length < 2 || value.length > 80) { setMessage('字數需介於 2 至 80。'); return }
               if (supabase) void mutate(async () => {
-                const result = await supabase!.from('nlp_rules').update({ payload: { term: value }, enabled: false }).eq('id', row.id).eq('organization_id', user!.organizationId)
-                return { error: result.error }
+                const result = await supabase!.from('nlp_rules').update({ payload: { term: value }, enabled: false })
+                  .eq('id', row.id).eq('organization_id', user!.organizationId).eq('revision', row.revision).select('id')
+                return { error: result.error ?? (result.data?.length ? null : { message: 'stale' }) }
               })
             }}>修改</button>
             <button type="button" disabled={busy} onClick={() => {
               if (supabase && window.confirm('確定刪除此規則？歷史版本仍保留供稽核。')) void mutate(async () => {
-                const result = await supabase!.from('nlp_rules').delete().eq('id', row.id).eq('organization_id', user!.organizationId)
-                return { error: result.error }
+                const result = await supabase!.from('nlp_rules').delete()
+                  .eq('id', row.id).eq('organization_id', user!.organizationId).eq('revision', row.revision).select('id')
+                return { error: result.error ?? (result.data?.length ? null : { message: 'stale' }) }
               })
             }}>刪除</button>
           </div>
@@ -232,9 +240,16 @@ export function NlpTrainingPage() {
             const current = rows.find(row => row.id === v.rule_id)
             void mutate(async () => {
               const values = { kind: v.snapshot.kind, intent_id: v.snapshot.intent_id, payload: v.snapshot.payload, priority: v.snapshot.priority, enabled: false }
-              const result = current
-                ? await supabase!.from('nlp_rules').update(values).eq('id', current.id).eq('organization_id', user!.organizationId)
-                : await supabase!.from('nlp_rules').insert({ ...values, organization_id: user!.organizationId, rule_key: v.snapshot.rule_key, created_by: user!.id, updated_by: user!.id })
+              if (current) {
+                const result = await supabase!.from('nlp_rules').update(values)
+                  .eq('id', current.id).eq('organization_id', user!.organizationId)
+                  .eq('revision', current.revision).select('id')
+                return { error: result.error ?? (result.data?.length ? null : { message: 'stale' }) }
+              }
+              const result = await supabase!.from('nlp_rules').insert({
+                ...values, organization_id: user!.organizationId, rule_key: v.snapshot.rule_key,
+                created_by: user!.id, updated_by: user!.id,
+              })
               return { error: result.error }
             })
           }}>回復為停用</button>
