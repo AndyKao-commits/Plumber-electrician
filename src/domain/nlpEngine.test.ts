@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractAmount, extractDate, extractTime, normalizeWorkText, understandWorkText } from './nlpEngine'
+import { extractAmount, extractDate, extractTime, listBuiltInTerms, normalizeWorkText, understandWorkText } from './nlpEngine'
 
 const now = new Date('2026-12-09T17:30:00Z') // 台灣 12/10 01:30
 
@@ -180,6 +180,42 @@ describe('工程管家第一階段語意判斷', () => {
       expect(understandWorkText(phrase, now).status).toBe('unknown')
     }
     expect(understandWorkText('做完了', now).actions[0]?.intent).toBe('attendance.clock_out')
+  })
+
+  it('全部內建詞無重複，單獨輸入皆對應其授權操作', () => {
+    const rows = listBuiltInTerms().flatMap(rule => rule.terms.map(term => ({
+      term, intent: rule.intent,
+    })))
+    const keys = rows.map(row => normalizeWorkText(row.term).replace(/\\s+/g, ''))
+    expect(new Set(keys).size).toBe(rows.length)
+    expect(rows.length).toBeGreaterThanOrEqual(290)
+    for (const { term, intent } of rows) {
+      const result = understandWorkText(term, now)
+      expect(result.actions[0]?.intent, term).toBe(intent)
+      expect(result.actions.every(action => action.execution === 'none'), term).toBe(true)
+    }
+  })
+
+  it('否定、詢問、未來計畫與未授權修改不冒充已完成操作', () => {
+    const negatives = [
+      '還沒有上班', '不想記支出', '上班了嗎？', '客人匯錢了嗎？',
+      '查已收款項', '新增報價單', '取消工程進度', '水管做完了',
+      '明天買水管', '後天上班', '幫我買電線', '請幫我買材料',
+    ]
+    for (const phrase of negatives) {
+      expect(understandWorkText(phrase, now).status, phrase).toBe('unknown')
+    }
+    expect(understandWorkText('明天提醒我買材料', now).actions[0])
+      .toMatchObject({ intent: 'todo.create', slots: { task: '買材料' }, execution: 'none' })
+  })
+
+  it('重疊長短詞只計一次，代墊仍優先於一般購買', () => {
+    const receipt = understandWorkText('收到工程尾款', now)
+    expect(receipt.actions[0]?.matchedRules).toEqual(['收到工程尾款'])
+    const expense = understandWorkText('購買', now)
+    expect(expense.actions[0]?.matchedRules).toEqual(['購買'])
+    const advance = understandWorkText('今天我先刷卡代墊買水管800元', now)
+    expect(advance.actions.map(action => action.intent)).toEqual(['expense.advance'])
   })
 
   it('限制輸入並保留未知狀態', () => {
