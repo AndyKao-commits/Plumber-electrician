@@ -149,7 +149,7 @@ export function extractTime(text: string): string | undefined {
 
 function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
-  if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|開工|記帳|收款|代墊|待辦)/.test(text)) return []
+  if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|開工|記帳|收款|收到錢|客人付款|代墊|先墊|買|花了|待辦)/.test(text)) return []
   const scored = rules.map(rule => {
     const hits = rule.terms.filter(term => rule.exact ? text === term : text.includes(term))
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
