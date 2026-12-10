@@ -88,6 +88,34 @@ describe('工程管家第一階段語意判斷', () => {
     expect(understandWorkText('不要查案件', now).status).toBe('unknown')
   })
 
+  it('新增台灣工作用語可辨識，仍只顯示判斷', () => {
+    const examples = [
+      ['開始出勤', 'attendance.clock_in'],
+      ['結束工作', 'attendance.clock_out'],
+      ['今天登記材料費800元', 'expense.create'],
+      ['今天先用我的錢買水管800元', 'expense.advance'],
+      ['昨天收到尾款1000元', 'receipt.create'],
+      ['建立待辦：檢查電箱', 'todo.create'],
+      ['我還有什麼待辦', 'todo.query'],
+      ['查看工程資料', 'site.query'],
+      ['查估價單', 'quote.query'],
+    ] as const
+    for (const [phrase, intent] of examples) {
+      const result = understandWorkText(phrase, now)
+      expect(result.actions[0]?.intent).toBe(intent)
+      expect(result.actions.every(action => action.execution === 'none')).toBe(true)
+    }
+    expect(understandWorkText('建立待辦：檢查電箱', now).actions[0].slots.task).toBe('檢查電箱')
+    expect(understandWorkText('昨天收到尾款1000元', now).actions[0].slots.amount).toBe(1000)
+    expect(understandWorkText('昨天收到尾款1000元', now).actions[0].missing).toContain('siteId')
+  })
+
+  it('新增說法的否定句不轉成操作', () => {
+    for (const phrase of ['不要結束工作', '還沒開始出勤', '沒有收到尾款', '不要查估價單']) {
+      expect(understandWorkText(phrase, now).status).toBe('unknown')
+    }
+  })
+
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
