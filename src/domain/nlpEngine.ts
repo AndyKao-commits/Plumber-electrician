@@ -14,6 +14,7 @@ export interface SemanticAction {
   slots: {
     amount?: number
     date?: string
+    time?: string
     siteHint?: string
     item?: string
     task?: string
@@ -94,6 +95,8 @@ export function extractAmount(text: string): { amount?: number; ambiguous: boole
   const matches = [...text.matchAll(new RegExp(MONEY.source, 'gi'))]
   if (matches.length !== 1) return { ambiguous: matches.length > 1 }
   const [, raw, unit] = matches[0]
+  const before = text.slice(0, matches[0].index ?? 0).trimEnd()
+  if (/[負-]$/.test(before)) return { ambiguous: true }
   if (!raw) return { ambiguous: false }
   const base = /^[0-9]/.test(raw) ? Number(raw.replaceAll(',', '')) : parseChineseInteger(raw)
   const amount = base === undefined ? NaN : base * (unit === '萬' ? 10000 : unit === '千' ? 1000 : 1)
@@ -108,15 +111,45 @@ function taipeiDate(now: Date, offset = 0): string {
   }).format(shifted)
 }
 
+function validCalendarDate(year: number, month: number, day: number): string | undefined {
+  if (year < 1912 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return undefined
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return undefined
+  return [year, String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-')
+}
+
 export function extractDate(text: string, now: Date): string | undefined {
-  const relative = text.match(/今天|昨天|明天/g)
-  if (!relative || new Set(relative).size !== 1) return undefined
-  return taipeiDate(now, relative[0] === '昨天' ? -1 : relative[0] === '明天' ? 1 : 0)
+  const relative = text.match(/前天|昨天|今天|明天|後天/g) ?? []
+  const absolute = [...text.matchAll(/(?:西元)?(20\\d{2}|19\\d{2})[\\/.-年](\\d{1,2})[\\/.-月](\\d{1,2})日?|民國(\\d{2,3})年(\\d{1,2})月(\\d{1,2})日?/g)]
+  if (relative.length + absolute.length !== 1) return undefined
+  if (relative.length) {
+    const offsets: Record<string, number> = { 前天: -2, 昨天: -1, 今天: 0, 明天: 1, 後天: 2 }
+    return taipeiDate(now, offsets[relative[0]])
+  }
+  const found = absolute[0]
+  if (found[1]) return validCalendarDate(Number(found[1]), Number(found[2]), Number(found[3]))
+  return validCalendarDate(Number(found[4]) + 1911, Number(found[5]), Number(found[6]))
+}
+
+export function extractTime(text: string): string | undefined {
+  const clock = [...text.matchAll(/(?:^|[^0-9])([01]?\\d|2[0-3]):([0-5]\\d)(?![0-9])/g)]
+  const verbal = [...text.matchAll(/(上午|早上|下午|晚上|中午|凌晨)\\s*(\\d{1,2}|[一二兩三四五六七八九十]{1,3})點(半|[0-5]?\\d分?)?/g)]
+  if (clock.length + verbal.length !== 1) return undefined
+  if (clock.length) return String(Number(clock[0][1])).padStart(2, '0') + ':' + clock[0][2]
+  const [, period, rawHour, minuteText] = verbal[0]
+  const hour = /^\\d/.test(rawHour) ? Number(rawHour) : parseChineseInteger(rawHour)
+  if (hour === undefined || hour < 1 || hour > 12) return undefined
+  let adjusted = hour
+  if (period === '下午' || period === '晚上') adjusted = hour === 12 ? 12 : hour + 12
+  if (period === '上午' || period === '早上' || period === '凌晨') adjusted = hour === 12 ? 0 : hour
+  if (period === '中午' && hour !== 12) return undefined
+  const minute = minuteText === '半' ? 30 : minuteText ? Number(minuteText.replace('分', '')) : 0
+  return String(adjusted).padStart(2, '0') + ':' + String(minute).padStart(2, '0')
 }
 
 function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
-  if (/(?:不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|開工|記帳|收款|代墊|待辦)/.test(text)) return []
+  if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|開工|記帳|收款|代墊|待辦)/.test(text)) return []
   const scored = rules.map(rule => {
     const hits = rule.terms.filter(term => rule.exact ? text === term : text.includes(term))
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
@@ -138,6 +171,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       else missing.push('amount')
       if (money.ambiguous) ambiguities.push('金額有多個或格式不明')
       slots.date = extractDate(text, now)
+      slots.time = extractTime(text)
       if (!slots.date) missing.push('date')
       const site = text.match(/(?:在|於|今天|昨天|明天)\s*([\p{Script=Han}A-Za-z0-9]{2,20}?)(?:工地|案件|買|購買|收款|收到)/u)
       if (site?.[1]) slots.siteHint = site[1]
@@ -148,6 +182,10 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
         if (item?.[1]) slots.item = item[1]
         else missing.push('item')
       }
+    }
+    if (rule.id === 'attendance.clock_in' || rule.id === 'attendance.clock_out') {
+      slots.date = extractDate(text, now)
+      slots.time = extractTime(text)
     }
     if (rule.id === 'todo.create') {
       const task = text.replace(/^(?:新增待辦|記得要|提醒我|待辦事項)\s*/, '').trim()
@@ -165,7 +203,7 @@ export function understandWorkText(input: string, now = new Date(), managedRules
   }
   const normalizedText = normalizeWorkText(input)
   if (!normalizedText) return { status: 'unknown', normalizedText, actions: [], reason: '沒有輸入內容' }
-  const clauses = normalizedText.split(/(?:然後|另外|還要|接著)/).map(v => v.trim()).filter(Boolean)
+  const clauses = normalizedText.split(/(?:然後|另外|還要|接著|順便|並且|也幫我)/).map(v => v.trim()).filter(Boolean)
   const rules = [...RULES, ...compileRules(managedRules)]
   const actions = clauses.flatMap(clause => parseClause(clause, now, rules))
   if (!actions.length) return { status: 'unknown', normalizedText, actions: [], reason: '尚無符合的規則' }
