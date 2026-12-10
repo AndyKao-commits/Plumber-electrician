@@ -208,7 +208,9 @@ function hasExplicitTime(text: string): boolean {
 function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
   if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|收班|開工|上工|打卡|記帳|收款|收到錢|客人付款|客人付錢|客戶付款|代墊|先墊|先付|墊錢|買|花了|待辦|查工程|查工地|查案件|查報價)/.test(text)) return []
-  const scored = rules.map(rule => {
+  // 明確的待辦開頭表示後續文字是事項內容，不把內文「買」當作支出。
+  const taskDirective = /^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項|新增工作事項|幫我記一件事|加到待辦|列入待辦|建立待辦|記個待辦|幫我記待辦|待辦加一筆)/.test(text)
+  const scored = rules.filter(rule => !taskDirective || rule.id === 'todo.create').map(rule => {
     const hits = rule.terms.filter(term => rule.exact ? text === term : text.includes(term))
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
   }).filter(candidate => candidate.score > 0)
