@@ -59,44 +59,57 @@ const RULES: readonly Rule[] = [
   { id: 'expense.advance', terms: [
     '代墊', '先墊', '我先付', '自己先付', '我墊的', '墊錢',
     '我先墊付', '錢我先墊', '先用我的錢', '我自己先刷卡', '這筆我代墊', '先刷我的卡',
+    '我墊付了', '材料錢我先出', '這筆先算我墊的', '我先出材料錢',
   ], weight: 6 },
   { id: 'receipt.create', terms: [
     '收款', '收到錢', '客人付款', '客人付錢', '客戶付款', '收到款',
     '客戶付了', '收到工程款', '收到訂金', '收到尾款', '業主付錢了', '收到款項',
+    '客人匯款了', '業主匯款', '客人付訂金', '已收尾款',
   ], weight: 5 },
   { id: 'expense.create', terms: [
     '支出', '買', '購買', '花了', '花費', '記支出',
     '登記材料費', '記油錢', '記一筆材料支出', '新增費用', '買材料費用', '報材料支出',
+    '材料費支出', '支出一筆', '付了材料費', '登記油錢',
   ], weight: 4 },
   { id: 'attendance.clock_out', terms: [
     '下班', '收工', '收班', '做完了',
     '下工', '打卡收工', '今天下工', '準備下班', '結束工作', '已經下班',
+    '打下班卡', '今天收工了', '我下工了', '下班了',
   ], weight: 5 },
   { id: 'attendance.clock_in', terms: [
     '上班', '開工', '上工', '打卡上班', '開始工作',
     '到班', '開始出勤', '今天出工', '打卡開工', '開始施工',
+    '打上班卡', '今天開工了', '上班了', '開始做工',
   ], weight: 5 },
   { id: 'todo.create', terms: [
     '新增待辦', '加入待辦', '記得要', '提醒我', '待辦事項',
     '新增工作事項', '幫我記一件事', '加到待辦', '列入待辦', '建立待辦', '記個待辦',
+    '幫我記待辦', '待辦加一筆',
   ], weight: 3 },
   { id: 'todo.query', terms: [
     '查待辦', '查詢待辦', '待辦有哪些', '我的待辦',
     '查工作清單', '看待辦清單', '我還有什麼待辦', '列出待辦', '查看待辦', '今天待辦有什麼',
+    '待辦還有什麼', '看今天的待辦',
   ], weight: 4 },
   { id: 'site.query', terms: [
     '查工程', '查工地', '看工地', '查案件', '查詢案件', '工程進度', '案件進度', '施工資訊',
     '查施工案件', '查看工程資料', '看案件資訊', '查工地清單', '查工程進度', '查看施工地點',
+    '看工程資料', '工地進度', '查施工進度', '案件資料',
   ], weight: 4 },
   { id: 'quote.query', terms: [
     '查報價', '查詢報價', '看報價', '報價單', '報價資料',
     '查估價單', '查看報價內容', '查工程報價', '看案件報價', '找報價單', '報價有哪些',
+    '看估價單', '估價單', '查報價內容', '看工程報價',
   ], weight: 4 },
 ]
 /** Display-only inventory; managed rules remain separate in Supabase. */
 export function listBuiltInTerms(): ReadonlyArray<{ intent: IntentId; terms: readonly string[] }> {
   return RULES.map(rule => ({ intent: rule.id, terms: [...rule.terms] }))
 }
+const WRITE_INTENTS = new Set<IntentId>([
+  'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
+  'receipt.create', 'todo.create',
+])
 const MAX_LENGTH = 500
 const MONEY = /(?:nt\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(?:元|塊|塊錢)/i
 const CHINESE_DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
@@ -200,8 +213,12 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
   }).filter(candidate => candidate.score > 0)
   if (!scored.length) return []
+  // 詢問與查閱不等於新增或打卡；未提供對應查詢功能時保持未知。
+  if (scored.some(({ rule }) => WRITE_INTENTS.has(rule.id)) &&
+    (/[?？]/.test(text) || /嗎[。.!！]?$/.test(text) ||
+      /^(?:查|查詢|查看|看|找|搜尋|統計)/.test(text))) return []
   // 新增詞彙也須受否定保護；不把「不要結束工作」解讀為下班。
-  const negation = /(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}$/
+  const negation = /(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒|不).{0,8}$/
   if (scored.some(({ hits }) => hits.some(term => {
     const position = text.indexOf(term)
     return position >= 0 && negation.test(text.slice(Math.max(0, position - 12), position))
@@ -241,7 +258,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
     }
     if (rule.id === 'todo.create') {
-      const task = text.replace(/^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項|新增工作事項|幫我記一件事|加到待辦|列入待辦|建立待辦|記個待辦)\s*(?:[:：]\s*)?/, '').trim()
+      const task = text.replace(/^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項|新增工作事項|幫我記一件事|加到待辦|列入待辦|建立待辦|記個待辦|幫我記待辦|待辦加一筆)\s*(?:[:：]\s*)?/, '').trim()
       if (task && task !== text) slots.task = task
       else missing.push('task')
     }
