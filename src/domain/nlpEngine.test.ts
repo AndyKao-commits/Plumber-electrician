@@ -209,6 +209,19 @@ describe('工程管家第一階段語意判斷', () => {
       .toMatchObject({ intent: 'todo.create', slots: { task: '買材料' }, execution: 'none' })
   })
 
+  it('所有內建寫入詞加上否定或提問時均不被當成操作', () => {
+    const writeIntents = new Set([
+      'attendance.clock_in', 'attendance.clock_out', 'expense.create',
+      'expense.advance', 'receipt.create', 'todo.create',
+    ])
+    for (const rule of listBuiltInTerms().filter(row => writeIntents.has(row.intent))) {
+      for (const term of rule.terms) {
+        expect(understandWorkText('不要' + term, now).actions, '不要' + term).toHaveLength(0)
+        expect(understandWorkText(term + '嗎？', now).actions, term + '嗎？').toHaveLength(0)
+      }
+    }
+  })
+
   it('重疊長短詞只計一次，代墊仍優先於一般購買', () => {
     const receipt = understandWorkText('收到工程尾款', now)
     expect(receipt.actions[0]?.matchedRules).toEqual(['收到工程尾款'])
