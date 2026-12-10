@@ -77,7 +77,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
       slots.date = date
     }
     if (time) {
-      if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) { setMessage('時間格式請使用 24 小時 HH:mm。'); return }
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) { setMessage('時間格式請使用 24 小時 HH:mm。'); return }
       slots.time = time
     }
     if (site.trim()) slots.siteHint = site.trim()
