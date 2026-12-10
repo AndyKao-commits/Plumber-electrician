@@ -241,8 +241,9 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
   if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|收班|開工|上工|打卡|記帳|收款|收到錢|客人付款|客人付錢|客戶付款|代墊|先墊|先付|墊錢|買|花了|待辦|查工程|查工地|查案件|查報價)/.test(text)) return []
   // 明確的待辦開頭表示後續文字是事項內容，不把內文「買」當作支出。
+  const taskText = text.replace(/^(?:今天|明天|後天)\s*/, '')
   const taskPrefix = RULES.find(rule => rule.id === 'todo.create')?.terms.reduce<string | undefined>(
-    (best, term) => text.startsWith(term) && (!best || term.length > best.length) ? term : best, undefined)
+    (best, term) => taskText.startsWith(term) && (!best || term.length > best.length) ? term : best, undefined)
   const taskDirective = Boolean(taskPrefix)
   const scored = rules.filter(rule => !taskDirective || rule.id === 'todo.create').map(rule => {
     const hits = distinctHits(text, rule)
@@ -307,8 +308,8 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
     }
     if (rule.id === 'todo.create') {
-      const task = taskPrefix ? text.slice(taskPrefix.length).replace(/^\s*[:：]?\s*/, '').trim() : ''
-      if (task && task !== text) slots.task = task
+      const task = taskPrefix ? taskText.slice(taskPrefix.length).replace(/^\s*[:：]?\s*/, '').trim() : ''
+      if (task && !['一下', '一下子'].includes(task)) slots.task = task
       else missing.push('task')
     }
     return { intent: rule.id, score, matchedRules: hits, slots, missing, ambiguities, execution: 'none' }
