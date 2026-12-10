@@ -111,7 +111,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
     <p className="muted">只用已移除姓名、電話、地址等個資的例句。參考時間會固定保存，讓「今天」之後仍能重測。</p>
     <button type="button" onClick={() => {
       setText('準備打烊'); setIntent('attendance.clock_out'); setStatus('recognized')
-      setAmount(''); setDate(''); setTime(''); setSite(''); setItem(''); setTask('')
+      setAmount(''); setDate(''); setTime(''); setSite(''); setItem(''); setTask(''); setConsent(false)
     }}>填入教學例句（不會自動保存）</button>
     <label htmlFor="nlp-case-text">師傅說的話（請先移除個資）</label>
     <textarea id="nlp-case-text" rows={3} maxLength={500} value={text} onChange={e => setText(e.target.value)} style={{ width: '100%' }} />
