@@ -4,6 +4,8 @@ import { isBossLike } from '@/domain/roleGroups'
 import { understandWorkText, type ManagedSemanticRule, type SemanticResult } from '@/domain/nlpEngine'
 import { beginSemanticDraft, continueSemanticDraft, type SemanticDraft } from '@/domain/nlpConversation'
 import { useUser } from '@/hooks/useUser'
+import { useSites } from '@/hooks/useSites'
+import { resolveAuthorizedSiteHint, type SiteCandidate } from '@/domain/nlpSiteResolution'
 import { supabase } from '@/lib/supabase'
 
 const INTENT_LABELS: Record<string, string> = {
@@ -22,8 +24,24 @@ const SLOT_LABELS: Record<string, string> = {
   item: '品項', task: '待辦內容',
 }
 
+function CasePreview({ hint, sites, loading, error }: {
+  hint?: string; sites: SiteCandidate[]; loading: boolean; error: boolean
+}) {
+  if (!hint) return null
+  if (loading) return <p>查詢授權案件中…</p>
+  if (error) return <p role="alert">案件查詢失敗，無法確認案件。</p>
+  const result = resolveAuthorizedSiteHint(hint, sites)
+  if (result.status === 'no_match') return <p>找不到符合權限的案件，請補充案件資訊。</p>
+  if (result.status === 'missing') return null
+  return <div className="stack">
+    <strong>{result.status === 'ambiguous' ? '多筆候選案件，請選擇' : '找到一筆候選案件，正式操作仍需後端驗證'}</strong>
+    {result.candidates.map(site => <Link key={site.id} to={`/sites/${site.id}`}>{site.name}</Link>)}
+  </div>
+}
+
 export function NlpTestPage() {
   const { user } = useUser()
+  const { sites, isLoading: sitesLoading, error: sitesError } = useSites()
   const [input, setInput] = useState('')
   const [result, setResult] = useState<SemanticResult | null>(null)
   const [draft, setDraft] = useState<SemanticDraft | null>(null)
@@ -93,6 +111,7 @@ export function NlpTestPage() {
               <strong>{INTENT_LABELS[action.intent] ?? action.intent}</strong>
               <p>命中詞：{action.matchedRules.join('、')} · 規則分數：{action.score}（不是正確機率）</p>
               {Object.entries(action.slots).map(([key, value]) => <p key={key}>{SLOT_LABELS[key] ?? key}：{value}</p>)}
+              <CasePreview hint={action.slots.siteHint} sites={sites} loading={sitesLoading} error={Boolean(sitesError)} />
               {action.missing.length > 0 && <p>尚需確認：{action.missing.map(key => SLOT_LABELS[key] ?? key).join('、')}</p>}
               {action.ambiguities.map((value, n) => <p key={n} role="alert">{value}</p>)}
               <p className="muted">預計功能：{action.intent}；此頁不會執行操作。</p>
