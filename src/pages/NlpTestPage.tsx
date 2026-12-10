@@ -61,6 +61,9 @@ export function NlpTestPage() {
           kind: row.kind, intentId: row.intent_id, term: row.payload.term, priority: row.priority, enabled: row.enabled,
         })))
         setRulesLoading(false)
+      }).catch(() => {
+        if (!active) return
+        setRuleError(true); setRules([]); setRulesLoading(false)
       })
     return () => { active = false }
   }, [user])
@@ -87,7 +90,7 @@ export function NlpTestPage() {
         </div>
         {rulesLoading && <p>載入規則中…</p>}
         {ruleError && <p role="alert">自訂規則尚未載入；目前只使用內建規則測試。培訓功能需先確認資料庫版本與權限。</p>}
-        {!rulesLoading && !ruleError && <p>已載入自訂規則：{rules.length} 筆</p>}
+        {!rulesLoading && !ruleError && <p>目前已啟用自訂說法：{rules.length} 筆。停用中的說法不參與判斷；內建說法仍可使用。</p>}
         <label htmlFor="nlp-text">輸入工作用語</label>
         <textarea
           id="nlp-text"
@@ -109,7 +112,7 @@ export function NlpTestPage() {
           const turn = continueSemanticDraft(draft, followup, new Date(), rules)
           setDraft(turn.draft); setDraftNotice(turn.message); setFollowup('')
         }} style={{ minHeight: 48 }}>測試下一輪</button>
-        <p>已擷取：{Object.entries(draft.action.slots).map(([key, value]) => `${SLOT_LABELS[key] ?? '資料'}：${value}`).join('、') || '尚無'}</p>
+        <p>已擷取：{Object.entries(draft.action.slots).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => `${SLOT_LABELS[key] ?? '資料'}：${value}`).join('、') || '尚無'}</p>
         <p>仍需確認：{draft.action.missing.map(key => SLOT_LABELS[key] ?? key).join('、') || '待後端驗證'}</p>
       </section>}
       {draftNotice && <p role="status">{draftNotice}</p>}
@@ -122,7 +125,9 @@ export function NlpTestPage() {
             <div key={index} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
               <strong>{intentLabel(action.intent)}</strong>
               <p>聽到的關鍵字：{action.matchedRules.join('、') || '無'}</p>
-              {Object.entries(action.slots).map(([key, value]) => <p key={key}>{SLOT_LABELS[key] ?? key}：{value}</p>)}
+              {Object.entries(action.slots).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => <p key={key}>{SLOT_LABELS[key] ?? key}：{value}</p>)}
+              {action.intent.startsWith('attendance.') && !action.slots.date && !action.slots.time &&
+                <p className="muted">這句話沒有提供日期或時間；測試不會猜測或建立打卡紀錄。</p>}
               <CasePreview hint={action.slots.siteHint} sites={sites} loading={sitesLoading} error={Boolean(sitesError)} />
               {action.missing.length > 0 && <p>尚需確認：{action.missing.map(key => SLOT_LABELS[key] ?? key).join('、')}</p>}
               {action.ambiguities.map((value, n) => <p key={n} role="alert">{value}</p>)}
