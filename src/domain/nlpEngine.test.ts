@@ -47,6 +47,18 @@ describe('工程管家第一階段語意判斷', () => {
     ]).actions).toHaveLength(1)
   })
 
+  it('自訂代墊說法比一般購買詞更明確，仍不執行寫入', () => {
+    const rules = [
+      { kind: 'synonym' as const, intentId: 'expense.advance' as const,
+        term: '我先出錢', priority: 0, enabled: true },
+    ]
+    const result = understandWorkText('我先出錢買水管', now, rules)
+    expect(result.status).toBe('needs_clarification')
+    expect(result.actions).toHaveLength(1)
+    expect(result.actions[0]).toMatchObject({ intent: 'expense.advance', execution: 'none' })
+    expect(result.actions[0].missing).toEqual(expect.arrayContaining(['amount', 'date', 'siteId']))
+  })
+
   it('基本工作語句只辨識已定義意圖，仍保留欄位確認', () => {
     const examples = [
       ['上工', 'attendance.clock_in'],
