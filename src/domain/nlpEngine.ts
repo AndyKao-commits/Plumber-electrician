@@ -180,7 +180,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
   return winners.map(({ rule, hits, score }) => {
     const slots: SemanticAction['slots'] = {}
     const missing: string[] = []
-    const ambiguities: string[] = ambiguousIntent ? ['多個意圖同分，請選擇操作'] : []
+    const ambiguities: string[] = ambiguousIntent ? ['多種操作同分，請選擇'] : []
     if (rule.id === 'expense.advance' || rule.id === 'expense.create' || rule.id === 'receipt.create') {
       const money = extractAmount(text)
       if (money.amount !== undefined) slots.amount = money.amount
