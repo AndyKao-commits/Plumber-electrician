@@ -29,8 +29,12 @@ function CasePreview({ hint, sites, loading, error }: {
   if (result.status === 'no_match') return <p>找不到符合權限的案件，請補充案件資訊。</p>
   if (result.status === 'missing') return null
   return <div className="stack">
-    <strong>{result.status === 'ambiguous' ? '多筆候選案件，請選擇' : '找到一筆候選案件，正式操作仍需後端驗證'}</strong>
-    {result.candidates.map(site => <Link key={site.id} to={`/sites/${site.id}`}>{site.name}</Link>)}
+    <strong>{result.status === 'ambiguous'
+      ? '找到多筆候選案件；此頁無法選定，正式操作前需由使用者確認'
+      : '找到一筆候選案件；正式操作前仍需確認並由後端驗證'}</strong>
+    <ul>
+      {result.candidates.map(site => <li key={site.id}>{site.name}</li>)}
+    </ul>
   </div>
 }
 
