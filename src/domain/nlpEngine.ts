@@ -214,13 +214,29 @@ function hasExplicitTime(text: string): boolean {
   return /(?:上午|早上|下午|晚上|中午|凌晨)\s*(?:\d{1,2}|[一二兩三四五六七八九十]{1,3})點|\d{1,2}:\d{2}/.test(text)
 }
 
+function distinctHits(text: string, rule: Rule): string[] {
+  const matches = rule.terms.filter(term =>
+    rule.exact || (rule.id === 'attendance.clock_out' && term === '做完了')
+      ? text === term : text.includes(term))
+  const occupied: Array<[number, number]> = []
+  return [...matches].sort((a, b) => b.length - a.length).filter(term => {
+    const start = text.indexOf(term)
+    const end = start + term.length
+    if (occupied.some(([from, to]) => start < to && from < end)) return false
+    occupied.push([start, end])
+    return true
+  })
+}
+
 function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
   if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|收班|開工|上工|打卡|記帳|收款|收到錢|客人付款|客人付錢|客戶付款|代墊|先墊|先付|墊錢|買|花了|待辦|查工程|查工地|查案件|查報價)/.test(text)) return []
   // 明確的待辦開頭表示後續文字是事項內容，不把內文「買」當作支出。
-  const taskDirective = /^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項|新增工作事項|幫我記一件事|加到待辦|列入待辦|建立待辦|記個待辦|幫我記待辦|待辦加一筆|幫我加待辦|幫我記一下待辦|待辦記一下|記一個工作事項)/.test(text)
+  const taskPrefix = RULES.find(rule => rule.id === 'todo.create')?.terms.reduce<string | undefined>(
+    (best, term) => text.startsWith(term) && (!best || term.length > best.length) ? term : best, undefined)
+  const taskDirective = Boolean(taskPrefix)
   const scored = rules.filter(rule => !taskDirective || rule.id === 'todo.create').map(rule => {
-    const hits = rule.terms.filter(term => rule.exact || term === '做完了' ? text === term : text.includes(term))
+    const hits = distinctHits(text, rule)
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
   }).filter(candidate => candidate.score > 0)
   if (!scored.length) return []
@@ -279,7 +295,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
     }
     if (rule.id === 'todo.create') {
-      const task = text.replace(/^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項|新增工作事項|幫我記一件事|加到待辦|列入待辦|建立待辦|記個待辦|幫我記待辦|待辦加一筆|幫我加待辦|幫我記一下待辦|待辦記一下|記一個工作事項)\s*(?:[:：]\s*)?/, '').trim()
+      const task = taskPrefix ? text.slice(taskPrefix.length).replace(/^\s*[:：]?\s*/, '').trim() : ''
       if (task && task !== text) slots.task = task
       else missing.push('task')
     }
