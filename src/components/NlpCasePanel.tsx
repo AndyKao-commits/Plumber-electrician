@@ -106,11 +106,16 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
   }
 
   return <section className="panel stack">
-    <h2>語句標註與回歸測試</h2>
-    <p className="muted">只輸入已移除姓名、電話、地址等個資的範例。參考時間會固定保存，讓「今天」等語句之後仍可重測。</p>
-    <label htmlFor="nlp-case-text">去識別語句</label>
+    <h2>第 2 步：用例句確認判斷</h2>
+    <p>輸入一句話，選你希望判成的操作，再按「新增待確認例句」。列表出現後，核對內容並按「確認標註」。</p>
+    <p className="muted">只用已移除姓名、電話、地址等個資的例句。參考時間會固定保存，讓「今天」之後仍能重測。</p>
+    <button type="button" onClick={() => {
+      setText('準備打烊'); setIntent('attendance.clock_out'); setStatus('recognized')
+      setAmount(''); setDate(''); setTime(''); setSite(''); setItem(''); setTask('')
+    }}>填入教學例句（不會自動保存）</button>
+    <label htmlFor="nlp-case-text">師傅說的話（請先移除個資）</label>
     <textarea id="nlp-case-text" rows={3} maxLength={500} value={text} onChange={e => setText(e.target.value)} style={{ width: '100%' }} />
-    <label htmlFor="nlp-case-intent">預期操作</label>
+    <label htmlFor="nlp-case-intent">這句話應該判成什麼？</label>
     <select id="nlp-case-intent" value={intent} onChange={e => {
       const value = e.target.value as IntentId | ''
       setIntent(value); setStatus(value ? 'recognized' : 'unknown')
@@ -122,15 +127,18 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
       <option value="unknown">未知</option><option value="recognized">已辨識</option>
       <option value="needs_clarification">需要補充</option>
     </select>
-    <p className="muted">預期擷取欄位（可留空）</p>
+    <details>
+      <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>進階：這句話還有金額、日期或案件嗎？</summary>
+      <p className="muted">沒有就全部留空；只有句子明確提到的資料才填。</p>
     <label htmlFor="nlp-case-amount">金額</label><input id="nlp-case-amount" inputMode="numeric" value={amount} onChange={e => setAmount(e.target.value)} />
     <label htmlFor="nlp-case-date">日期 YYYY-MM-DD</label><input id="nlp-case-date" value={date} onChange={e => setDate(e.target.value)} />
     <label htmlFor="nlp-case-time">時間 HH:mm</label><input id="nlp-case-time" value={time} onChange={e => setTime(e.target.value)} />
     <label htmlFor="nlp-case-site">案件線索</label><input id="nlp-case-site" value={site} onChange={e => setSite(e.target.value)} />
     <label htmlFor="nlp-case-item">品項</label><input id="nlp-case-item" value={item} onChange={e => setItem(e.target.value)} />
     <label htmlFor="nlp-case-task">待辦內容</label><input id="nlp-case-task" value={task} onChange={e => setTask(e.target.value)} />
+    </details>
     <label><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /> 我已移除個資，並確認可保存這筆標註</label>
-    <button type="button" disabled={busy || !supabase} onClick={() => void save()} style={{ minHeight: 48 }}>新增待確認標註</button>
+    <button type="button" disabled={busy || !supabase} onClick={() => void save()} style={{ minHeight: 48 }}>新增待確認例句</button>
     {message && <p role="status">{message}</p>}
     {!loaded && <p>載入標註中…</p>}
     {loaded && cases.length === 0 && <p>尚無標註語句。</p>}
