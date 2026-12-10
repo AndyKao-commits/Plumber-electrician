@@ -7,6 +7,7 @@ import { evaluateTrainingCases, type TrainingCase } from '@/domain/nlpEvaluation
 import type { ManagedSemanticRule, SemanticStatus } from '@/domain/nlpEngine'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
+import { isPreviewReadOnly } from '@/lib/supabaseConfig'
 
 const INTENTS: IntentId[] = [
   'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
@@ -119,9 +120,10 @@ export function NlpTrainingPage() {
   if (userLoading) return <section className="panel stack"><p>載入帳號中…</p></section>
   if (!manager) return <section className="panel stack" role="alert"><h1>權限不足</h1><Link to="/more">返回更多</Link></section>
   return (
-    <div className="stack fade-up nlp-management">
+    <fieldset className="stack fade-up nlp-management" disabled={isPreviewReadOnly()} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <section className="panel stack">
         <h1>語意培訓中心</h1>
+        {isPreviewReadOnly() && <p role="status">預覽站連接正式資料庫，僅供讀取；規則、標註及未知語句的修改已停用。</p>}
         <p className="muted">規則由管理者確認後啟用；此處不能授予新的業務操作權限。</p>
         <Link to="/nlp-test">前往語意測試</Link>
         {message && <p role="status">{message}</p>}
@@ -229,6 +231,6 @@ export function NlpTrainingPage() {
         <p>詞彙：{rows.filter(r => r.kind === 'synonym').length}　語句範例：{rows.filter(r => r.kind === 'example').length}　啟用規則：{rows.filter(r => r.enabled).length}　待處理未知語句：{unknown.filter(r => r.status === 'pending').length}</p>
         <p className="muted">標註樣本的回歸結果見上方；此處清單最多載入規則 100 筆、未知語句 30 筆，不能視為全量統計或實際使用正確率。</p>
       </section>
-    </div>
+    </fieldset>
   )
 }
