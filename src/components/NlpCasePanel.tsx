@@ -109,6 +109,7 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
     <h2>第 2 步：用例句確認判斷</h2>
     <p>輸入一句話，選你希望判成的操作，再按「新增待確認例句」。列表出現後，核對內容並按「確認標註」。</p>
     <p className="muted">只用已移除姓名、電話、地址等個資的例句。參考時間會固定保存，讓「今天」之後仍能重測。</p>
+    <p className="muted">預置的新說法尚未啟用，因此它的例句目前可能顯示「不相符」。核對並確認例句後，按第 3 步的「檢查並啟用」才會用新說法重新檢查。</p>
     <button type="button" onClick={() => {
       setText('準備打烊'); setIntent('attendance.clock_out'); setStatus('recognized')
       setAmount(''); setDate(''); setTime(''); setSite(''); setItem(''); setTask(''); setConsent(false)
