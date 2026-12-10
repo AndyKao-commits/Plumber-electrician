@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
-import type { IntentId } from '@/domain/nlpEngine'
+import { listBuiltInTerms, type IntentId } from '@/domain/nlpEngine'
 import { NlpCasePanel } from '@/components/NlpCasePanel'
 import { evaluateTrainingCases, type TrainingCase } from '@/domain/nlpEvaluation'
 import type { ManagedSemanticRule, SemanticStatus } from '@/domain/nlpEngine'
@@ -36,6 +36,7 @@ export function NlpTrainingPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const manager = isBossLike(user)
+  const builtIn = listBuiltInTerms()
 
   const load = useCallback(async () => {
     if (!user || !manager) return
@@ -129,6 +130,14 @@ export function NlpTrainingPage() {
         {message && <p role="status">{message}</p>}
         {loading && <p>載入中…</p>}
         {!supabase && <p role="alert">目前沒有資料庫連線，規則管理暫停。</p>}
+      </section>
+      <section className="panel stack">
+        <h2>內建基礎語句</h2>
+        <p className="muted">目前支援 {builtIn.length} 種意圖、{builtIn.reduce((n, rule) => n + rule.terms.length, 0)} 個內建說法，可直接參與測試；下方自訂規則另行管理。</p>
+        <details>
+          <summary>查看內建說法</summary>
+          {builtIn.map(rule => <p key={rule.intent}><strong>{rule.intent}</strong>：{rule.terms.join('、')}</p>)}
+        </details>
       </section>
       <section className="panel stack">
         <h2>新增詞彙／句型</h2>
