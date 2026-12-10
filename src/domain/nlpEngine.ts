@@ -249,6 +249,9 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
   }).filter(candidate => candidate.score > 0)
   if (!scored.length) return []
+  // 未來計畫與請人購買不是已發生的打卡或帳務紀錄。
+  if (!taskDirective && scored.some(({ rule }) => WRITE_INTENTS.has(rule.id)) &&
+    (/^(?:明天|後天)/.test(text) || /^(?:請|請幫我|幫我)(?:去)?買/.test(text))) return []
   // 報價和工程資料的修改尚未開放語意操作，不將其錯認為查詢。
   if (!taskDirective && /^(?:我要|幫我)?(?:新增|修改|更新|刪除|作廢|取消|建立|製作).{0,12}(?:報價單|估價單|工程進度|案件資料)/.test(text)) return []
   // 詢問與查閱不等於新增或打卡；未提供對應查詢功能時保持未知。
