@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { evaluateTrainingCases, type TrainingCase } from '@/domain/nlpEvaluation'
 import type { IntentId, ManagedSemanticRule, SemanticStatus } from '@/domain/nlpEngine'
 import { supabase } from '@/lib/supabase'
+import { intentLabel, statusLabel } from '@/domain/nlpLabels'
 
 const INTENTS: IntentId[] = [
   'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
@@ -109,12 +110,12 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
     <p className="muted">只輸入已移除姓名、電話、地址等個資的範例。參考時間會固定保存，讓「今天」等語句之後仍可重測。</p>
     <label htmlFor="nlp-case-text">去識別語句</label>
     <textarea id="nlp-case-text" rows={3} maxLength={500} value={text} onChange={e => setText(e.target.value)} style={{ width: '100%' }} />
-    <label htmlFor="nlp-case-intent">預期意圖</label>
+    <label htmlFor="nlp-case-intent">預期操作</label>
     <select id="nlp-case-intent" value={intent} onChange={e => {
       const value = e.target.value as IntentId | ''
       setIntent(value); setStatus(value ? 'recognized' : 'unknown')
     }} style={{ minHeight: 48 }}>
-      <option value="">未知，沒有意圖</option>{INTENTS.map(id => <option key={id} value={id}>{id}</option>)}
+      <option value="">未知，沒有意圖</option>{INTENTS.map(id => <option key={id} value={id}>{intentLabel(id)}</option>)}
     </select>
     <label htmlFor="nlp-case-status">預期狀態</label>
     <select id="nlp-case-status" value={status} onChange={e => setStatus(e.target.value as SemanticStatus)} style={{ minHeight: 48 }}>
@@ -141,8 +142,8 @@ export function NlpCasePanel({ organizationId, userId, rules }: {
       const verdict = evaluation.verdicts.find(v => v.id === row.id)
       return <div key={row.id} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
         <strong>{row.redacted_text}</strong>
-        <span>預期：{row.expected_intent ?? '未知'} · {row.expected_status} · {row.verified ? '已確認標註' : '待人工確認'}</span>
-        <span>回歸：{verdict?.passed ? '相符' : '不相符'}{verdict?.differences.length ? '（' + verdict.differences.join('、') + '）' : ''}</span>
+        <span>預期：{intentLabel(row.expected_intent)} · {statusLabel(row.expected_status)} · {row.verified ? '已確認標註' : '待人工確認'}</span>
+        <span>回歸：{verdict?.passed ? '相符' : '不相符'}{verdict?.differences.length ? '（' + verdict.differences.map(key => ({ amount: '金額', date: '日期', time: '時間', siteHint: '案件線索', item: '品項', task: '待辦內容', intent: '操作', status: '狀態' } as Record<string, string>)[key] ?? key).join('、') + '）' : ''}</span>
         <div className="row">
           {!row.verified && <button type="button" disabled={busy} onClick={() => {
             if (window.confirm('確認此語句及預期欄位的標註正確？')) void change(row.id, { verified: true, verified_by: userId }, '標註已確認。')
