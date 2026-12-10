@@ -64,6 +64,10 @@ const RULES: readonly Rule[] = [
   { id: 'site.query', terms: ['查工程', '查工地', '看工地', '查案件', '查詢案件', '工程進度', '案件進度', '施工資訊'], weight: 4 },
   { id: 'quote.query', terms: ['查報價', '查詢報價', '看報價', '報價單', '報價資料'], weight: 4 },
 ]
+/** Display-only inventory; managed rules remain separate in Supabase. */
+export function listBuiltInTerms(): ReadonlyArray<{ intent: IntentId; terms: readonly string[] }> {
+  return RULES.map(rule => ({ intent: rule.id, terms: [...rule.terms] }))
+}
 const MAX_LENGTH = 500
 const MONEY = /(?:nt\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(?:元|塊|塊錢)/i
 const CHINESE_DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
