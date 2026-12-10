@@ -50,7 +50,9 @@ function compileRules(managed: readonly ManagedSemanticRule[]): Rule[] {
       !Number.isInteger(row.priority) || Math.abs(row.priority) > 100) return []
     const term = normalizeWorkText(row.term)
     if (term.length < 2 || term.length > 80) return []
-    return [{ id: row.intentId, terms: [term], weight: 4 + row.priority / 100, exact: row.kind === 'example' }]
+    return [{ id: row.intentId, terms: [term],
+      weight: (RULES.find(rule => rule.id === row.intentId)?.weight ?? 4) + row.priority / 100,
+      exact: row.kind === 'example' }]
   })
 }
 const RULES: readonly Rule[] = [
