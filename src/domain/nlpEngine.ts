@@ -226,7 +226,15 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
     return position >= 0 && negation.test(text.slice(Math.max(0, position - 12), position))
   }))) return []
   scored.sort((a, b) => b.score - a.score)
-  const top = scored.filter(candidate => candidate.score === scored[0].score)
+  const best = scored[0]
+  const top = scored.filter(candidate => {
+    if (candidate.score === best.score) return true
+    const isAdvanceAndExpense = [best.rule.id, candidate.rule.id].includes('expense.advance') &&
+      [best.rule.id, candidate.rule.id].includes('expense.create')
+    return best.score - candidate.score <= 1 &&
+      WRITE_INTENTS.has(best.rule.id) && WRITE_INTENTS.has(candidate.rule.id) &&
+      best.rule.id !== candidate.rule.id && !isAdvanceAndExpense
+  })
   const winners = top.filter((candidate, index) =>
     top.findIndex(other => other.rule.id === candidate.rule.id) === index)
   const differentIntents = new Set(winners.map(candidate => candidate.rule.id))
