@@ -186,7 +186,7 @@ describe('工程管家第一階段語意判斷', () => {
     const rows = listBuiltInTerms().flatMap(rule => rule.terms.map(term => ({
       term, intent: rule.intent,
     })))
-    const keys = rows.map(row => normalizeWorkText(row.term).replace(/\\s+/g, ''))
+    const keys = rows.map(row => normalizeWorkText(row.term).replace(/\s+/g, ''))
     expect(new Set(keys).size).toBe(rows.length)
     expect(rows.length).toBeGreaterThanOrEqual(290)
     for (const { term, intent } of rows) {
