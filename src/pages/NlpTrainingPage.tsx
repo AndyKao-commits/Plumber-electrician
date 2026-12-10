@@ -144,7 +144,7 @@ export function NlpTrainingPage() {
         <h2>新增詞彙／句型</h2>
         <label htmlFor="nlp-kind">類別</label>
         <select id="nlp-kind" value={kind} onChange={e => setKind(e.target.value as Kind)} style={{ minHeight: 48 }}>
-          <option value="synonym">同義詞</option><option value="intent">意圖詞</option><option value="example">完整語句範例</option>
+          <option value="synonym">同義詞</option><option value="intent">操作詞</option><option value="example">完整語句範例</option>
         </select>
         <label htmlFor="nlp-intent">這句話要做什麼？</label>
         <select id="nlp-intent" value={intent} onChange={e => setIntent(e.target.value as IntentId)} style={{ minHeight: 48 }}>
