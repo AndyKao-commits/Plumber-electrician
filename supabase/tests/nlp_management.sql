@@ -6,7 +6,7 @@ insert into public.profiles(id,organization_id,name,role,access_template,account
 ('b2920000-0000-4000-8000-000000000001','a2920000-0000-4000-8000-000000000001','CI manager','boss','owner','active'),
 ('b2920000-0000-4000-8000-000000000002','a2920000-0000-4000-8000-000000000001','CI staff','employee','member','active'),
 ('b2920000-0000-4000-8000-000000000003','a2920000-0000-4000-8000-000000000002','CI other manager','boss','owner','active');
-do $ begin
+do $$ begin
   if has_table_privilege('authenticated', 'public.nlp_rules', 'TRUNCATE')
     or has_table_privilege('authenticated', 'public.nlp_rule_versions', 'INSERT')
     or has_table_privilege('authenticated', 'public.nlp_rule_versions', 'TRUNCATE')
@@ -15,7 +15,7 @@ do $ begin
     or has_table_privilege('anon', 'public.nlp_rules', 'SELECT') then
     raise exception 'NLP table grants exceed approved scope';
   end if;
-end $;
+end $$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b2920000-0000-4000-8000-000000000001',true);
 insert into public.nlp_rules (id,organization_id,rule_key,kind,intent_id,payload,created_by,updated_by)
