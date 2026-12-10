@@ -77,10 +77,10 @@ export function NlpTestPage() {
   return (
     <div className="stack fade-up nlp-management">
       <section className="panel stack">
-        <h1>語意測試</h1>
-        <p className="muted">只在目前頁面判斷文字，不會保存語句或變更工程資料。</p>
-        <Link to="/nlp-training">管理規則與版本</Link>
-        <p className="muted">先選一句示範，看看系統判斷成哪種操作與哪些資料還需要確認。</p>
+        <h1>試一句工作用語</h1>
+        <p>按下方示範，畫面會告訴你「想做什麼」和「還缺什麼」。例如按「下班打卡」，可看到系統如何判斷「收工」。</p>
+        <p className="muted">這裡只練習判斷，不保存語句，也不會真的打卡、記帳或修改工程資料。</p>
+        <Link to="/nlp-training">我要教系統新的說法</Link>
         <div className="row" style={{ flexWrap: 'wrap' }}>
           {EXAMPLES.map(example => <button key={example.label} type="button" disabled={rulesLoading} style={{ minHeight: 44 }} onClick={() => runTest(example.text)}>試試：{example.label}</button>)}
         </div>
@@ -114,20 +114,24 @@ export function NlpTestPage() {
       {draftNotice && <p role="status">{draftNotice}</p>}
       {result && (
         <section className="panel stack" aria-live="polite">
-          <h2>判斷結果</h2>
-          <p>{statusLabel(result.status)}</p>
+          <h2>系統聽懂了嗎？</h2>
+          <p><strong>{statusLabel(result.status)}</strong></p>
           {result.reason && <p>{result.reason}</p>}
           {result.actions.map((action, index) => (
             <div key={index} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
               <strong>{intentLabel(action.intent)}</strong>
-              <p>命中詞：{action.matchedRules.join('、')} · 規則分數：{action.score}（不是正確機率）</p>
+              <p>聽到的關鍵字：{action.matchedRules.join('、') || '無'}</p>
               {Object.entries(action.slots).map(([key, value]) => <p key={key}>{SLOT_LABELS[key] ?? key}：{value}</p>)}
               <CasePreview hint={action.slots.siteHint} sites={sites} loading={sitesLoading} error={Boolean(sitesError)} />
               {action.missing.length > 0 && <p>尚需確認：{action.missing.map(key => SLOT_LABELS[key] ?? key).join('、')}</p>}
               {action.ambiguities.map((value, n) => <p key={n} role="alert">{value}</p>)}
-              <p className="muted">判斷用途：{intentLabel(action.intent)}；此頁不會執行操作。</p>
+              <p className="muted">這只是判斷示範，沒有執行「{intentLabel(action.intent)}」。</p>
             </div>
           ))}
+          <details>
+            <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>查看判斷細節</summary>
+            {result.actions.map((action, index) => <p key={index}>{intentLabel(action.intent)}：規則分數 {action.score}（只用於排序，不是正確機率）</p>)}
+          </details>
         </section>
       )}
     </div>
