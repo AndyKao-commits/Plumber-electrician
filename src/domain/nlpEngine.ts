@@ -200,6 +200,12 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
     return { rule, hits, score: hits.length ? rule.weight + hits.length : 0 }
   }).filter(candidate => candidate.score > 0)
   if (!scored.length) return []
+  // 新增詞彙也須受否定保護；不把「不要結束工作」解讀為下班。
+  const negation = /(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}$/
+  if (scored.some(({ hits }) => hits.some(term => {
+    const position = text.indexOf(term)
+    return position >= 0 && negation.test(text.slice(Math.max(0, position - 12), position))
+  }))) return []
   scored.sort((a, b) => b.score - a.score)
   const top = scored.filter(candidate => candidate.score === scored[0].score)
   const winners = top.filter((candidate, index) =>
@@ -235,7 +241,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
     }
     if (rule.id === 'todo.create') {
-      const task = text.replace(/^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項)\s*(?:[:：]\s*)?/, '').trim()
+      const task = text.replace(/^(?:新增待辦|加入待辦|記得要|提醒我|待辦事項|新增工作事項|幫我記一件事|加到待辦|列入待辦|建立待辦|記個待辦)\s*(?:[:：]\s*)?/, '').trim()
       if (task && task !== text) slots.task = task
       else missing.push('task')
     }
