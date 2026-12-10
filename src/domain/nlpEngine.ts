@@ -120,7 +120,7 @@ function validCalendarDate(year: number, month: number, day: number): string | u
 
 export function extractDate(text: string, now: Date): string | undefined {
   const relative = text.match(/前天|昨天|今天|明天|後天/g) ?? []
-  const absolute = [...text.matchAll(/(?:西元)?(20\d{2}|19\d{2})[\/.-年](\d{1,2})[\/.-月](\d{1,2})日?|民國(\d{2,3})年(\d{1,2})月(\d{1,2})日?/g)]
+  const absolute = [...text.matchAll(/(?:西元)?(20\d{2}|19\d{2})[\/.年-](\d{1,2})[\/.月-](\d{1,2})日?|民國(\d{2,3})年(\d{1,2})月(\d{1,2})日?/g)]
   if (relative.length + absolute.length !== 1) return undefined
   if (relative.length) {
     const offsets: Record<string, number> = { 前天: -2, 昨天: -1, 今天: 0, 明天: 1, 後天: 2 }
@@ -138,7 +138,7 @@ export function extractTime(text: string): string | undefined {
   if (clock.length) return String(Number(clock[0][1])).padStart(2, '0') + ':' + clock[0][2]
   const [, period, rawHour, minuteText] = verbal[0]
   const hour = /^\d/.test(rawHour) ? Number(rawHour) : parseChineseInteger(rawHour)
-  if (hour === undefined || hour < 1 || hour > 12) return undefined
+  if (hour === undefined || hour < 1 || hour > 12 || (period === '晚上' && hour === 12)) return undefined
   let adjusted = hour
   if (period === '下午' || period === '晚上') adjusted = hour === 12 ? 12 : hour + 12
   if (period === '上午' || period === '早上' || period === '凌晨') adjusted = hour === 12 ? 0 : hour
