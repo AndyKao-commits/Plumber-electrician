@@ -35,13 +35,14 @@ function createLocalSite(input: {
   return site
 }
 
-export function useSites() {
+export function useSites(options: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient()
   const formal = isFormalMode()
   const { user } = useUser()
 
   const listQuery = useQuery({
     queryKey: siteKeys.list(),
+    enabled: options.enabled ?? true,
     queryFn: async () => {
       try {
         return formal
