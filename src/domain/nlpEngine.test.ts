@@ -140,6 +140,9 @@ describe('工程管家第一階段語意判斷', () => {
       expect(result.actions.every(action => action.execution === 'none')).toBe(true)
     }
     expect(understandWorkText('幫我記待辦：買管件', now).actions[0].slots.task).toBe('買管件')
+    expect(understandWorkText('提醒我查報價', now).actions[0]).toMatchObject({
+      intent: 'todo.create', slots: { task: '查報價' }, execution: 'none',
+    })
     expect(understandWorkText('今天材料錢我先出800元', now).actions[0].missing).toContain('siteId')
   })
 
