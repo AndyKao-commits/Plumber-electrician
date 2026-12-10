@@ -60,14 +60,18 @@ export function NlpTrainingPage() {
 
   useEffect(() => { void load() }, [load])
 
-  async function mutate(task: () => Promise<{ error: { message: string } | null }>) {
+  async function mutate(task: () => Promise<{ error: { message: string } | null }>): Promise<boolean> {
     setBusy(true)
     try {
       const result = await task()
-      if (result.error) setMessage('操作失敗，請檢查權限或規則內容。')
-      else { await load(); setMessage('已更新規則資料。測試確認後才啟用規則。') }
-    } catch { setMessage('網路中斷，操作未完成。') }
-    finally { setBusy(false) }
+      if (result.error) { setMessage('操作失敗，請檢查權限或規則內容。'); return false }
+      await load()
+      setMessage('已更新規則資料。測試確認後才啟用規則。')
+      return true
+    } catch {
+      setMessage('連線中斷，無法確認結果。請重新整理清單後再試。')
+      return false
+    } finally { setBusy(false) }
   }
 
   async function create() {
@@ -75,7 +79,7 @@ export function NlpTrainingPage() {
     if (!user || !supabase || value.length < 2 || value.length > 80) {
       setMessage('詞彙或語句請輸入 2 至 80 字。'); return
     }
-    await mutate(async () => {
+    const saved = await mutate(async () => {
       const result = await supabase!.from('nlp_rules').insert({
         organization_id: user.organizationId,
         rule_key: 'custom.' + crypto.randomUUID(),
@@ -84,7 +88,7 @@ export function NlpTrainingPage() {
       })
       return { error: result.error }
     })
-    setTerm('')
+    if (saved) setTerm('')
   }
 
   async function toggleRule(row: Row) {
