@@ -219,7 +219,7 @@ export function NlpTrainingPage() {
         </select>
         {!loading && unknown.length === 0 && <p>目前沒有經授權收集的未知語句。</p>}
         {unknown.map(item => <div key={item.id} className="stack">
-          <p>{item.redacted_text} · {item.status}</p>
+          <p>{item.redacted_text} · {item.status === 'pending' ? '待分類' : item.status === 'classified' ? '已分類' : '已捨棄'}</p>
           {item.status === 'pending' && <button type="button" disabled={busy} onClick={() => {
             if (supabase && window.confirm('確認將這筆去識別語句標註為「' + intentLabel(unknownIntent) + '」？此動作不會自動啟用規則。')) void mutate(async () => {
               const result = await supabase!.from('nlp_unknown_phrases').update({
