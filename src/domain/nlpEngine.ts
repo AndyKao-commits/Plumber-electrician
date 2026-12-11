@@ -168,6 +168,24 @@ export function extractAmount(text: string): { amount?: number; ambiguous: boole
   return { amount, ambiguous: false }
 }
 
+// 只在購買句中擷取「品項 + 明示價格」。省略元時仍須有明確的價格位置。
+const PURCHASE_DETAIL = /(?:購買|買)(?:了)?\s*([\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9/.-]{0,29}?)\s*(?:花了?|花費|用了?|付了?|總共|共)?\s*(?:NT\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(?:元|塊錢?|)?(?=$|[\s,，。!！?？又和]|我先|自己先|先墊|代墊)/giu
+
+function extractPurchaseDetails(text: string): { item?: string; amount?: number; ambiguous: boolean } {
+  const matches = [...text.matchAll(PURCHASE_DETAIL)]
+  if (matches.length !== 1) return { ambiguous: matches.length > 1 }
+  const match = matches[0]
+  const item = match[1]?.trim()
+  const raw = match[2]
+  if (!item || !raw) return { ambiguous: false }
+  // 同句後面另有數字或中文數字時，不擅自把第一筆當總價。
+  const after = text.slice((match.index ?? 0) + match[0].length)
+  if (/[0-9零〇一二兩三四五六七八九十百千萬]/.test(after)) return { item, ambiguous: true }
+  if (/^[0-9]$/.test(raw) && !/(?:元|塊)/.test(match[0])) return { item, ambiguous: true }
+  const money = extractAmount(raw + (match[3] ?? '') + '元')
+  return { item, amount: money.amount, ambiguous: money.ambiguous }
+}
+
 function taipeiDate(now: Date, offset = 0): string {
   const shifted = new Date(now.getTime() + offset * 86400000)
   return new Intl.DateTimeFormat('en-CA', {
@@ -284,10 +302,14 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
     const missing: string[] = []
     const ambiguities: string[] = ambiguousIntent ? ['多種操作相近，請選擇'] : []
     if (rule.id === 'expense.advance' || rule.id === 'expense.create' || rule.id === 'receipt.create') {
+      const purchase = rule.id === 'receipt.create'
+        ? { item: undefined, amount: undefined, ambiguous: false }
+        : extractPurchaseDetails(text)
       const money = extractAmount(text)
-      if (money.amount !== undefined) slots.amount = money.amount
+      const amount = money.amount ?? purchase.amount
+      if (amount !== undefined && !purchase.ambiguous) slots.amount = amount
       else missing.push('amount')
-      if (money.ambiguous) ambiguities.push('金額有多個或格式不明')
+      if (money.ambiguous || purchase.ambiguous) ambiguities.push('金額有多個或格式不明')
       slots.date = extractDate(text, now)
       slots.time = extractTime(text)
       if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
@@ -297,8 +319,7 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       // siteHint 只是文字，不能視為已授權的案件 ID。
       missing.push('siteId')
       if (rule.id !== 'receipt.create') {
-        const item = text.match(/(?:買|購買)\s*([^,，。 ]{1,30}?)(?:花了|花費|花(?=[0-9零〇一二兩三四五六七八九十百千萬])|[0-9零〇一二兩三四五六七八九十百千萬])/u)
-        if (item?.[1]) slots.item = item[1]
+        if (purchase.item) slots.item = purchase.item
         else missing.push('item')
       }
     }
