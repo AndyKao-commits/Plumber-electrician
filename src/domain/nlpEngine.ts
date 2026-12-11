@@ -169,7 +169,7 @@ export function extractAmount(text: string): { amount?: number; ambiguous: boole
 }
 
 // 只在購買句中擷取「品項 + 明示價格」。省略元時仍須有明確的價格位置。
-const PURCHASE_DETAIL = /(?:購買|買)(?:了)?\s*([\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9/.-]{0,29}?)\s*(?:花了?|花費|用了?|付了?|總共|共)?\s*(?:NT\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(?:元|塊錢?|)?(?=$|[\s,，。!！?？又和]|我先|自己先|先墊|代墊)/giu
+const PURCHASE_DETAIL = /(?:購買|買)(?:了)?\s*([\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9/.-]{0,29}?)\s*(?:花了?|花費|用了?|付了?|總共|共)?\s*(?:NT\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(元|塊錢?)?(?=$|[\s,，。!！?？又和]|我先|自己先|先墊|代墊)/giu
 
 function extractPurchaseDetails(text: string): { item?: string; amount?: number; ambiguous: boolean } {
   const matches = [...text.matchAll(PURCHASE_DETAIL)]
@@ -181,7 +181,7 @@ function extractPurchaseDetails(text: string): { item?: string; amount?: number;
   // 同句後面另有數字或中文數字時，不擅自把第一筆當總價。
   const after = text.slice((match.index ?? 0) + match[0].length)
   if (/[0-9零〇一二兩三四五六七八九十百千萬]/.test(after)) return { item, ambiguous: true }
-  if (/^[0-9]$/.test(raw) && !/(?:元|塊)/.test(match[0])) return { item, ambiguous: true }
+  if (/^[0-9]$/.test(raw) && !match[4]) return { item, ambiguous: true }
   const money = extractAmount(raw + (match[3] ?? '') + '元')
   return { item, amount: money.amount, ambiguous: money.ambiguous }
 }
