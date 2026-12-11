@@ -231,6 +231,34 @@ describe('工程管家第一階段語意判斷', () => {
     expect(advance.actions.map(action => action.intent)).toEqual(['expense.advance'])
   })
 
+  it('購買口語句擷取品項與省略元的價格，仍等待案件確認', () => {
+    const examples = [
+      ['今天買了水管花了800', '水管', 800, 'expense.create'],
+      ['今天買電線 350', '電線', 350, 'expense.create'],
+      ['昨天買三通 120', '三通', 120, 'expense.create'],
+      ['今天錦州街買水管八百，我先墊', '水管', 800, 'expense.advance'],
+      ['買電線350我先墊', '電線', 350, 'expense.advance'],
+    ] as const
+    for (const [phrase, item, amount, intent] of examples) {
+      const result = understandWorkText(phrase, now)
+      expect(result.actions[0], phrase).toMatchObject({
+        intent, execution: 'none', slots: { item, amount },
+      })
+      expect(result.actions[0].missing, phrase).toContain('siteId')
+    }
+    expect(understandWorkText('今天買了水管花了800', now).actions[0].slots.date).toBe('2026-12-10')
+  })
+
+  it('數量、多個價格及無法確認的價格不自行猜測', () => {
+    for (const phrase of ['買水管2支', '買元件2', '買電線350、水管200', '買水管200，買電線300']) {
+      const action = understandWorkText(phrase, now).actions[0]
+      expect(action?.slots.amount, phrase).toBeUndefined()
+      expect(action?.missing, phrase).toContain('amount')
+    }
+    expect(understandWorkText('買電線350元和水管200元', now).actions[0].ambiguities)
+      .toContain('金額有多個或格式不明')
+  })
+
   it('限制輸入並保留未知狀態', () => {
     expect(understandWorkText('a'.repeat(501), now)).toMatchObject({ status: 'unknown', actions: [] })
     expect(understandWorkText('明天會下雨嗎', now)).toMatchObject({ status: 'unknown', actions: [] })
