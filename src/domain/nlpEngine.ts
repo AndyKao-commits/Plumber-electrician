@@ -17,6 +17,8 @@ export interface SemanticAction {
     time?: string
     siteHint?: string
     item?: string
+    quantity?: number
+    unit?: string
     task?: string
   }
   missing: string[]
@@ -169,21 +171,32 @@ export function extractAmount(text: string): { amount?: number; ambiguous: boole
 }
 
 // 只在購買句中擷取「品項 + 明示價格」。省略元時仍須有明確的價格位置。
-const PURCHASE_DETAIL = /(?:購買|買)(?:了)?\s*([\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9/.-]{0,29}?)\s*(?:花了?|花費|用了?|付了?|總共|共)?\s*(?:NT\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(元|塊錢?)?(?=$|[\s,，。!！?？又和]|我先|自己先|先墊|代墊)/giu
+const PURCHASE_DETAIL = /(?:購買|買)(?:了)?\s*([\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9/.- ]{0,39}?)\s*(?:花了?|花費|用了?|付了?|總共|共)?\s*(?:NT\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(元|塊錢?)?(?=$|[\s,，。!！?？又和]|我先|自己先|先墊|代墊)/giu
 
-function extractPurchaseDetails(text: string): { item?: string; amount?: number; ambiguous: boolean } {
+const QUANTITY_SUFFIX = /^(.+?)\s*([0-9]{1,4}|[一二兩三四五六七八九十百千]{1,6})\s*(公尺|公斤|公升|支|個|包|捲|卷|箱|組|套|米|條|顆|片|台|只|袋|桶|罐|盤)$/u
+
+function parsePurchaseItem(value: string): { item: string; quantity?: number; unit?: string } {
+  const match = value.trim().match(QUANTITY_SUFFIX)
+  if (!match) return { item: value.trim() }
+  const quantity = /^[0-9]/.test(match[2]) ? Number(match[2]) : parseChineseInteger(match[2])
+  if (!quantity || !Number.isSafeInteger(quantity) || quantity > 9999) return { item: value.trim() }
+  return { item: match[1].trim(), quantity, unit: match[3] }
+}
+
+function extractPurchaseDetails(text: string): { item?: string; quantity?: number; unit?: string; amount?: number; ambiguous: boolean } {
   const matches = [...text.matchAll(PURCHASE_DETAIL)]
   if (matches.length !== 1) return { ambiguous: matches.length > 1 }
   const match = matches[0]
   const item = match[1]?.trim()
   const raw = match[2]
   if (!item || !raw) return { ambiguous: false }
+  const parsedItem = parsePurchaseItem(item)
   // 同句後面另有數字或中文數字時，不擅自把第一筆當總價。
   const after = text.slice((match.index ?? 0) + match[0].length)
-  if (/[0-9零〇一二兩三四五六七八九十百千萬]/.test(after)) return { item, ambiguous: true }
-  if (/^[0-9]$/.test(raw) && !match[4]) return { item, ambiguous: true }
+  if (/[0-9零〇一二兩三四五六七八九十百千萬]/.test(after)) return { ...parsedItem, ambiguous: true }
+  if (/^[0-9]$/.test(raw) && !match[4]) return { ...parsedItem, ambiguous: true }
   const money = extractAmount(raw + (match[3] ?? '') + '元')
-  return { item, amount: money.amount, ambiguous: money.ambiguous }
+  return { ...parsedItem, amount: money.amount, ambiguous: money.ambiguous }
 }
 
 function taipeiDate(now: Date, offset = 0): string {
@@ -321,6 +334,10 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       if (rule.id !== 'receipt.create') {
         if (purchase.item) slots.item = purchase.item
         else missing.push('item')
+        if (purchase.quantity !== undefined && purchase.unit) {
+          slots.quantity = purchase.quantity
+          slots.unit = purchase.unit
+        }
       }
     }
     if (rule.id === 'attendance.clock_in' || rule.id === 'attendance.clock_out') {
