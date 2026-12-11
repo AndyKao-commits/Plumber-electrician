@@ -171,7 +171,7 @@ export function extractAmount(text: string): { amount?: number; ambiguous: boole
 }
 
 // 只在購買句中擷取「品項 + 明示價格」。省略元時仍須有明確的價格位置。
-const PURCHASE_DETAIL = /(?:購買|買)(?:了)?\s*([\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9/.- ]{0,39}?)\s*(?:花了?|花費|用了?|付了?|總共|共)?\s*(?:NT\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(元|塊錢?)?(?=$|[\s,，。!！?？又和]|我先|自己先|先墊|代墊)/giu
+const PURCHASE_DETAIL = /(?:購買|買)(?:了)?\s*([\p{Script=Han}A-Za-z0-9][\p{Script=Han}A-Za-z0-9/.- ]{0,39}?)\s*(?:花了?|花費|用了?|付了?|總共|共)?\s*(?:NT\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(元|塊錢?)?(?=$|[\s,，。!！?？又和]|我先|自己先|先墊|代墊)/giu
 
 const QUANTITY_SUFFIX = /^(.+?)\s*([0-9]{1,4}|[一二兩三四五六七八九十百千]{1,6})\s*(公尺|公斤|公升|支|個|包|捲|卷|箱|組|套|米|條|顆|片|台|只|袋|桶|罐|盤)$/u
 
@@ -189,7 +189,7 @@ function extractPurchaseDetails(text: string): { item?: string; quantity?: numbe
   const match = matches[0]
   const item = match[1]?.trim()
   const raw = match[2]
-  if (!item || !raw) return { ambiguous: false }
+  if (!item || !raw || !/[\p{Script=Han}A-Za-z]/u.test(item)) return { ambiguous: false }
   const parsedItem = parsePurchaseItem(item)
   // 同句後面另有數字或中文數字時，不擅自把第一筆當總價。
   const after = text.slice((match.index ?? 0) + match[0].length)
