@@ -249,6 +249,27 @@ describe('工程管家第一階段語意判斷', () => {
     expect(understandWorkText('今天買了水管花了800', now).actions[0].slots.date).toBe('2026-12-10')
   })
 
+  it('購買品項、數量、單位與價格分開擷取', () => {
+    const examples = [
+      ['今天買了水管2支800元', '水管', 2, '支', 800],
+      ['買了電線兩捲350塊', '電線', 2, '捲', 350],
+      ['買三通 1包 120', '三通', 1, '包', 120],
+      ['買了水管 2 支 800 元', '水管', 2, '支', 800],
+      ['買了18P電箱1個13000元', '18P電箱', 1, '個', 13000],
+    ] as const
+    for (const [phrase, item, quantity, unit, amount] of examples) {
+      const result = understandWorkText(phrase, now)
+      expect(result.actions[0], phrase).toMatchObject({
+        intent: 'expense.create', execution: 'none',
+        slots: { item, quantity, unit, amount },
+      })
+      expect(result.actions[0].missing, phrase).toContain('siteId')
+    }
+    const specification = understandWorkText('買電箱18P13000元', now).actions[0]
+    expect(specification.slots).toMatchObject({ item: '電箱18P', amount: 13000 })
+    expect(specification.slots.quantity).toBeUndefined()
+  })
+
   it('數量、多個價格及無法確認的價格不自行猜測', () => {
     for (const phrase of ['買水管2支', '買元件2', '買電線350、水管200', '買水管200，買電線300']) {
       const action = understandWorkText(phrase, now).actions[0]
