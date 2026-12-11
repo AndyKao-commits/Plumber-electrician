@@ -12,11 +12,12 @@ import { intentLabel, statusLabel } from '@/domain/nlpLabels'
 const EXAMPLES = [
   { label: '下班打卡', text: '收工' },
   { label: '員工代墊', text: '今天買水管花了八百塊，我先墊的' },
+  { label: '材料數量與價格', text: '今天買了水管2支800元' },
   { label: '查詢案件', text: '查案件' },
 ] as const
 const SLOT_LABELS: Record<string, string> = {
   amount: '金額', date: '日期', time: '時間', siteHint: '案件線索', siteId: '案件（尚未確認）',
-  item: '品項', task: '待辦內容',
+  item: '品項', quantity: '數量', unit: '單位', task: '待辦內容',
 }
 
 function CasePreview({ hint, sites, loading, error }: {
