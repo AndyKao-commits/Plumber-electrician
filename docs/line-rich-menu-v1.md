@@ -28,6 +28,10 @@ LIFF 入口：
 
 共用 LIFF 備援為 `/liff`、`VITE_LIFF_ID`。LINE Login 綁定回呼為 `/line-bind-callback`。其他設定以 [.env.example](../.env.example) 及受保護的 Edge Function Secrets 為準。
 
+## 配色與圖片
+
+四種圖文選單圖片在 `assets/line-rich-menu/`：訪客、師傅／主管、管理員工作頁與管理頁。使用網站共用淺色系；圖片尺寸和點擊區域與既有設定一致。需由管理者在網站設定頁依序上傳四張 PNG，切頁 Alias 與已綁定使用者的選單由既有管理功能同步。圖片可以用 `python scripts/generate-line-rich-menu.py` 重新產生（需 Pillow 與 Noto Sans TC 字型）。
+
 ## 安全與維護
 
 - LINE 維持 Reply-only，不主動推播。

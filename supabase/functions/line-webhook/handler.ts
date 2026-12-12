@@ -116,29 +116,18 @@ type LineMessage = Record<string, unknown>
 const PAUSE_AFTER_MS = 30 * 60 * 1000
 const EXPIRE_AFTER_MS = 24 * 60 * 60 * 1000
 
+// Keep LINE Flex cards in step with the website's shared light design tokens.
 const LINE_BRAND = {
-  staff: {
-    background: '#172C3C',
-    surface: '#254657',
-    accent: '#9CD9D2',
-    primaryAction: '#276C60',
-  },
-  admin: {
-    background: '#222C38',
-    surface: '#354353',
-    accent: '#E5C58C',
-    primaryAction: '#B89552',
-  },
-  text: '#FFFFFF',
-  mutedText: '#CBD5DC',
+  background: '#EEF3F4',
+  surface: '#FFFFFF',
+  accent: '#1F7A74',
+  primaryAction: '#1B3A4B',
+  text: '#17303D',
+  mutedText: '#4A6572',
 } as const
 
-function lineTheme(profile?: Profile) {
-  const admin =
-    profile?.role === 'boss' ||
-    profile?.role === 'owner' ||
-    profile?.access_template === 'owner'
-  return admin ? LINE_BRAND.admin : LINE_BRAND.staff
+function lineTheme(_profile?: Profile) {
+  return LINE_BRAND
 }
 
 const FLOW_LABELS: Record<FlowType, string> = {
