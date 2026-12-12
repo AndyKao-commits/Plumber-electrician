@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { selectOpenSites } from '@/domain/siteStatus'
@@ -10,6 +10,7 @@ import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
+import { ensureLiffReady } from '@/lib/liffApp'
 
 export function TodosPage() {
   const { user } = useUser()
@@ -39,6 +40,20 @@ export function TodosPage() {
   const [siteId, setSiteId] = useState('')
   const [assigneeId, setAssigneeId] = useState('')
   const [showForm, setShowForm] = useState(false)
+  useEffect(() => {
+    if (window.location.pathname !== '/liff/todos') return
+    let active = true
+    void ensureLiffReady('hub').then(() => {
+      if (!active) return
+      const task = new URLSearchParams(window.location.search).get('task')?.trim() ?? ''
+      if (task.length >= 2 && task.length <= 200) {
+        setTitle(current => current || task)
+        setShowForm(true)
+      }
+    })
+    return () => { active = false }
+  }, [])
+
 
   const membersQuery = useQuery({
     queryKey: [...userKeys.directory(), 'todo-assignees'],

@@ -15,7 +15,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: HTTP webhook regression
-        run: deno test --no-check --allow-env --allow-net=esm.sh supabase/functions/line-webhook/handler_test.ts supabase/functions/line-webhook/webhook_test.ts
+        run: deno test --no-check --allow-env --allow-net=esm.sh supabase/functions/line-webhook/handler_test.ts supabase/functions/line-webhook/webhook_test.ts supabase/functions/line-webhook/semantic_test.ts
       - name: Disabled push endpoint without permissions
         run: deno test supabase/functions/line-push/line_push_test.ts
       - name: Closed account provisioning authorization

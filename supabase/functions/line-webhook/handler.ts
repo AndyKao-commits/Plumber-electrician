@@ -6,6 +6,7 @@
  * No proactive push / broadcast / timeout reminders.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import { understandWorkText, type ManagedSemanticRule, type SemanticAction } from '../../../src/domain/nlpEngine.ts'
 
 type Sb = ReturnType<typeof createClient>
 
@@ -318,13 +319,6 @@ async function handleEvent(
     return []
   }
 
-  // Quote cases: view-only (list / detail / export link) — no LINE editor
-  if (/報價管理|報價案件|報價/.test(text) && !/採購/.test(text)) {
-    const profile = await requireProfile(admin, lineUserId)
-    if ('error' in profile) return [textMsg(profile.error)]
-    return buildQuotesLineMessages(admin, profile)
-  }
-
   return handleTextCommand(admin, lineUserId, text)
 }
 
@@ -450,6 +444,13 @@ async function handleTextCommand(
     return resumeDraft(admin, profile, gate.draft)
   }
 
+  // A free sentence is interpreted only when no existing LINE draft needs its text.
+  // The parser never writes business data; every write opens an authenticated form.
+  if (!gate.draft && !['上傳照片', '出勤打卡', '紀錄地點', '記帳', '待辦事項'].includes(text)) {
+    const semantic = await handleSemanticText(admin, profile, text)
+    if (semantic) return semantic
+  }
+
   if (isFlowIntent(intent)) {
     if (gate.draft && gate.draft.flow_type !== intent) {
       return switchGuardMessages(gate.draft, intent)
@@ -476,6 +477,95 @@ async function handleTextCommand(
 
   // Silent for unrelated chatter (rich menu handles entry)
   return []
+}
+
+
+function isManagerProfile(profile: Profile): boolean {
+  return ['boss', 'owner', 'admin'].includes(profile.role || '') ||
+    ['owner', 'admin'].includes(profile.access_template || '')
+}
+
+function liffSharedUri(path: 'todos' | 'photos'): string {
+  const shared = (Deno.env.get('LIFF_ID') ?? '').trim()
+  return shared ? `https://liff.line.me/${shared}/${path}` : `${appBaseUrl()}/liff/${path}`
+}
+
+function withSafePrefill(uri: string, params: Record<string, string | number | undefined>): string {
+  const url = new URL(uri)
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && String(value).length <= 200) url.searchParams.set(key, String(value))
+  }
+  return url.toString()
+}
+
+async function enabledSemanticRules(admin: Sb, profile: Profile): Promise<ManagedSemanticRule[]> {
+  const { data, error } = await admin.from('nlp_rules')
+    .select('kind,intent_id,payload,priority,enabled')
+    .eq('organization_id', profile.organization_id).eq('enabled', true).limit(100)
+  if (error) throw new Error('semantic rules unavailable')
+  return (data ?? []).filter(row => typeof row.payload?.term === 'string').map(row => ({
+    kind: row.kind, intentId: row.intent_id, term: row.payload.term,
+    priority: row.priority, enabled: row.enabled,
+  }))
+}
+
+export async function handleSemanticText(admin: Sb, profile: Profile, text: string): Promise<LineMessage[] | null> {
+  if (text.length > 500) return [textMsg('語句太長，請分成幾句再試。')]
+  let rules: ManagedSemanticRule[]
+  try { rules = await enabledSemanticRules(admin, profile) }
+  catch { return [textMsg('語意規則暫時無法載入，請使用下方圖文選單。')] }
+  const result = understandWorkText(text, new Date(), rules)
+  if (!result.actions.length) {
+    if (/(?:上傳|傳送|傳|拍).{0,6}照片/.test(text) && !/(?:不要|不用|取消|別|嗎|[?？])/.test(text)) {
+      return [flexMenu({ altText: '上傳照片', eyebrow: '施工照片', title: '上傳照片', body: '請在表單選擇案件、照片與類型，確認後上傳。', buttons: [{ label: '開啟上傳', uri: liffSharedUri('photos'), style: 'primary' }] })]
+    }
+    if (/^(?:紀錄|記錄)(?:施工)?地點$/.test(text)) return handoffLocationToLiff()
+    return null
+  }
+  if (result.actions.length > 4 || result.actions.some(action => action.ambiguities.length)) {
+    return [textMsg('這句話有多項或不明確的操作，請分開說或補充後再試。')]
+  }
+  const messages: LineMessage[] = []
+  for (const action of result.actions) {
+    const next = await semanticActionMessage(admin, profile, action)
+    messages.push(...next)
+  }
+  return messages.slice(0, 5)
+}
+
+async function semanticActionMessage(admin: Sb, profile: Profile, action: SemanticAction): Promise<LineMessage[]> {
+  const label: Record<SemanticAction['intent'], string> = {
+    'attendance.clock_in': '上班打卡', 'attendance.clock_out': '下班打卡',
+    'expense.create': '新增支出', 'expense.advance': '登記員工代墊',
+    'receipt.create': '登記收款', 'todo.create': '新增待辦',
+    'todo.query': '查詢待辦', 'site.query': '查詢工程案件', 'quote.query': '查詢報價',
+  }
+  if (action.intent === 'todo.query') return buildTodosMessages(admin, profile)
+  if (action.intent === 'site.query') {
+    const sites = await listSitesForProfile(admin, profile)
+    const hint = action.slots.siteHint
+    const matched = hint ? sites.filter(site => site.name.includes(hint)) : sites
+    if (!matched.length) return [textMsg('目前沒有符合權限的進行中案件。')]
+    return [textMsg(`可查詢的工程案件：\n${matched.slice(0, 10).map(site => '・' + site.name).join('\n')}\n詳細資料請在工程管家查看。`)]
+  }
+  if (action.intent === 'quote.query') return buildQuotesLineMessages(admin, profile)
+  const uri = action.intent.startsWith('attendance.') ? attendanceLiffUri()
+    : action.intent === 'todo.create' ? withSafePrefill(liffSharedUri('todos'), { task: action.slots.task })
+    : withSafePrefill(expenseLiffUri(), {
+        kind: action.intent === 'receipt.create' ? 'receipt' : 'expense',
+        advance: action.intent === 'expense.advance' ? '1' : undefined,
+        amount: action.slots.amount,
+        item: action.slots.item,
+      })
+  return [flexMenu({
+    altText: label[action.intent], eyebrow: '語意操作', title: label[action.intent],
+    body: action.intent === 'todo.create' && action.slots.task
+      ? `辨識待辦：${action.slots.task}\n請在表單檢查後送出。`
+      : action.slots.amount
+        ? `辨識金額：NT$${action.slots.amount.toLocaleString()}\n請在表單檢查案件、分類與金額後送出。`
+        : '已辨識操作；請在表單檢查內容並確認。文字訊息不會直接寫入資料。',
+    buttons: [{ label: '開啟表單', uri, style: 'primary' }],
+  })]
 }
 
 async function handlePostback(
@@ -1162,14 +1252,13 @@ async function buildQuotesLineMessages(
   admin: Sb,
   profile: Profile,
 ): Promise<LineMessage[]> {
-  const { data, error } = await admin
-    .from('quotations')
-    .select(
-      'id, title, quote_number, customer_name, site_address, amount_after_tax, workflow_status, current_version, updated_at',
-    )
+  const allowedSites = isManagerProfile(profile) ? null : await listSitesForProfile(admin, profile)
+  if (allowedSites && !allowedSites.length) return [textMsg('沒有可查詢的報價案件。')]
+  let query = admin.from('quotations')
+    .select('id, title, quote_number, customer_name, site_address, amount_after_tax, workflow_status, current_version, updated_at')
     .eq('organization_id', profile.organization_id)
-    .order('updated_at', { ascending: false })
-    .limit(10)
+  if (allowedSites) query = query.in('project_id', allowedSites.map(site => site.id))
+  const { data, error } = await query.order('updated_at', { ascending: false }).limit(10)
   if (error) {
     console.warn('[line-webhook] quotes query failed', error.message)
     return [textMsg('讀取報價失敗，請稍後再試。')]
@@ -1235,16 +1324,18 @@ async function viewQuoteOnLine(
   profile: Profile,
   quoteId: string,
 ): Promise<LineMessage[]> {
+  const allowedSites = isManagerProfile(profile) ? null : await listSitesForProfile(admin, profile)
+  if (allowedSites && !allowedSites.length) return [textMsg('找不到此報價案件，或沒有權限。')]
   const { data: quote, error } = await admin
     .from('quotations')
     .select(
-      'id, title, quote_number, customer_name, site_address, amount_after_tax, amount_before_tax, discount, tax_amount, workflow_status, current_version',
+      'id, project_id, title, quote_number, customer_name, site_address, amount_after_tax, amount_before_tax, discount, tax_amount, workflow_status, current_version',
     )
     .eq('id', quoteId)
     .eq('organization_id', profile.organization_id)
     .maybeSingle()
-  if (error || !quote) {
-    return [textMsg('找不到此報價案件。')]
+  if (error || !quote || (allowedSites && !allowedSites.some(site => site.id === quote.project_id))) {
+    return [textMsg('找不到此報價案件，或沒有權限。')]
   }
   const { data: items } = await admin
     .from('quotation_items')
