@@ -4,7 +4,7 @@
  */
 export type IntentId = 'attendance.clock_in' | 'attendance.clock_out' |
   'expense.create' | 'expense.advance' | 'receipt.create' |
-  'todo.create' | 'todo.query' | 'site.query' | 'quote.query'
+  'todo.create' | 'todo.query' | 'site.query' | 'quote.query' | 'photo.upload' | 'location.record'
 
 export type SemanticStatus = 'recognized' | 'needs_clarification' | 'unknown'
 export interface SemanticAction {
@@ -43,7 +43,7 @@ export interface ManagedSemanticRule {
 type Rule = { id: IntentId; terms: readonly string[]; weight: number; exact?: boolean }
 const ALLOWED_INTENTS = new Set<IntentId>([
   'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
-  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query',
+  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query', 'photo.upload', 'location.record',
 ])
 function compileRules(managed: readonly ManagedSemanticRule[]): Rule[] {
   return managed.slice(0, 100).flatMap(row => {
@@ -58,6 +58,15 @@ function compileRules(managed: readonly ManagedSemanticRule[]): Rule[] {
   })
 }
 const RULES: readonly Rule[] = [
+  { id: 'photo.upload', terms: [
+    '上傳照片', '傳送照片', '傳照片', '施工照片上傳', '上傳施工照片',
+    '幫我傳照片', '幫我上傳照片', '我要傳照片', '我要上傳施工照片', '拍施工照片',
+    '照片傳上去', '工地照片上傳',
+  ], weight: 5 },
+  { id: 'location.record', terms: [
+    '紀錄地點', '記錄地點', '登記地點', '施工地點紀錄', '記一下位置',
+    '我要紀錄地點', '幫我記位置', '到點打卡', '留下施工位置', '記錄施工地點',
+  ], weight: 5 },
   { id: 'expense.advance', terms: [
     '代墊', '先墊', '我先付', '自己先付', '我墊的', '墊錢',
     '我先墊付', '錢我先墊', '先用我的錢', '我自己先刷卡', '這筆我代墊', '先刷我的卡',
@@ -128,7 +137,7 @@ export function listBuiltInTerms(): ReadonlyArray<{ intent: IntentId; terms: rea
 }
 const WRITE_INTENTS = new Set<IntentId>([
   'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
-  'receipt.create', 'todo.create',
+  'receipt.create', 'todo.create', 'photo.upload', 'location.record',
 ])
 const MAX_LENGTH = 500
 const MONEY = /(?:nt\$|\$|新台幣)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?|[零〇一二兩三四五六七八九十百千萬]+)\s*(萬|千)?\s*(?:元|塊|塊錢)/i
@@ -270,7 +279,7 @@ function distinctHits(text: string, rule: Rule): string[] {
 
 function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticAction[] {
   // 否定與取消語句保守處理，避免「不要下班」誤觸發。
-  if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|收班|開工|上工|打卡|記帳|收款|收到錢|客人付款|客人付錢|客戶付款|代墊|先墊|先付|墊錢|買|花了|待辦|查工程|查工地|查案件|查報價)/.test(text)) return []
+  if (/(?:沒有|沒|未|無|不要|別|取消|不用|不想|尚未|還沒).{0,8}(?:上班|下班|收工|收班|開工|上工|打卡|記帳|收款|收到錢|照片|上傳|傳照片|紀錄地點|記錄地點|客人付款|客人付錢|客戶付款|代墊|先墊|先付|墊錢|買|花了|待辦|查工程|查工地|查案件|查報價)/.test(text)) return []
   // 明確的待辦開頭表示後續文字是事項內容，不把內文「買」當作支出。
   const taskText = text.replace(/^(?:今天|明天|後天)\s*/, '')
   const taskPrefix = RULES.find(rule => rule.id === 'todo.create')?.terms.reduce<string | undefined>(
@@ -345,6 +354,8 @@ function parseClause(text: string, now: Date, rules: readonly Rule[]): SemanticA
       slots.time = extractTime(text)
       if (!slots.time && hasExplicitTime(text)) ambiguities.push('時間有多個或格式不明')
     }
+    if (rule.id === 'photo.upload') missing.push('siteId', 'photos')
+    if (rule.id === 'location.record') missing.push('location')
     if (rule.id === 'todo.create') {
       const task = taskPrefix ? taskText.slice(taskPrefix.length).replace(/^\s*[:：]?\s*/, '').trim() : ''
       if (task && !['一下', '一下子'].includes(task)) slots.task = task

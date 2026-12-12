@@ -10,6 +10,8 @@ export const NLP_INTENT_LABELS: Record<IntentId, string> = {
   'todo.query': '查詢待辦',
   'site.query': '查詢工程案件',
   'quote.query': '查詢報價',
+  'photo.upload': '上傳施工照片',
+  'location.record': '紀錄施工地點',
 }
 
 export const NLP_STATUS_LABELS: Record<SemanticStatus, string> = {

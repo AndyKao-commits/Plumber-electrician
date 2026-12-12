@@ -539,6 +539,7 @@ async function semanticActionMessage(admin: Sb, profile: Profile, action: Semant
     'expense.create': '新增支出', 'expense.advance': '登記員工代墊',
     'receipt.create': '登記收款', 'todo.create': '新增待辦',
     'todo.query': '查詢待辦', 'site.query': '查詢工程案件', 'quote.query': '查詢報價',
+    'photo.upload': '上傳施工照片', 'location.record': '紀錄施工地點',
   }
   if (action.intent === 'todo.query') return buildTodosMessages(admin, profile)
   if (action.intent === 'site.query') {
@@ -550,6 +551,8 @@ async function semanticActionMessage(admin: Sb, profile: Profile, action: Semant
   }
   if (action.intent === 'quote.query') return buildQuotesLineMessages(admin, profile)
   const uri = action.intent.startsWith('attendance.') ? attendanceLiffUri()
+    : action.intent === 'photo.upload' ? liffSharedUri('photos')
+    : action.intent === 'location.record' ? locationLiffUri()
     : action.intent === 'todo.create' ? withSafePrefill(liffSharedUri('todos'), { task: action.slots.task })
     : withSafePrefill(expenseLiffUri(), {
         kind: action.intent === 'receipt.create' ? 'receipt' : 'expense',

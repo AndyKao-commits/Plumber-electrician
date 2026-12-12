@@ -317,3 +317,19 @@ describe('工程管家第一階段語意判斷', () => {
     expect(understandWorkText('收款1000元', now).actions[0].missing).toContain('date')
   })
 })
+
+describe('施工照片與地點意圖', () => {
+  it('辨識照片上傳，保留案件與照片確認', () => {
+    const result = understandWorkText('幫我上傳施工照片', new Date('2026-12-12T02:00:00Z'))
+    expect(result.actions[0]?.intent).toBe('photo.upload')
+    expect(result.actions[0]?.missing).toContain('photos')
+    expect(result.actions[0]?.execution).toBe('none')
+  })
+  it('地點只辨識操作，不捏造 GPS', () => {
+    const result = understandWorkText('紀錄施工地點', new Date('2026-12-12T02:00:00Z'))
+    expect(result.actions[0]?.intent).toBe('location.record')
+    expect(result.actions[0]?.missing).toContain('location')
+    expect(result.actions[0]?.execution).toBe('none')
+    expect(understandWorkText('不要上傳施工照片', new Date()).actions).toHaveLength(0)
+  })
+})

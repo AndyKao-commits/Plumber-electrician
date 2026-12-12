@@ -14,10 +14,12 @@ const EXAMPLES = [
   { label: '員工代墊', text: '今天買水管花了八百塊，我先墊的' },
   { label: '材料數量與價格', text: '今天買了水管2支800元' },
   { label: '查詢案件', text: '查案件' },
+  { label: '施工照片', text: '上傳施工照片' },
+  { label: '施工地點', text: '紀錄施工地點' },
 ] as const
 const SLOT_LABELS: Record<string, string> = {
   amount: '金額', date: '日期', time: '時間', siteHint: '案件線索', siteId: '案件（尚未確認）',
-  item: '品項', quantity: '數量', unit: '單位', task: '待辦內容',
+  item: '品項', quantity: '數量', unit: '單位', task: '待辦內容', photos: '照片（需於表單選擇）', location: '位置（需於表單取得）',
 }
 
 function CasePreview({ hint, sites, loading, error }: {
