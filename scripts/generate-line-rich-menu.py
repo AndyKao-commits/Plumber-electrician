@@ -7,7 +7,9 @@ BG, WHITE, INK, MUTED, PRIMARY, ACCENT, LINE = '#EEF3F4', '#FFFFFF', '#17303D', 
 FONT = 'C:/Windows/Fonts/NotoSansTC-VF.ttf'
 
 def txt(d, xy, label, size, color):
-    d.text(xy, label, font=ImageFont.truetype(FONT, size), fill=color, anchor='mm')
+    f = ImageFont.truetype(FONT, size)
+    f.set_variation_by_name('Bold')
+    d.text(xy, label, font=f, fill=color, anchor='mm')
 
 def symbol(d, x, y, kind):
     w = 12
@@ -42,18 +44,17 @@ def symbol(d, x, y, kind):
         d.rounded_rectangle((x-103,y-78,x+103,y+78), radius=34, outline=PRIMARY, width=w)
         for xx in (-50,0,50): d.ellipse((x+xx-10,y-10,x+xx+10,y+10), fill=ACCENT)
 
-def card(d, box, label, caption, kind):
+def card(d, box, label, kind):
     x0,y0,x1,y1 = box
     d.rounded_rectangle((x0+28,y0+24,x1-28,y1-24), radius=44, fill=WHITE, outline=LINE, width=4)
     x=(x0+x1)//2
-    y=y0+(236 if y1-y0>700 else 202)
+    y=y0+248
     symbol(d,x,y,kind)
-    txt(d,(x,y+225),label,86,INK)
-    txt(d,(x,y+310),caption,43,MUTED)
+    txt(d,(x,y+273),label,128,INK)
     d.rounded_rectangle((x-54,y1-94,x+54,y1-82), radius=6, fill=ACCENT)
 
-work=[('�W�ǷӤ�','�I�u�Ӥ�','photo'),('�X�ԥ��d','�W�U�Z����','attendance'),('�����a�I','�I�u����','location'),('�O�b','��X�P����','expense'),('�ݿ�ƶ�','�d�ݤu�@','todo'),('�i�J����','�u�{�ޮa','website')]
-manage=[('�ӽмf��','�ݳB�z�ӽ�','approval'),('�ζ��X��','��������','team'),('�u�a�޲z','�I�u�ץ�','site'),('�u�{����','�b�Ȭ���','finance'),('�����޲z','�u�{����','quote'),('�޲z��x','�޲z�]�w','settings')]
+work=[('上傳照片','photo'),('出勤打卡','attendance'),('紀錄地點','location'),('記帳','expense'),('待辦事項','todo'),('進入網站','website')]
+manage=[('申請審核','approval'),('團隊出勤','team'),('工地管理','site'),('工程收支','finance'),('報價管理','quote'),('管理後台','settings')]
 for name,items,admin in [('staff',work,False),('admin_work',work,True),('admin_manage',manage,True)]:
     im=Image.new('RGB',(2500,1686),BG); d=ImageDraw.Draw(im)
     height=750 if admin else 843
@@ -63,11 +64,10 @@ for name,items,admin in [('staff',work,False),('admin_work',work,True),('admin_m
     if admin:
         d.line((0,1500,2500,1500),fill=LINE,width=4)
         d.rounded_rectangle((1690,1526,2472,1660),radius=27,fill=PRIMARY)
-        txt(d,(2081,1593),'�޲z��  ?' if name=='admin_work' else '?  �u�@��',60,WHITE)
+        txt(d,(2081,1593),'管理頁  ›' if name=='admin_work' else '‹  工作頁',76,WHITE)
     im.save(OUT / (name+'.png'),optimize=True)
 im=Image.new('RGB',(2500,843),BG); d=ImageDraw.Draw(im)
-for i,item in enumerate([('�ڭn����','�y�z���D','repair'),('�ڭn�߻�','�����ݨD','quote'),('��L�߰�','�ǰe�T��','chat')]):
+for i,item in enumerate([('我要報修','repair'),('我要詢價','quote'),('其他詢問','chat')]):
     x=(0,833,1667)[i]; card(d,(x,0,x+(833,834,833)[i],843),*item)
 im.save(OUT/'visitor.png',optimize=True)
 for p in OUT.glob('*.png'): print(p.name,p.stat().st_size)
-
