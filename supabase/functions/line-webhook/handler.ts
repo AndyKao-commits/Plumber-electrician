@@ -912,8 +912,7 @@ async function startFlow(
     return handoffLocationToLiff()
   }
 
-  const draft = await createDraft(admin, profile, 'photo_upload', 'select_site', {})
-  return promptSelectSite(admin, profile, draft)
+  return handoffPhotoToLiff()
 }
 
 async function resumeDraft(
@@ -2455,6 +2454,16 @@ function expenseLiffUri(): string {
 }
 
 /** Prefer LIFF page over multi-step chat for attendance. */
+function handoffPhotoToLiff(): LineMessage[] {
+  return [flexMenu({
+    altText: '上傳施工照片',
+    eyebrow: '施工照片',
+    title: '上傳照片',
+    body: '開啟表單選擇工地、照片及類型，檢查後上傳。',
+    buttons: [{ label: '開啟上傳', uri: liffSharedUri('photos'), style: 'primary' }],
+  })]
+}
+
 function handoffAttendanceToLiff(): LineMessage[] {
   return [
     flexMenu({
