@@ -12,7 +12,7 @@ import { intentLabel, NLP_KIND_LABELS } from '@/domain/nlpLabels'
 
 const INTENTS: IntentId[] = [
   'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
-  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query',
+  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query', 'photo.upload', 'location.record',
 ]
 type Kind = 'intent' | 'synonym' | 'example'
 type Row = {

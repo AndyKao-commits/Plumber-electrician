@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { ensureLiffReady } from '@/lib/liffApp'
 import { LiffFrame } from '@/components/LiffFrame'
 import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
@@ -56,6 +57,22 @@ export function LiffExpensePage() {
   const [signaturePreviewUrl, setSignaturePreviewUrl] = useState<string | null>(null)
   const [isAdvanceExpense, setIsAdvanceExpense] = useState(false)
   const [doneMsg, setDoneMsg] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    void ensureLiffReady('expense').then(() => {
+      if (!active) return
+      const params = new URLSearchParams(window.location.search)
+      const requestedKind = params.get('kind')
+      if (requestedKind === 'expense' || requestedKind === 'receipt') setKind(requestedKind)
+      if (requestedKind === 'expense' && params.get('advance') === '1') setIsAdvanceExpense(true)
+      const suggestedAmount = params.get('amount') ?? ''
+      if (/^[1-9][0-9]{0,8}$/.test(suggestedAmount)) setAmount(current => current || suggestedAmount)
+      const item = params.get('item')?.trim() ?? ''
+      if (item.length >= 2 && item.length <= 200) setNote(current => current || item)
+    })
+    return () => { active = false }
+  }, [])
+
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const busy = isCreatingExpense || isCreatingAdvance || isCreatingReceipt

@@ -6,7 +6,7 @@ import { intentLabel, statusLabel } from '@/domain/nlpLabels'
 
 const INTENTS: IntentId[] = [
   'attendance.clock_in', 'attendance.clock_out', 'expense.create', 'expense.advance',
-  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query',
+  'receipt.create', 'todo.create', 'todo.query', 'site.query', 'quote.query', 'photo.upload', 'location.record',
 ]
 type StoredCase = {
   id: string; redacted_text: string; expected_intent: IntentId | null

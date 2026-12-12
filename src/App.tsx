@@ -33,7 +33,7 @@ import { ExpensesPage } from '@/pages/ExpensesPage'
 import { TodosPage } from '@/pages/TodosPage'
 import { LiffAttendancePage } from '@/pages/liff/LiffAttendancePage'
 import { LiffExpensePage } from '@/pages/liff/LiffExpensePage'
-import { LiffHubPage } from '@/pages/liff/LiffHubPage'
+import { LiffHubPage, LiffPhotosPage, LiffTodosPage } from '@/pages/liff/LiffHubPage'
 import { LiffLocationPage } from '@/pages/liff/LiffLocationPage'
 
 function Protected({ children }: { children: ReactNode }) {
@@ -117,6 +117,8 @@ export default function App() {
               </Protected>
             }
           />
+          <Route path="/liff/photos" element={<Protected><LiffPhotosPage /></Protected>} />
+          <Route path="/liff/todos" element={<Protected><LiffTodosPage /></Protected>} />
           <Route element={<AppShell />}>
             <Route path="/" element={<Protected><HomePage /></Protected>} />
             <Route path="/sites" element={<Protected><SitesPage /></Protected>} />
