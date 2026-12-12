@@ -319,7 +319,7 @@ async function handleEvent(
     return []
   }
 
-  return handleTextCommand(admin, lineUserId, text)
+  return handleTextCommand(admin, lineUserId, text, privateChat)
 }
 
 function isVisitorPrefillPostback(data: string): boolean {
@@ -379,6 +379,7 @@ async function handleTextCommand(
   admin: Sb | null,
   lineUserId: string,
   text: string,
+  privateChat: boolean,
 ): Promise<LineMessage[]> {
   const intent = parseMenuIntent(text)
   if (intent === 'open_app') {
@@ -446,7 +447,7 @@ async function handleTextCommand(
 
   // A free sentence is interpreted only when no existing LINE draft needs its text.
   // The parser never writes business data; every write opens an authenticated form.
-  if (!gate.draft && !['上傳照片', '出勤打卡', '紀錄地點', '記帳', '待辦事項'].includes(text)) {
+  if (privateChat && !gate.draft && !['上傳照片', '出勤打卡', '紀錄地點', '記帳', '待辦事項'].includes(text)) {
     const semantic = await handleSemanticText(admin, profile, text)
     if (semantic) return semantic
   }
