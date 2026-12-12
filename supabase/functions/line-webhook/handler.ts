@@ -6,7 +6,7 @@
  * No proactive push / broadcast / timeout reminders.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
-import { understandWorkText, type ManagedSemanticRule, type SemanticAction } from '../../../src/domain/nlpEngine.ts'
+import { understandWorkText, type ManagedSemanticRule, type SemanticAction } from './nlpEngine.ts'
 
 type Sb = ReturnType<typeof createClient>
 
