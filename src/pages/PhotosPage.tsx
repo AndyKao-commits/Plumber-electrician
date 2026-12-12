@@ -37,7 +37,6 @@ export function PhotosPage() {
     isDiscarding,
     isDeleting,
     uploadPhoto,
-    isUploading,
     uploadError,
   } = usePhotos(scopedSiteId)
   const { sites } = useSites()
@@ -50,6 +49,10 @@ export function PhotosPage() {
   )
   const [uploadPhotoType, setUploadPhotoType] =
     useState<PhotoType>('unclassified')
+  const [uploadQueue, setUploadQueue] = useState<File[]>([])
+  const [uploadingQueue, setUploadingQueue] = useState(false)
+  const [uploadedCount, setUploadedCount] = useState(0)
+  const [uploadQueueError, setUploadQueueError] = useState<string | null>(null)
   const [filterType, setFilterType] = useState<PhotoType | 'all'>('all')
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [viewer, setViewer] = useState<PhotoUpload | null>(null)
@@ -98,19 +101,46 @@ export function PhotosPage() {
     setSelected(next)
   }
 
-  async function onPickFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
+  function onPickFile(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? [])
     event.target.value = ''
-    if (!file) return
-    if (!effectiveUploadSite) {
-      window.alert('請先選擇工地，再上傳照片')
+    if (!files.length) return
+    if (!navigator.onLine) {
+      setUploadQueueError('網路中斷，請恢復連線後再選擇照片。')
       return
     }
-    await uploadPhoto({
-      file,
-      siteId: effectiveUploadSite,
-      photoType: uploadPhotoType,
-    })
+    if (!effectiveUploadSite) {
+      setUploadQueueError('請先選擇工地，再選擇照片。')
+      return
+    }
+    setUploadQueueError(null)
+    setUploadedCount(0)
+    setUploadQueue((previous) => [...previous, ...files])
+  }
+
+  async function confirmPhotoUpload() {
+    if (!uploadQueue.length || uploadingQueue) return
+    if (!navigator.onLine) {
+      setUploadQueueError('網路中斷，請恢復連線後再送出。')
+      return
+    }
+    setUploadingQueue(true)
+    setUploadQueueError(null)
+    for (const file of uploadQueue) {
+      try {
+        await uploadPhoto({
+          file,
+          siteId: effectiveUploadSite,
+          photoType: uploadPhotoType,
+        })
+        setUploadedCount((count) => count + 1)
+        setUploadQueue((previous) => previous.filter((item) => item !== file))
+      } catch {
+        setUploadQueueError('部分照片上傳失敗；已成功的照片不會重複送出，請檢查剩餘照片再試。')
+        break
+      }
+    }
+    setUploadingQueue(false)
   }
 
   async function onDeleteSelected() {
@@ -230,6 +260,7 @@ export function PhotosPage() {
             <select
               id="upload-site"
               value={uploadSiteId}
+              disabled={uploadingQueue || uploadQueue.length > 0}
               onChange={(e) => setUploadSiteId(e.target.value)}
             >
               <option value="">選擇工地…</option>
@@ -246,6 +277,7 @@ export function PhotosPage() {
           <select
             id="upload-type"
             value={uploadPhotoType}
+            disabled={uploadingQueue || uploadQueue.length > 0}
             onChange={(e) => setUploadPhotoType(e.target.value as PhotoType)}
           >
             {PHOTO_TYPE_OPTIONS.map((t) => (
@@ -255,21 +287,40 @@ export function PhotosPage() {
             ))}
           </select>
         </div>
-        <label
-          className="btn btn-steel"
-          style={{ display: 'inline-block', textAlign: 'center' }}
-        >
-          {isUploading ? '上傳中…' : '選擇／拍攝照片'}
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            hidden
-            disabled={isUploading}
-            onChange={(e) => void onPickFile(e)}
-          />
-        </label>
-        {uploadError ? (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <label className="btn btn-steel">
+            從相簿選擇
+            <input type="file" accept="image/*" multiple hidden disabled={uploadingQueue}
+              onChange={onPickFile} />
+          </label>
+          <label className="btn btn-steel">
+            拍照
+            <input type="file" accept="image/*" capture="environment" hidden disabled={uploadingQueue}
+              onChange={onPickFile} />
+          </label>
+        </div>
+        {uploadQueue.length > 0 ? (
+          <div className="stack" role="status">
+            <p style={{ margin: 0 }}>
+              待上傳 {uploadQueue.length} 張 · {sites.find((site) => site.id === effectiveUploadSite)?.name ?? '工地'}
+              {' · '}{PHOTO_TYPE_LABELS[uploadPhotoType]}
+            </p>
+            <ul>{uploadQueue.map((file, index) => <li key={index}>{file.name}</li>)}</ul>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary" disabled={uploadingQueue}
+                onClick={() => void confirmPhotoUpload()}>
+                {uploadingQueue ? '上傳中…' : '確認上傳'}
+              </button>
+              <button type="button" className="btn btn-steel" disabled={uploadingQueue}
+                onClick={() => { setUploadQueue([]); setUploadedCount(0); setUploadQueueError(null) }}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {uploadedCount > 0 ? <p role="status" style={{ margin: 0 }}>已上傳 {uploadedCount} 張</p> : null}
+        {uploadQueueError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{uploadQueueError}</p> : null}
+        {uploadError && uploadQueue.length > 0 ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>{uploadError.message}</p>
         ) : null}
       </section>
