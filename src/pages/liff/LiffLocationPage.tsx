@@ -9,12 +9,18 @@ import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { formatTaipei } from '@/lib/time'
 
-type Phase = 'locating' | 'saving' | 'done' | 'error'
+type Phase = 'locating' | 'ready' | 'saving' | 'done' | 'error'
+type LocationFix = {
+  latitude: number
+  longitude: number
+  address: string | null
+  label: string
+  recordedAt: string
+  attendanceId: string
+}
 
 function readGps(): Promise<GeolocationPosition> {
-  if (!navigator.geolocation) {
-    return Promise.reject(new Error('此裝置不支援定位'))
-  }
+  if (!navigator.geolocation) return Promise.reject(new Error('此裝置不支援定位'))
   const tryOnce = (highAccuracy: boolean, timeout: number) =>
     new Promise<GeolocationPosition>((resolve, reject) => {
       navigator.geolocation.getCurrentPosition(resolve, reject, {
@@ -39,24 +45,26 @@ function geoErrorMessage(err: unknown): string {
 export function LiffLocationPage() {
   const { user } = useUser()
   const formal = isFormalMode()
-  const userId = user?.id
-  const organizationId = user?.organizationId
   const runId = useRef(0)
+  const savingRef = useRef(false)
   const [phase, setPhase] = useState<Phase>('locating')
   const [error, setError] = useState<string | null>(null)
   const [summary, setSummary] = useState<string | null>(null)
+  const [fix, setFix] = useState<LocationFix | null>(null)
   const [nonce, setNonce] = useState(0)
+  const userId = user?.id
+  const organizationId = user?.organizationId
 
   useEffect(() => {
     if (!user) return
     const myRun = ++runId.current
     let cancelled = false
     const connection = beginOnlineOperation()
-
-    async function run() {
+    async function locate() {
       setPhase('locating')
       setError(null)
       setSummary(null)
+      setFix(null)
       try {
         connection.assertConnected()
         const open = formal
@@ -64,11 +72,9 @@ export function LiffLocationPage() {
           : localDb.getOpenAttendance(user!.id)
         if (cancelled || myRun !== runId.current) return
         if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
-        connection.assertConnected()
         const pos = await readGps()
         if (cancelled || myRun !== runId.current) return
         connection.assertConnected()
-        setPhase('saving')
         const latitude = pos.coords.latitude
         const longitude = pos.coords.longitude
         let address: string | null = null
@@ -78,49 +84,15 @@ export function LiffLocationPage() {
           address = geo?.address ?? null
           label = geo?.label || address || label
         } catch {
-          /* address optional */
+          // 地址僅供顯示，GPS 座標以裝置回傳為準。
         }
         if (cancelled || myRun !== runId.current) return
-        const recordedAt = new Date(pos.timestamp).toISOString()
-        let saved: { recordedAt: string; label?: string | null; address?: string | null }
-        connection.assertConnected()
-        if (formal) {
-          saved = await supabaseRepos.createLocationCheckin(user!, {
-            label,
-            address,
-            latitude,
-            longitude,
-            source: 'web_gps',
-            expectedAttendanceId: open.id,
-            assertConnected: connection.assertConnected,
-            recordedAt,
-          })
-        } else {
-          const open = localDb.getOpenAttendance(user!.id)
-          if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
-          const row = {
-            id: crypto.randomUUID(),
-            organizationId: user!.organizationId,
-            userId: user!.id,
-            recordedAt,
-            source: 'web_gps' as const,
-            siteId: null,
-            label,
-            address,
-            latitude,
-            longitude,
-            note: null,
-            attendanceId: open?.id ?? null,
-          }
-          localDb.saveLocationCheckin(row)
-          saved = row
-        }
-        if (cancelled || myRun !== runId.current) return
-        const place = saved.address?.trim() || saved.label || label
-        setSummary(
-          `${formatTaipei(saved.recordedAt, 'HH:mm')} · ${place}`,
-        )
-        setPhase('done')
+        setFix({
+          latitude, longitude, address, label,
+          recordedAt: new Date(pos.timestamp).toISOString(),
+          attendanceId: open.id,
+        })
+        setPhase('ready')
       } catch (err) {
         if (cancelled || myRun !== runId.current) return
         setError(geoErrorMessage(err))
@@ -129,14 +101,70 @@ export function LiffLocationPage() {
         connection.dispose()
       }
     }
-
-    void run()
+    void locate()
     return () => {
       cancelled = true
       connection.dispose()
     }
-  // Profile refreshes must not start a second location write for the same identity.
   }, [userId, organizationId, formal, nonce])
+
+  async function onConfirm() {
+    if (!user || !fix || phase !== 'ready' || savingRef.current) return
+    savingRef.current = true
+    setError(null)
+    setPhase('saving')
+    const connection = beginOnlineOperation()
+    try {
+      connection.assertConnected()
+      if (Date.now() - new Date(fix.recordedAt).getTime() > 5 * 60_000) {
+        throw new Error('定位已超過 5 分鐘，請重新定位。')
+      }
+      const open = formal
+        ? await supabaseRepos.getOpenAttendance(user.id, connection.assertConnected)
+        : localDb.getOpenAttendance(user.id)
+      if (!open || open.id !== fix.attendanceId) {
+        throw new Error('出勤狀態已變更，請重新定位。')
+      }
+      connection.assertConnected()
+      const saved = formal
+        ? await supabaseRepos.createLocationCheckin(user, {
+            label: fix.label,
+            address: fix.address,
+            latitude: fix.latitude,
+            longitude: fix.longitude,
+            source: 'web_gps',
+            expectedAttendanceId: open.id,
+            assertConnected: connection.assertConnected,
+            recordedAt: fix.recordedAt,
+          })
+        : (() => {
+            const row = {
+              id: crypto.randomUUID(),
+              organizationId: user.organizationId,
+              userId: user.id,
+              recordedAt: fix.recordedAt,
+              source: 'web_gps' as const,
+              siteId: null,
+              label: fix.label,
+              address: fix.address,
+              latitude: fix.latitude,
+              longitude: fix.longitude,
+              note: null,
+              attendanceId: open.id,
+            }
+            localDb.saveLocationCheckin(row)
+            return row
+          })()
+      setSummary(`${formatTaipei(saved.recordedAt, 'HH:mm')} · ${saved.address?.trim() || saved.label || fix.label}`)
+      setPhase('done')
+    } catch (err) {
+      setError(geoErrorMessage(err))
+      setPhase('error')
+    } finally {
+      savingRef.current = false
+      connection.dispose()
+    }
+  }
 
   return (
     <LiffFrame title="紀錄地點" liffEntry="location">
@@ -144,14 +172,25 @@ export function LiffLocationPage() {
         {phase === 'locating' ? (
           <>
             <strong style={{ margin: 0 }}>定位中…</strong>
-            <p className="muted" style={{ margin: 0 }}>
-              請允許使用位置。
-            </p>
+            <p className="muted" style={{ margin: 0 }}>請允許使用位置。</p>
           </>
         ) : null}
-        {phase === 'saving' ? (
-          <strong style={{ margin: 0 }}>寫入中…</strong>
+        {phase === 'ready' && fix ? (
+          <>
+            <strong style={{ margin: 0 }}>確認施工地點</strong>
+            <p style={{ margin: 0 }}>{fix.address || fix.label}</p>
+            <p className="muted" style={{ margin: 0 }}>
+              定位時間：{formatTaipei(fix.recordedAt, 'HH:mm')} · GPS：{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}
+            </p>
+            <button type="button" className="btn btn-primary" onClick={() => void onConfirm()}>
+              確認紀錄
+            </button>
+            <button type="button" className="btn btn-steel" onClick={() => setNonce((n) => n + 1)}>
+              重新定位
+            </button>
+          </>
         ) : null}
+        {phase === 'saving' ? <strong style={{ margin: 0 }}>寫入中…</strong> : null}
         {phase === 'done' ? (
           <>
             <span className="badge ok">完成</span>
@@ -163,11 +202,7 @@ export function LiffLocationPage() {
           <>
             <strong style={{ margin: 0 }}>無法完成</strong>
             <p style={{ color: 'var(--danger)', margin: 0 }}>{error}</p>
-            <button
-              type="button"
-              className="btn btn-steel"
-              onClick={() => setNonce((n) => n + 1)}
-            >
+            <button type="button" className="btn btn-steel" onClick={() => setNonce((n) => n + 1)}>
               再試一次
             </button>
           </>
