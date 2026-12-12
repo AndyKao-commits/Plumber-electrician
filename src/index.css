@@ -1324,3 +1324,45 @@ button {
 .correction-list-summary:focus-visible { outline: 2px solid var(--color-link); outline-offset: -3px; }
 .correction-list-detail { border-top: 1px solid var(--line); padding: 12px; gap: 8px; }
 .correction-list-detail p { margin: 0; overflow-wrap: anywhere; }
+
+/* NLP manager tools: consistent touch targets and narrow-screen wrapping. */
+.nlp-management .panel { min-width: 0; }
+.nlp-management .panel p,
+.nlp-management .panel strong,
+.nlp-management .panel span { overflow-wrap: anywhere; }
+.nlp-management .row { flex-wrap: wrap; }
+.nlp-management input:not([type='checkbox']),
+.nlp-management select,
+.nlp-management textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+.nlp-management button {
+  min-height: 44px;
+  border: 1px solid var(--color-primary);
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 700;
+}
+.nlp-management button:disabled { opacity: .55; cursor: not-allowed; }
+.nlp-management button:focus-visible,
+.nlp-management input:focus-visible,
+.nlp-management select:focus-visible,
+.nlp-management textarea:focus-visible {
+  outline: 3px solid var(--color-link);
+  outline-offset: 2px;
+}
+.nlp-management label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 10px;
+}
+.nlp-management input[type='checkbox'] { width: 20px; height: 20px; flex: none; }

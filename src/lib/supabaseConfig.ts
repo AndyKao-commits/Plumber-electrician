@@ -7,6 +7,7 @@ export function validateBackendConfig(input: {
   deployment?: string
   dev?: boolean
   demo?: boolean
+  previewReadOnly?: boolean
 }): 'configured' | 'demo' | 'blocked' {
   const deployment = input.deployment?.trim().toLowerCase()
   const url = input.url?.trim()
@@ -16,7 +17,7 @@ export function validateBackendConfig(input: {
   try {
     const parsed = new URL(url)
     if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) return 'blocked'
-    if (deployment !== 'production' && parsed.hostname.toLowerCase().replace(/\.$/, '') === new URL(DEFAULT_SUPABASE_URL).hostname) return 'blocked'
+    if (deployment !== 'production' && parsed.hostname.toLowerCase().replace(/\.$/, '') === new URL(DEFAULT_SUPABASE_URL).hostname && !(deployment === 'preview' && input.previewReadOnly)) return 'blocked'
     return 'configured'
   } catch {
     return 'blocked'
@@ -30,6 +31,10 @@ const configuredKey = () =>
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
   (import.meta.env.SUPABASE_ANON_KEY as string | undefined)?.trim()
 
+export function isPreviewReadOnly(): boolean {
+  return import.meta.env.VITE_DEPLOYMENT_ENV === 'preview' && import.meta.env.VITE_PREVIEW_READ_ONLY === 'true'
+}
+
 export function backendConfigState() {
   const deployment = (import.meta.env.VITE_DEPLOYMENT_ENV as string | undefined)?.trim()
   return validateBackendConfig({
@@ -38,6 +43,7 @@ export function backendConfigState() {
     deployment,
     dev: import.meta.env.DEV,
     demo: import.meta.env.VITE_ENABLE_DEMO === 'true',
+    previewReadOnly: isPreviewReadOnly(),
   })
 }
 

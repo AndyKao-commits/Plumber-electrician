@@ -4,12 +4,14 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { AppShell } from '@/components/AppShell'
 import { RequireAuth } from '@/components/RequireAuth'
 import { queryClient } from '@/lib/queryClient'
-import { backendConfigState } from '@/lib/supabaseConfig'
+import { backendConfigState, isPreviewReadOnly } from '@/lib/supabaseConfig'
 import { AttendancePage } from '@/pages/AttendancePage'
 import { HomePage } from '@/pages/HomePage'
 import { LineBindCallbackPage } from '@/pages/LineBindCallbackPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MorePage } from '@/pages/MorePage'
+import { NlpTestPage } from '@/pages/NlpTestPage'
+import { NlpTrainingPage } from '@/pages/NlpTrainingPage'
 import { AnnouncementAdmin } from '@/components/OrgAnnouncements'
 import { NotificationsPage } from '@/pages/NotificationsPage'
 import { PhotosPage } from '@/pages/PhotosPage'
@@ -55,6 +57,16 @@ export default function App() {
   const online = useSyncExternalStore(subscribeConnectivity, getOnlineSnapshot, () => true)
   if (backendConfigState() === 'blocked') {
     return <main role="alert" style={{ padding: 16 }}><h1>系統連線設定異常</h1><p>目前無法安全連線，已停止所有操作。請聯絡管理者確認環境設定。</p></main>
+  }
+  if (isPreviewReadOnly()) {
+    if (!online) return <main role="alert" style={{ padding: 16 }}><h1>目前網路未連線</h1><p>工程管家僅支援連線使用。</p></main>
+    return <QueryClientProvider client={queryClient}><BrowserRouter><Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/nlp-test" element={<Protected><NlpTestPage /></Protected>} />
+      <Route path="/nlp-training" element={<Protected><NlpTrainingPage /></Protected>} />
+      <Route path="/change-password" element={<main role="alert" style={{ padding: 16 }}>請在正式網站完成初次密碼設定，再返回語意預覽。</main>} />
+      <Route path="*" element={<Navigate to="/nlp-test" replace />} />
+    </Routes></BrowserRouter></QueryClientProvider>
   }
   return (
     <>
@@ -112,6 +124,8 @@ export default function App() {
             <Route path="/attendance" element={<Protected><AttendancePage /></Protected>} />
             <Route path="/expenses" element={<Protected><ExpensesPage /></Protected>} />
             <Route path="/more" element={<Protected><MorePage /></Protected>} />
+            <Route path="/nlp-test" element={<Protected><NlpTestPage /></Protected>} />
+            <Route path="/nlp-training" element={<Protected><NlpTrainingPage /></Protected>} />
             <Route path="/quotes" element={<Protected><QuotesPage /></Protected>} />
             <Route path="/quotes/:quoteId" element={<Protected><QuoteDetailPage /></Protected>} />
             <Route path="/notifications" element={<Protected><NotificationsPage /></Protected>} />
