@@ -1,0 +1,20 @@
+name: Phone Reminder Check
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check reminder dispatcher
+        run: deno check --config supabase/functions/web-push-reminders/deno.json supabase/functions/web-push-reminders/index.ts
+      - name: Verify dedicated cron authorization and safe public configuration
+        run: deno test --allow-env --config supabase/functions/web-push-reminders/deno.json supabase/functions/web-push-reminders/index_test.ts

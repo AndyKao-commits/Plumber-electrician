@@ -7,7 +7,9 @@ const manifest = JSON.parse(readFileSync('dist/manifest.webmanifest', 'utf8'))
 const calls = []
 const workbox = new Proxy({}, { get: (_, key) => (...args) => { calls.push({ key, args }) } })
 const self = { location: { href: 'https://fixture.invalid/sw.js' }, skipWaiting() {}, addEventListener() {} }
-const context = vm.createContext({ self, console, URL })
+const context = vm.createContext({ self, console, URL, importScripts: (...urls) => {
+  assert.deepEqual(urls, ['/push-notifications.js'], 'Only the phone notification handler may be imported')
+} })
 context.define = (deps, factory) => {
   if (typeof deps === 'string') throw new Error('Unexpected named service worker module')
   factory(...deps.map(dep => dep === 'exports' ? {} : workbox))
