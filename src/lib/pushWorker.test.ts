@@ -26,6 +26,11 @@ describe('phone push worker', () => {
     await work
     expect(w.showNotification).toHaveBeenCalledWith('早安', expect.objectContaining({ body: '記得打卡', data: { url: '/' } }))
   })
+  it('displays a visible fallback for a null payload', () => {
+    const w = worker()
+    w.handlers.push({ data: { json: () => null }, waitUntil: () => {} })
+    expect(w.showNotification).toHaveBeenCalledWith('工程管家提醒', expect.anything())
+  })
   it('always displays a visible fallback for invalid JSON', async () => {
     const w = worker()
     w.handlers.push({ data: { json: () => { throw new Error('bad JSON') } }, waitUntil: () => {} })

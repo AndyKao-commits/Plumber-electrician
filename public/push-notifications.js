@@ -2,6 +2,7 @@
 self.addEventListener('push', event => {
   let message = {}
   try { message = event.data?.json() || {} } catch { /* Always display a visible notification. */ }
+  if (!message || typeof message !== 'object') message = {}
   const url = message.url === '/attendance' ? '/attendance' : '/'
   event.waitUntil(self.registration.showNotification(
     typeof message.title === 'string' ? message.title : '工程管家提醒',

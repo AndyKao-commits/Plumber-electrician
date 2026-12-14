@@ -35,7 +35,7 @@ export async function enablePhoneNotifications(publicKey: string): Promise<void>
   return runOnlineOperation(async assertConnected => {
     if (!supabase) throw new Error('通知功能尚未開放。')
     // Must be the first await: Safari requires a direct button gesture for the permission prompt.
-    const permission = await Notification.requestPermission()
+    const permission = await Notification.requestPermission().catch(() => { throw new Error('無法取得通知權限，請從手機設定確認後再試。') })
     if (permission !== 'granted') throw new Error('尚未允許通知，請到手機或瀏覽器設定開啟工程管家的通知權限。')
     assertConnected()
     const registration = await activePushRegistration()
@@ -49,6 +49,7 @@ export async function enablePhoneNotifications(publicKey: string): Promise<void>
     }
     assertConnected()
     const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodePublicKey(publicKey) })
+      .catch(() => { throw new Error('此裝置暫時無法啟用通知，請確認通知權限與網路後再試。') })
     try {
       assertConnected()
       const keys = subscription.toJSON().keys
