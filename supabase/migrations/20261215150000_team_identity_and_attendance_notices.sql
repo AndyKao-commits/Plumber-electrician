@@ -10,6 +10,7 @@ declare
   v_org_id uuid := public.current_user_org_id();
   v_actor public.profiles%rowtype;
   v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\\s+', ' ', 'g');
+  v_old_name text;
   v_org public.organizations%rowtype;
 begin
   if auth.uid() is null or v_org_id is null then
@@ -27,6 +28,14 @@ begin
   where id = auth.uid() and organization_id = v_org_id and account_status = 'active';
   if not found then
     raise exception '找不到有效的團隊老闆帳號' using errcode = '42501';
+  end if;
+
+  select name into v_old_name
+  from public.organizations
+  where id = v_org_id
+  for update;
+  if not found then
+    raise exception '找不到團隊' using errcode = 'P0002';
   end if;
 
   update public.organizations
@@ -47,7 +56,7 @@ begin
     v_actor.name,
     'organization',
     v_org_id::text,
-    jsonb_build_object('name', v_org.name)::text,
+    jsonb_build_object('name', v_old_name)::text,
     jsonb_build_object('name', v_name)::text,
     'ok',
     '更新團隊名稱'
