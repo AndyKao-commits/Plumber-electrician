@@ -628,21 +628,21 @@ export function QuoteDetailPage() {
             {items.map((item, index) => {
               const isEditing = editingId === item.id
               return (
-                <article key={item.id} className={\`quote-item-row${isEditing ? ' is-editing' : ''}\`}>
+                <article key={item.id} className={`quote-item-row${isEditing ? ' is-editing' : ''}`}>
                   <button type="button" className="quote-item-summary" onClick={() => { if (canEdit) { if (isEditing) cancelInlineEdit(); else startInlineEdit(item) } }} aria-expanded={isEditing} disabled={!canEdit || busy}>
-                    <span className="quote-item-number">#${item.lineNo}</span>
+                    <span className="quote-item-number">#{item.lineNo}</span>
                     <span className="quote-item-copy"><strong>{item.description}</strong><small>{QUOTE_ITEM_KIND_LABELS[item.kind]} · {item.qty} {item.unit} × NT${item.unitPrice.toLocaleString()}</small></span>
                     <strong className="quote-item-amount">NT${item.amount.toLocaleString()}</strong>
                     {canEdit ? <span className="quote-item-chevron" aria-hidden="true">⌄</span> : null}
                   </button>
                   {isEditing && canEdit ? (
                     <form className="quote-inline-form" onSubmit={(e) => void saveInlineItem(e)}>
-                      <div className="field"><label htmlFor={\`quote-edit-description-${item.id}\`}>項目名稱</label><input id={\`quote-edit-description-${item.id}\`} value={editDescription} onChange={(e) => setEditDescription(e.target.value)} required /></div>
+                      <div className="field"><label htmlFor={`quote-edit-description-${item.id}`}>項目名稱</label><input id={`quote-edit-description-${item.id}`} value={editDescription} onChange={(e) => setEditDescription(e.target.value)} required /></div>
                       <div className="quote-entry-grid">
-                        <div className="field"><label htmlFor={\`quote-edit-kind-${item.id}\`}>類型</label><select id={\`quote-edit-kind-${item.id}\`} value={editKind} onChange={(e) => setEditKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
-                        <div className="field"><label htmlFor={\`quote-edit-unit-${item.id}\`}>單位</label><input id={\`quote-edit-unit-${item.id}\`} value={editUnit} onChange={(e) => setEditUnit(e.target.value)} required /></div>
-                        <div className="field"><label htmlFor={\`quote-edit-qty-${item.id}\`}>數量</label><input id={\`quote-edit-qty-${item.id}\`} type="number" min="0" step="0.001" value={editQty} onChange={(e) => setEditQty(e.target.value)} required /></div>
-                        <div className="field"><label htmlFor={\`quote-edit-price-${item.id}\`}>單價</label><input id={\`quote-edit-price-${item.id}\`} type="number" min="0" value={editUnitPrice} onChange={(e) => setEditUnitPrice(e.target.value)} required /></div>
+                        <div className="field"><label htmlFor={`quote-edit-kind-${item.id}`}>類型</label><select id={`quote-edit-kind-${item.id}`} value={editKind} onChange={(e) => setEditKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
+                        <div className="field"><label htmlFor={`quote-edit-unit-${item.id}`}>單位</label><input id={`quote-edit-unit-${item.id}`} value={editUnit} onChange={(e) => setEditUnit(e.target.value)} required /></div>
+                        <div className="field"><label htmlFor={`quote-edit-qty-${item.id}`}>數量</label><input id={`quote-edit-qty-${item.id}`} type="number" min="0" step="0.001" value={editQty} onChange={(e) => setEditQty(e.target.value)} required /></div>
+                        <div className="field"><label htmlFor={`quote-edit-price-${item.id}`}>單價</label><input id={`quote-edit-price-${item.id}`} type="number" min="0" value={editUnitPrice} onChange={(e) => setEditUnitPrice(e.target.value)} required /></div>
                       </div>
                       <div className="quote-inline-actions">
                         <button className="btn btn-steel" type="submit" disabled={busy}>儲存修改</button>
