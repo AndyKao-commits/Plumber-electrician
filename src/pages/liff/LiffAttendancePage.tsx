@@ -32,7 +32,7 @@ export function LiffAttendancePage() {
     setFlash(null)
     try {
       const record = await clockIn()
-      setFlash(record.latitude != null && record.longitude != null ? '已上班，GPS 已紀錄' : '已上班，但未取得 GPS；可在上班後重新紀錄地點')
+      setFlash(record.locationAddress ? `已上班，地址：${record.locationAddress}` : '已上班，地址已紀錄')
     } catch (e) {
       setError(e instanceof Error ? e.message : '上班失敗')
     }
@@ -42,8 +42,8 @@ export function LiffAttendancePage() {
     setError(null)
     setFlash(null)
     try {
-      await clockOut()
-      setFlash('已下班')
+      const record = await clockOut()
+      setFlash(record.locationAddress ? `已下班，地址：${record.locationAddress}` : '已下班，地址已紀錄')
     } catch (e) {
       setError(e instanceof Error ? e.message : '下班失敗')
     }
