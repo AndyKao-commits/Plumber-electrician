@@ -38,20 +38,20 @@ export default defineConfig({
         name: '工程管家',
         short_name: '工程管家',
         description: '水電工程行出勤、工地與採購管理',
-        theme_color: '#1B3A4B',
+        theme_color: '#172C3C',
         background_color: '#EEF3F4',
         display: 'standalone',
         start_url: '/',
         lang: 'zh-Hant',
         icons: [
           {
-            src: '/app-icon-192.png',
+            src: '/app-icon-v2-192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/app-icon-512.png',
+            src: '/app-icon-v2-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any maskable',

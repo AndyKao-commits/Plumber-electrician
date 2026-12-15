@@ -19,7 +19,7 @@ self.addEventListener('push', event => {
     {
       body: typeof message.body === 'string' ? message.body : '師傅辛苦了，記得照顧自己。',
       tag: typeof message.tag === 'string' ? message.tag : 'work-reminder',
-      icon: '/app-icon-192.png',
+      icon: '/app-icon-v2-192.png',
       data: { url },
     },
   ))
