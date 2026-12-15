@@ -32,7 +32,8 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'app-icon-192.png', 'app-icon-512.png'],
+      includeAssets: ['favicon.svg'],
+      includeManifestIcons: false,
       manifest: {
         name: '工程管家',
         short_name: '工程管家',
