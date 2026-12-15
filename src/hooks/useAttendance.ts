@@ -186,6 +186,7 @@ export function useAttendance(userId: string | undefined) {
           clockInAt: new Date().toISOString(),
           latitude: position.latitude,
           longitude: position.longitude,
+          locationAddress: position.address,
         }
         localDb.saveAttendance(record)
         localDb.saveLocationCheckin({
@@ -232,6 +233,7 @@ export function useAttendance(userId: string | undefined) {
             ...open,
             status: 'clocked_out' as const,
             clockOutAt: new Date().toISOString(),
+            locationAddress: position.address,
           }
           localDb.saveLocationCheckin({
             id: `loc-${crypto.randomUUID()}`,
