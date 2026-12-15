@@ -508,23 +508,30 @@ async function notifyAttendanceApprovers(
   action: '上班' | '下班',
 ): Promise<void> {
   try {
-    const [{ data: profile }, { data: site }] = await Promise.all([
+    const [{ data: profile }, { data: site }, { data: location }] = await Promise.all([
       sb().from('profiles').select('name').eq('id', record.userId).maybeSingle(),
       record.siteId
         ? sb().from('sites').select('name, address').eq('id', record.siteId).maybeSingle()
         : Promise.resolve({ data: null }),
+      sb()
+        .from('location_checkins')
+        .select('address, label')
+        .eq('attendance_id', record.id)
+        .order('recorded_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
     ])
     const personName = String(profile?.name ?? '成員').trim() || '成員'
     const siteName = site?.name ? String(site.name).trim() : ''
-    const address = site?.address ? String(site.address).trim() : ''
-    const place = siteName || address || (record.latitude != null && record.longitude != null
-      ? 'GPS 位置已記錄'
-      : '未指定工地')
+    const siteAddress = site?.address ? String(site.address).trim() : ''
+    const address = String(location?.address ?? '').trim()
+    const label = String(location?.label ?? '').trim()
+    const place = address || siteAddress || label || siteName || '地址解析失敗'
     const at = action === '上班' ? record.clockInAt : record.clockOutAt ?? new Date().toISOString()
     await safeNotifyApprovers({
       eventType: action === '上班' ? 'attendance.clock_in' : 'attendance.clock_out',
       title: `出勤：${action}打卡`,
-      detail: `${personName} 打卡${action} ${formatTaipei(new Date(at), 'HH:mm')} · 地點：${place}`,
+      detail: `${personName} 打卡${action} ${formatTaipei(new Date(at), 'HH:mm')} · 地址：${place}`,
       href: '/team',
       asTodo: false,
     })
@@ -532,6 +539,7 @@ async function notifyAttendanceApprovers(
     console.warn('[attendance] supervisor notification failed', error)
   }
 }
+
 
 const PROFILE_SELECT_CORE =
   'id, organization_id, name, role, email, login_id, phone, pay_type, line_user_id, finance_authorized, nickname, birth_date, job_title, hired_at, account_status, profile_notes, must_change_password, created_at'
@@ -2111,56 +2119,46 @@ export const supabaseRepos = {
 
   async clockIn(input: {
     userId: string
-    latitude?: number | null
-    longitude?: number | null
+    latitude: number
+    longitude: number
+    locationLabel: string
+    locationAddress: string
     assertConnected?: () => void
   }): Promise<AttendanceRecord> {
     const userId = requireUuid(input.userId, '使用者')
     input.assertConnected?.()
-    const open = await this.getOpenAttendance(userId, input.assertConnected)
-    if (open) throw new AppError('目前已在上班中，請先下班')
-
-    input.assertConnected?.()
-    const { data, error } = await sb()
-      .from('attendance')
-      .insert({
-        user_id: userId,
-        status: 'clocked_in',
-        clock_in_at: new Date().toISOString(),
-        latitude: input.latitude ?? null,
-        longitude: input.longitude ?? null,
-      })
-      .select(
-        'id, organization_id, user_id, status, clock_in_at, clock_out_at, site_id, job_type, latitude, longitude, note',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '上班打卡失敗'))
+    const { data, error } = await sb().rpc('clock_in_with_address_atomic', {
+      p_latitude: input.latitude,
+      p_longitude: input.longitude,
+      p_label: input.locationLabel,
+      p_address: input.locationAddress,
+    })
+    if (error || !data) throw new AppError(toUserMessage(error, '上班打卡失敗'))
     const record = mapAttendance(data)
+    if (record.userId !== userId) throw new AppError('出勤帳號不一致，請重新登入')
     void notifyAttendanceApprovers(record, '上班')
     return record
   },
 
-  async clockOut(userId: string, assertConnected?: () => void): Promise<AttendanceRecord> {
-    const uid = requireUuid(userId, '使用者')
-    assertConnected?.()
-    const open = await this.getOpenAttendance(uid, assertConnected)
-    if (!open) throw new AppError('目前沒有進行中的班次')
-
-    assertConnected?.()
-    const { data, error } = await sb()
-      .from('attendance')
-      .update({
-        status: 'clocked_out',
-        clock_out_at: new Date().toISOString(),
-      })
-      .eq('id', open.id)
-      .eq('user_id', uid)
-      .select(
-        'id, organization_id, user_id, status, clock_in_at, clock_out_at, site_id, job_type, latitude, longitude, note',
-      )
-      .single()
-    if (error) throw new AppError(toUserMessage(error, '下班打卡失敗'))
+  async clockOut(input: {
+    userId: string
+    latitude: number
+    longitude: number
+    locationLabel: string
+    locationAddress: string
+    assertConnected?: () => void
+  }): Promise<AttendanceRecord> {
+    const userId = requireUuid(input.userId, '使用者')
+    input.assertConnected?.()
+    const { data, error } = await sb().rpc('clock_out_with_address_atomic', {
+      p_latitude: input.latitude,
+      p_longitude: input.longitude,
+      p_label: input.locationLabel,
+      p_address: input.locationAddress,
+    })
+    if (error || !data) throw new AppError(toUserMessage(error, '下班打卡失敗'))
     const record = mapAttendance(data)
+    if (record.userId !== userId) throw new AppError('出勤帳號不一致，請重新登入')
     void notifyAttendanceApprovers(record, '下班')
     return record
   },
