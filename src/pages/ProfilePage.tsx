@@ -1,3 +1,4 @@
+import { PhoneNotificationSettings } from '@/components/PhoneNotificationSettings'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -154,6 +155,8 @@ export function ProfilePage() {
           職等：{roleLevelNameOf(user)}
         </p>
       </section>
+
+      {formal ? <PhoneNotificationSettings key={user.id} userId={user.id} /> : null}
 
       {formal ? (
         <section className="panel stack">

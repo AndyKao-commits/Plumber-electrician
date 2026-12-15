@@ -11,3 +11,7 @@ enable_anonymous_sign_ins = false
 
 [auth.email]
 enable_signup = false
+
+# This function validates a dedicated cron secret itself. Public config contains only a public VAPID key.
+[functions.web-push-reminders]
+verify_jwt = false

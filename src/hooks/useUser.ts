@@ -1,3 +1,4 @@
+import { stopPhoneNotificationsOnLogout } from '@/lib/phoneNotifications'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { clearPostLoginRedirect } from '@/components/RequireAuth'
 import type { AppUser } from '@/domain/types'
@@ -69,7 +70,10 @@ export function useUser() {
   const logoutMutation = useMutation({
     mutationFn: async () => {
       clearPostLoginRedirect()
-      if (formal) await supabaseRepos.signOut()
+      if (formal) {
+        await stopPhoneNotificationsOnLogout()
+        await supabaseRepos.signOut()
+      }
       localDb.setSessionUserId(null)
     },
     onSuccess: () => {

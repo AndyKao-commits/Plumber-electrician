@@ -54,6 +54,7 @@ export default defineConfig({
       workbox: {
         // Online-only: cache build assets, never business images or offline navigation.
         navigateFallback: null,
+        importScripts: ['/push-notifications.js'],
         globPatterns: ['**/*.{js,css,svg,woff,woff2,ico}'],
         runtimeCaching: [],
       },
