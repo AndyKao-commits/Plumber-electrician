@@ -503,6 +503,36 @@ function mapCaseOperatingCostRow(
 
 
 
+async function notifyAttendanceApprovers(
+  record: AttendanceRecord,
+  action: '上班' | '下班',
+): Promise<void> {
+  try {
+    const [{ data: profile }, { data: site }] = await Promise.all([
+      sb().from('profiles').select('name').eq('id', record.userId).maybeSingle(),
+      record.siteId
+        ? sb().from('sites').select('name, address').eq('id', record.siteId).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ])
+    const personName = String(profile?.name ?? '成員').trim() || '成員'
+    const siteName = site?.name ? String(site.name).trim() : ''
+    const address = site?.address ? String(site.address).trim() : ''
+    const place = siteName || address || (record.latitude != null && record.longitude != null
+      ? 'GPS 位置已記錄'
+      : '未指定工地')
+    const at = action === '上班' ? record.clockInAt : record.clockOutAt ?? new Date().toISOString()
+    await safeNotifyApprovers({
+      eventType: action === '上班' ? 'attendance.clock_in' : 'attendance.clock_out',
+      title: `出勤：${action}打卡`,
+      detail: `${personName} 打卡${action} ${formatTaipei(new Date(at), 'HH:mm')} · 地點：${place}`,
+      href: '/team',
+      asTodo: false,
+    })
+  } catch (error) {
+    console.warn('[attendance] supervisor notification failed', error)
+  }
+}
+
 const PROFILE_SELECT_CORE =
   'id, organization_id, name, role, email, login_id, phone, pay_type, line_user_id, finance_authorized, nickname, birth_date, job_title, hired_at, account_status, profile_notes, must_change_password, created_at'
 
@@ -823,6 +853,30 @@ export const supabaseRepos = {
     const { data, error } = await sb().from('organizations').select('name').eq('id', organizationId).single()
     if (error || !data?.name?.trim()) throw new AppError('無法確認報價公司名稱，請稍後再試')
     return data.name.trim()
+  },
+
+  async getCurrentOrganization(): Promise<{ id: string; name: string }> {
+    const me = await this.getCurrentUser()
+    if (!me) throw new AppError('尚未登入')
+    const { data, error } = await sb()
+      .from('organizations')
+      .select('id, name')
+      .eq('id', me.organizationId)
+      .single()
+    if (error || !data) throw new AppError(toUserMessage(error, '無法讀取團隊名稱'))
+    return { id: String(data.id), name: String(data.name ?? '').trim() || '未命名團隊' }
+  },
+
+  async renameCurrentOrganization(name: string): Promise<{ id: string; name: string }> {
+    const normalized = name.replace(/\s+/g, ' ').trim()
+    if (normalized.length < 2 || normalized.length > 50) {
+      throw new AppError('團隊名稱請填寫 2～50 個字')
+    }
+    const { data, error } = await sb().rpc('rename_current_organization', {
+      p_name: normalized,
+    })
+    if (error || !data) throw new AppError(toUserMessage(error, '無法更新團隊名稱'))
+    return { id: String(data.id), name: String(data.name ?? normalized).trim() }
   },
 
   async getCurrentUser(): Promise<AppUser | null> {
@@ -2082,13 +2136,7 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '上班打卡失敗'))
     const record = mapAttendance(data)
-    void safeNotifyApprovers({
-      eventType: 'attendance.clock_in',
-      title: '出勤：上班打卡',
-      detail: `成員已上班（${formatTaipei(new Date(record.clockInAt), 'HH:mm')}）`,
-      href: '/team',
-      asTodo: false,
-    })
+    void notifyAttendanceApprovers(record, '上班')
     return record
   },
 
@@ -2113,13 +2161,7 @@ export const supabaseRepos = {
       .single()
     if (error) throw new AppError(toUserMessage(error, '下班打卡失敗'))
     const record = mapAttendance(data)
-    void safeNotifyApprovers({
-      eventType: 'attendance.clock_out',
-      title: '出勤：下班打卡',
-      detail: `成員已下班（${formatTaipei(new Date(record.clockOutAt ?? new Date()), 'HH:mm')}）`,
-      href: '/team',
-      asTodo: false,
-    })
+    void notifyAttendanceApprovers(record, '下班')
     return record
   },
 
