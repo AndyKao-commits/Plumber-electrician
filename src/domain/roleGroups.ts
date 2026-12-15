@@ -22,7 +22,7 @@ export interface RoleGroupDefinition {
 export const BUILTIN_ROLE_GROUPS: RoleGroupDefinition[] = [
   {
     id: 'grp-owner',
-    name: '管理員',
+    name: '團隊老闆',
     template: 'owner',
     financeAuthorized: true,
     features: featuresForTemplate('owner'),
@@ -47,7 +47,7 @@ export const BUILTIN_ROLE_GROUPS: RoleGroupDefinition[] = [
 ]
 
 export const ROLE_GROUP_TEMPLATE_LABELS: Record<RoleGroupTemplate, string> = {
-  owner: '管理員（全部權限）',
+  owner: '團隊老闆（全部權限）',
   admin: '主管（營運核准，不含敏感財務）',
   member: '師傅（現場作業）',
   finance: '舊身分（師傅）',
@@ -120,10 +120,10 @@ export function roleLevelNameOf(
       }
     | null
     | undefined,
-): '管理員' | '主管' | '師傅' {
+): '團隊老闆' | '管理員' | '師傅' {
   if (!user) return '師傅'
-  if (isBossLike(user)) return '管理員'
-  if (user.accessTemplate === 'admin' || user.role === 'admin') return '主管'
+  if (isBossLike(user)) return '團隊老闆'
+  if (user.accessTemplate === 'admin' || user.role === 'admin') return '管理員'
   return '師傅'
 }
 
