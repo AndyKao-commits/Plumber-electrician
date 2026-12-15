@@ -247,9 +247,10 @@ export function useAttendance(userId: string | undefined) {
           })
           localDb.saveAttendance(closed)
           return closed
-      } catch (e) {
-        throw new Error(toUserMessage(e, '下班打卡失敗'))
-      }
+        } catch (e) {
+          throw new Error(toUserMessage(e, '下班打卡失敗'))
+        }
+      })
     },
     onSuccess: invalidate,
   })
