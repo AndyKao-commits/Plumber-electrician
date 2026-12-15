@@ -9,7 +9,7 @@ as $$
 declare
   v_org_id uuid := public.current_user_org_id();
   v_actor public.profiles%rowtype;
-  v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\\s+', ' ', 'g');
+  v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
   v_old_name text;
   v_org public.organizations%rowtype;
 begin
