@@ -7,6 +7,7 @@ import { toUserMessage } from '@/lib/errors'
 import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/connectivity'
 import { runOnlineOperation } from '@/lib/onlineOperation'
+import { reverseGeocode } from '@/lib/reverseGeocode'
 import { writeBearingQueryOptions } from '@/lib/queryClient'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { noticeKeys } from '@/hooks/useNotices'
@@ -25,22 +26,37 @@ function requireConnection(): void {
   if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
 }
 
-async function getPosition(): Promise<{
-  latitude: number | null
-  longitude: number | null
+async function getAddressPosition(): Promise<{
+  latitude: number
+  longitude: number
+  address: string
+  label: string
 }> {
-  if (!('geolocation' in navigator)) return { latitude: null, longitude: null }
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-        }),
-      () => resolve({ latitude: null, longitude: null }),
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60_000 },
-    )
+  if (!('geolocation' in navigator)) {
+    throw new Error('此裝置不支援 GPS，無法完成含地址的打卡')
+  }
+  const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: 15_000,
+      maximumAge: 0,
+    })
+  }).catch(() => {
+    throw new Error('無法取得 GPS，請開啟位置權限後再試')
   })
+  const latitude = position.coords.latitude
+  const longitude = position.coords.longitude
+  const geo = await reverseGeocode(latitude, longitude)
+  const address = geo?.address?.trim()
+  if (!address) {
+    throw new Error('暫時無法取得地址，請確認網路後重新打卡')
+  }
+  return {
+    latitude,
+    longitude,
+    address,
+    label: geo?.label?.trim() || address,
+  }
 }
 
 export function useAttendance(userId: string | undefined) {
@@ -148,14 +164,16 @@ export function useAttendance(userId: string | undefined) {
     mutationFn: async () => {
       if (!userId) throw new Error('尚未登入')
       return runOnlineOperation(async assertConnected => {
-      const pos = await getPosition()
+      const position = await getAddressPosition()
       try {
         assertConnected()
         if (formal) {
           return await supabaseRepos.clockIn({
             userId,
-            latitude: pos.latitude,
-            longitude: pos.longitude,
+            latitude: position.latitude,
+            longitude: position.longitude,
+            locationLabel: position.label,
+            locationAddress: position.address,
             assertConnected,
           })
         }
@@ -166,10 +184,22 @@ export function useAttendance(userId: string | undefined) {
           userId,
           status: 'clocked_in',
           clockInAt: new Date().toISOString(),
-          latitude: pos.latitude,
-          longitude: pos.longitude,
+          latitude: position.latitude,
+          longitude: position.longitude,
         }
         localDb.saveAttendance(record)
+        localDb.saveLocationCheckin({
+          id: `loc-${crypto.randomUUID()}`,
+          organizationId: record.organizationId,
+          userId,
+          recordedAt: record.clockInAt,
+          source: 'web_gps',
+          label: position.label,
+          address: position.address,
+          latitude: position.latitude,
+          longitude: position.longitude,
+          attendanceId: record.id,
+        })
         return record
       } catch (e) {
         throw new Error(toUserMessage(e, '上班打卡失敗'))
@@ -182,18 +212,41 @@ export function useAttendance(userId: string | undefined) {
   const clockOut = useMutation({
     mutationFn: async () => {
       if (!userId) throw new Error('尚未登入')
-      try {
-        requireConnection()
-        if (formal) return await runOnlineOperation(assertConnected => supabaseRepos.clockOut(userId, assertConnected))
-        const open = localDb.getOpenAttendance(userId)
-        if (!open) throw new Error('目前沒有進行中的班次')
-        const closed = {
-          ...open,
-          status: 'clocked_out' as const,
-          clockOutAt: new Date().toISOString(),
-        }
-        localDb.saveAttendance(closed)
-        return closed
+      return runOnlineOperation(async assertConnected => {
+        const position = await getAddressPosition()
+        try {
+          assertConnected()
+          if (formal) {
+            return await supabaseRepos.clockOut({
+              userId,
+              latitude: position.latitude,
+              longitude: position.longitude,
+              locationLabel: position.label,
+              locationAddress: position.address,
+              assertConnected,
+            })
+          }
+          const open = localDb.getOpenAttendance(userId)
+          if (!open) throw new Error('目前沒有進行中的班次')
+          const closed = {
+            ...open,
+            status: 'clocked_out' as const,
+            clockOutAt: new Date().toISOString(),
+          }
+          localDb.saveLocationCheckin({
+            id: `loc-${crypto.randomUUID()}`,
+            organizationId: open.organizationId,
+            userId,
+            recordedAt: closed.clockOutAt,
+            source: 'web_gps',
+            label: position.label,
+            address: position.address,
+            latitude: position.latitude,
+            longitude: position.longitude,
+            attendanceId: open.id,
+          })
+          localDb.saveAttendance(closed)
+          return closed
       } catch (e) {
         throw new Error(toUserMessage(e, '下班打卡失敗'))
       }
