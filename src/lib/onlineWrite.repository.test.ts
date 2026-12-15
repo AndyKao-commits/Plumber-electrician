@@ -47,20 +47,27 @@ describe('interrupted repository writes', () => {
     expect(db.from).not.toHaveBeenCalled()
   })
 
-  it('does not clock in or out after interrupted shift lookup', async () => {
-    const open = vi.spyOn(supabaseRepos, 'getOpenAttendance').mockImplementation(async () => {
+  it('does not accept clock in or out after an interrupted atomic address write', async () => {
+    db.rpc.mockImplementation(async () => {
       interrupt()
-      return null
+      return { data: { id: sid, organization_id: actor.organizationId, user_id: actor.id }, error: null }
     })
-    await expect(supabaseRepos.clockIn({ userId: actor.id, assertConnected: connection.assertConnected })).rejects.toThrow(/網路中斷/)
-    expect(db.from).not.toHaveBeenCalled()
+    const location = {
+      latitude: 25.05,
+      longitude: 121.52,
+      locationLabel: '臺北市 中山區',
+      locationAddress: '臺北市 中山區 南京東路',
+      assertConnected: connection.assertConnected,
+    }
+    await expect(supabaseRepos.clockIn({ userId: actor.id, ...location })).rejects.toThrow(/網路中斷/)
+    expect(db.rpc).toHaveBeenCalledWith('clock_in_with_address_atomic', expect.any(Object))
     connection.dispose()
     connection = beginOnlineOperation(events, () => true)
-    open.mockImplementation(async () => {
+    db.rpc.mockImplementation(async () => {
       interrupt()
-      return { id: sid } as NonNullable<Awaited<ReturnType<typeof supabaseRepos.getOpenAttendance>>>
+      return { data: { id: sid, organization_id: actor.organizationId, user_id: actor.id }, error: null }
     })
-    await expect(supabaseRepos.clockOut(actor.id, connection.assertConnected)).rejects.toThrow(/網路中斷/)
-    expect(db.from).not.toHaveBeenCalled()
+    await expect(supabaseRepos.clockOut({ userId: actor.id, ...location, assertConnected: connection.assertConnected })).rejects.toThrow(/網路中斷/)
+    expect(db.rpc).toHaveBeenCalledWith('clock_out_with_address_atomic', expect.any(Object))
   })
 })

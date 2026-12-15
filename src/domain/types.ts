@@ -276,6 +276,8 @@ export interface AttendanceRecord {
   latitude?: number | null
   longitude?: number | null
   note?: string | null
+  /** Resolved GPS address returned immediately after a clock event. */
+  locationAddress?: string | null
 }
 
 export type AttendanceCorrectionStatus = 'pending' | 'approved' | 'rejected'

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { useExpenseCategories } from '@/hooks/useExpenseCategories'
@@ -8,10 +9,14 @@ import { useSites } from '@/hooks/useSites'
 import { selectAccountingSites } from '@/domain/siteStatus'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
+import { isFormalMode } from '@/lib/dataMode'
+import { supabaseRepos } from '@/lib/supabaseRepos'
 import { beginOnlineOperation } from '@/lib/onlineOperation'
 
 export function SettingsPage() {
   const { user } = useUser()
+  const queryClient = useQueryClient()
+  const formal = isFormalMode()
   const {
     settings,
     isLoading,
@@ -58,6 +63,8 @@ export function SettingsPage() {
 
   const categoryMoveLock = useRef(false)
   const [reportThreshold, setReportThreshold] = useState('')
+  const [organizationName, setOrganizationName] = useState('')
+  const [organizationSaved, setOrganizationSaved] = useState(false)
   const [saved, setSaved] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState('')
   const [newCategoryIcon, setNewCategoryIcon] = useState('')
@@ -69,9 +76,28 @@ export function SettingsPage() {
   const [lineRichMenuResult, setLineRichMenuResult] = useState<string | null>(null)
   const [lineRichMenuError, setLineRichMenuError] = useState<string | null>(null)
 
+  const organizationQuery = useQuery({
+    queryKey: ['organization', user?.organizationId],
+    enabled: Boolean(user && formal),
+    queryFn: () => supabaseRepos.getCurrentOrganization(),
+  })
+  const renameOrganizationMutation = useMutation({
+    mutationFn: () => supabaseRepos.renameCurrentOrganization(organizationName),
+    onSuccess: () => {
+      setOrganizationSaved(true)
+      void queryClient.invalidateQueries({ queryKey: ['organization', user?.organizationId] })
+    },
+  })
+
   useEffect(() => {
     setReportThreshold(String(settings.reportReviewThresholdNtd))
   }, [settings])
+
+  useEffect(() => {
+    if (organizationQuery.data?.name) {
+      setOrganizationName(organizationQuery.data.name)
+    }
+  }, [organizationQuery.data?.name])
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -268,6 +294,56 @@ export function SettingsPage() {
           支出分類由資料庫統一管理，網站與 LINE LIFF 會讀取相同清單。
         </p>
       </section>
+
+      {formal ? (
+        <form
+          className="panel stack"
+          onSubmit={(event) => {
+            event.preventDefault()
+            setOrganizationSaved(false)
+            void renameOrganizationMutation.mutateAsync()
+          }}
+        >
+          <div>
+            <strong>團隊名稱</strong>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.9rem' }}>
+              會顯示在全站首頁頂端，例如「偉豐工程／高師傅」。
+            </p>
+          </div>
+          <div className="field">
+            <label htmlFor="organization-name">顯示名稱</label>
+            <input
+              id="organization-name"
+              value={organizationName}
+              onChange={(event) => setOrganizationName(event.target.value)}
+              minLength={2}
+              maxLength={50}
+              required
+              disabled={organizationQuery.isLoading || renameOrganizationMutation.isPending}
+            />
+          </div>
+          <button
+            className="btn btn-steel"
+            type="submit"
+            disabled={organizationQuery.isLoading || renameOrganizationMutation.isPending}
+          >
+            {renameOrganizationMutation.isPending ? '儲存中…' : '儲存團隊名稱'}
+          </button>
+          {organizationQuery.error ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>無法讀取團隊名稱，請重新整理後再試。</p>
+          ) : null}
+          {renameOrganizationMutation.error ? (
+            <p style={{ color: 'var(--danger)', margin: 0 }}>
+              {renameOrganizationMutation.error instanceof Error
+                ? renameOrganizationMutation.error.message
+                : '無法儲存團隊名稱'}
+            </p>
+          ) : null}
+          {organizationSaved && !renameOrganizationMutation.error ? (
+            <p role="status" className="muted" style={{ margin: 0 }}>團隊名稱已更新。</p>
+          ) : null}
+        </form>
+      ) : null}
 
       {isLoading ? <div className="empty">載入中…</div> : null}
       {error ? (
