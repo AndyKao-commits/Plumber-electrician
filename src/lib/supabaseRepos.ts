@@ -2137,7 +2137,7 @@ export const supabaseRepos = {
     const record = mapAttendance(data)
     if (record.userId !== userId) throw new AppError('出勤帳號不一致，請重新登入')
     void notifyAttendanceApprovers(record, '上班')
-    return record
+    return { ...record, locationAddress: input.locationAddress }
   },
 
   async clockOut(input: {
@@ -2160,7 +2160,7 @@ export const supabaseRepos = {
     const record = mapAttendance(data)
     if (record.userId !== userId) throw new AppError('出勤帳號不一致，請重新登入')
     void notifyAttendanceApprovers(record, '下班')
-    return record
+    return { ...record, locationAddress: input.locationAddress }
   },
 
   async assignSite(userId: string, siteId: string): Promise<AttendanceRecord> {
