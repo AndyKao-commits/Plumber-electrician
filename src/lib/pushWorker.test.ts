@@ -24,7 +24,14 @@ describe('phone push worker', () => {
     let work: Promise<unknown> | undefined
     w.handlers.push({ data: { json: () => ({ title: '早安', body: '記得打卡', url: 'https://evil.test' }) }, waitUntil: (p: Promise<unknown>) => { work = p } })
     await work
-    expect(w.showNotification).toHaveBeenCalledWith('早安', expect.objectContaining({ body: '記得打卡', data: { url: '/' } }))
+    expect(w.showNotification).toHaveBeenCalledWith('早安', expect.objectContaining({ body: '記得打卡', icon: '/app-icon-192.png', data: { url: '/' } }))
+  })
+  it('keeps a safe internal notice destination', async () => {
+    const w = worker()
+    let work: Promise<unknown> | undefined
+    w.handlers.push({ data: { json: () => ({ title: '待辦已建立', body: '購買材料', url: '/todos?filter=open' }) }, waitUntil: (p: Promise<unknown>) => { work = p } })
+    await work
+    expect(w.showNotification).toHaveBeenCalledWith('待辦已建立', expect.objectContaining({ data: { url: '/todos?filter=open' } }))
   })
   it('displays a visible fallback for a null payload', () => {
     const w = worker()
