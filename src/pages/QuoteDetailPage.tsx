@@ -116,6 +116,11 @@ export function QuoteDetailPage() {
   const [unit, setUnit] = useState('式')
   const [unitPrice, setUnitPrice] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editKind, setEditKind] = useState<QuotationItemKind>('material')
+  const [editDescription, setEditDescription] = useState('')
+  const [editQty, setEditQty] = useState('1')
+  const [editUnit, setEditUnit] = useState('式')
+  const [editUnitPrice, setEditUnitPrice] = useState('')
 
   useEffect(() => {
     if (!quote) return
@@ -204,32 +209,45 @@ export function QuoteDetailPage() {
     setActionError(null)
     setActionSuccess(null)
     try {
-      if (editingId) {
-        await updateItem({
-          itemId: editingId,
-          patch: {
-            kind,
-            description,
-            qty: Number(qty) || 0,
-            unit,
-            unitPrice: Number(unitPrice) || 0,
-          },
-        })
-        setEditingId(null)
-      } else {
-        await addItem({
-          kind,
-          description,
-          qty: Number(qty) || 0,
-          unit,
-          unitPrice: Number(unitPrice) || 0,
-        })
-      }
+      await addItem({ kind, description, qty: Number(qty) || 0, unit, unitPrice: Number(unitPrice) || 0 })
       setDescription('')
       setUnitPrice('')
       setQty('1')
+      setActionSuccess('細項已加入')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '細項儲存失敗')
+    }
+  }
+
+  function startInlineEdit(item: (typeof items)[number]) {
+    setEditingId(item.id)
+    setEditKind(item.kind)
+    setEditDescription(item.description)
+    setEditQty(String(item.qty))
+    setEditUnit(item.unit)
+    setEditUnitPrice(String(item.unitPrice))
+  }
+
+  function cancelInlineEdit() {
+    setEditingId(null)
+    setEditDescription('')
+    setEditUnitPrice('')
+  }
+
+  async function saveInlineItem(e: FormEvent) {
+    e.preventDefault()
+    if (!editingId) return
+    setActionError(null)
+    setActionSuccess(null)
+    try {
+      await updateItem({
+        itemId: editingId,
+        patch: { kind: editKind, description: editDescription, qty: Number(editQty) || 0, unit: editUnit, unitPrice: Number(editUnitPrice) || 0 },
+      })
+      cancelInlineEdit()
+      setActionSuccess('細項已更新')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '細項更新失敗')
     }
   }
 
@@ -325,7 +343,7 @@ export function QuoteDetailPage() {
   }
 
   return (
-    <div className="stack fade-up">
+    <div className="stack fade-up quote-detail-page">
       <section className="panel stack">
         <div className="row between">
           <Link to="/quotes" className="btn btn-ghost">
@@ -575,164 +593,71 @@ export function QuoteDetailPage() {
         </form>
       </section>
 
-      <section className="panel stack">
-        <strong>報價細項</strong>
-        {items.length === 0 ? (
-          <div className="empty">尚無細項</div>
-        ) : (
-          <div className="stack">
-            {items.map((item, index) => (
-              <div key={item.id} className="site-link stack">
-                <div className="stack" style={{ minWidth: 0, gap: 8 }}>
-                  <strong style={{ overflowWrap: 'anywhere' }}>
-                    #{item.lineNo} {QUOTE_ITEM_KIND_LABELS[item.kind]} ·{' '}
-                    {item.description}
-                  </strong>
-                  {canEdit ? (
-                    <div className="quote-item-actions">
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        aria-label="向上移動細項"
-                        disabled={busy || index === 0}
-                        onClick={() => {
-                          const ids = items.map((i) => i.id)
-                          ;[ids[index - 1], ids[index]] = [
-                            ids[index],
-                            ids[index - 1],
-                          ]
-                          void reorderItems(ids)
-                        }}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        aria-label="向下移動細項"
-                        disabled={busy || index === items.length - 1}
-                        onClick={() => {
-                          const ids = items.map((i) => i.id)
-                          ;[ids[index + 1], ids[index]] = [
-                            ids[index],
-                            ids[index + 1],
-                          ]
-                          void reorderItems(ids)
-                        }}
-                      >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        onClick={() => {
-                          setEditingId(item.id)
-                          setKind(item.kind)
-                          setDescription(item.description)
-                          setQty(String(item.qty))
-                          setUnit(item.unit)
-                          setUnitPrice(String(item.unitPrice))
-                        }}
-                      >
-                        編輯
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={busy}
-                        onClick={() =>
-                          void removeItem(item.id).catch((e: unknown) =>
-                            setActionError(
-                              e instanceof Error ? e.message : '刪除失敗',
-                            ),
-                          )
-                        }
-                      >
-                        刪除
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-                <p className="muted" style={{ margin: 0 }}>
-                  {item.qty} {item.unit} × NT${item.unitPrice.toLocaleString()} ={' '}
-                  NT${item.amount.toLocaleString()}
-                </p>
-              </div>
-            ))}
+      <section className="panel stack quote-editor">
+        <div className="row between" style={{ gap: 12 }}>
+          <div>
+            <strong>快速加入細項</strong>
+            <p className="muted quote-editor-hint">輸入後直接加入，下方清單會立即更新。</p>
           </div>
-        )}
-
+          <span className="badge steel">{items.length} 項</span>
+        </div>
         {canEdit ? (
-          <form className="stack" onSubmit={(e) => void submitItem(e)}>
-            <strong>{editingId ? '編輯細項' : '新增細項'}</strong>
-            <div className="grid-2">
-              <div className="field">
-                <label>類型</label>
-                <select
-                  value={kind}
-                  onChange={(e) => setKind(e.target.value as QuotationItemKind)}
-                >
-                  <option value="material">材料</option>
-                  <option value="labor">工資</option>
-                  <option value="other">其他</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>單位</label>
-                <input value={unit} onChange={(e) => setUnit(e.target.value)} />
-              </div>
-            </div>
+          <form className="stack quote-quick-form" onSubmit={(e) => void submitItem(e)}>
             <div className="field">
-              <label>說明</label>
-              <input
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                required
-              />
+              <label htmlFor="quote-item-description">項目名稱</label>
+              <input id="quote-item-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="例如：廚房插座新增" required />
             </div>
-            <div className="grid-2">
-              <div className="field">
-                <label>數量</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.001"
-                  value={qty}
-                  onChange={(e) => setQty(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label>單價</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={unitPrice}
-                  onChange={(e) => setUnitPrice(e.target.value)}
-                  required
-                />
-              </div>
+            <div className="quote-entry-grid">
+              <div className="field"><label htmlFor="quote-item-kind">類型</label><select id="quote-item-kind" value={kind} onChange={(e) => setKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
+              <div className="field"><label htmlFor="quote-item-unit">單位</label><input id="quote-item-unit" value={unit} onChange={(e) => setUnit(e.target.value)} required /></div>
+              <div className="field"><label htmlFor="quote-item-qty">數量</label><input id="quote-item-qty" type="number" min="0" step="0.001" value={qty} onChange={(e) => setQty(e.target.value)} required /></div>
+              <div className="field"><label htmlFor="quote-item-price">單價</label><input id="quote-item-price" type="number" min="0" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} required /></div>
             </div>
-            <div className="row" style={{ gap: 8 }}>
-              <button className="btn btn-steel" type="submit" disabled={busy}>
-                {editingId ? '更新細項' : '加入細項'}
-              </button>
-              {editingId ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => {
-                    setEditingId(null)
-                    setDescription('')
-                    setUnitPrice('')
-                  }}
-                >
-                  取消編輯
-                </button>
-              ) : null}
+            <div className="row between" style={{ gap: 12 }}>
+              <span className="quote-line-preview">本項 NT${((Number(qty) || 0) * (Number(unitPrice) || 0)).toLocaleString()}</span>
+              <button className="btn btn-steel" type="submit" disabled={busy}>加入細項</button>
             </div>
           </form>
-        ) : null}
+        ) : <p className="muted">此報價目前不可再新增或修改細項</p>}
+      </section>
+
+      <section className="panel stack quote-items-panel">
+        <div className="row between"><strong>報價明細</strong><span className="muted">點選項目即可原地修改</span></div>
+        {items.length === 0 ? <div className="empty">尚無細項，從上方開始加入。</div> : (
+          <div className="quote-items-list">
+            {items.map((item, index) => {
+              const isEditing = editingId === item.id
+              return (
+                <article key={item.id} className={\`quote-item-row${isEditing ? ' is-editing' : ''}\`}>
+                  <button type="button" className="quote-item-summary" onClick={() => { if (canEdit) { if (isEditing) cancelInlineEdit(); else startInlineEdit(item) } }} aria-expanded={isEditing} disabled={!canEdit || busy}>
+                    <span className="quote-item-number">#${item.lineNo}</span>
+                    <span className="quote-item-copy"><strong>{item.description}</strong><small>{QUOTE_ITEM_KIND_LABELS[item.kind]} · {item.qty} {item.unit} × NT${item.unitPrice.toLocaleString()}</small></span>
+                    <strong className="quote-item-amount">NT${item.amount.toLocaleString()}</strong>
+                    {canEdit ? <span className="quote-item-chevron" aria-hidden="true">⌄</span> : null}
+                  </button>
+                  {isEditing && canEdit ? (
+                    <form className="quote-inline-form" onSubmit={(e) => void saveInlineItem(e)}>
+                      <div className="field"><label htmlFor={\`quote-edit-description-${item.id}\`}>項目名稱</label><input id={\`quote-edit-description-${item.id}\`} value={editDescription} onChange={(e) => setEditDescription(e.target.value)} required /></div>
+                      <div className="quote-entry-grid">
+                        <div className="field"><label htmlFor={\`quote-edit-kind-${item.id}\`}>類型</label><select id={\`quote-edit-kind-${item.id}\`} value={editKind} onChange={(e) => setEditKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
+                        <div className="field"><label htmlFor={\`quote-edit-unit-${item.id}\`}>單位</label><input id={\`quote-edit-unit-${item.id}\`} value={editUnit} onChange={(e) => setEditUnit(e.target.value)} required /></div>
+                        <div className="field"><label htmlFor={\`quote-edit-qty-${item.id}\`}>數量</label><input id={\`quote-edit-qty-${item.id}\`} type="number" min="0" step="0.001" value={editQty} onChange={(e) => setEditQty(e.target.value)} required /></div>
+                        <div className="field"><label htmlFor={\`quote-edit-price-${item.id}\`}>單價</label><input id={\`quote-edit-price-${item.id}\`} type="number" min="0" value={editUnitPrice} onChange={(e) => setEditUnitPrice(e.target.value)} required /></div>
+                      </div>
+                      <div className="quote-inline-actions">
+                        <button className="btn btn-steel" type="submit" disabled={busy}>儲存修改</button>
+                        <button className="btn btn-ghost" type="button" disabled={busy} onClick={cancelInlineEdit}>取消</button>
+                        <button type="button" className="btn btn-ghost" aria-label="向上移動細項" disabled={busy || index === 0} onClick={() => { const ids = items.map((i) => i.id); [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; void reorderItems(ids) }}>↑</button>
+                        <button type="button" className="btn btn-ghost" aria-label="向下移動細項" disabled={busy || index === items.length - 1} onClick={() => { const ids = items.map((i) => i.id); [ids[index + 1], ids[index]] = [ids[index], ids[index + 1]]; void reorderItems(ids) }}>↓</button>
+                        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void removeItem(item.id).then(() => { cancelInlineEdit(); setActionSuccess('細項已刪除') }).catch((e: unknown) => setActionError(e instanceof Error ? e.message : '刪除失敗'))}>刪除</button>
+                      </div>
+                    </form>
+                  ) : null}
+                </article>
+              )
+            })}
+          </div>
+        )}
       </section>
 
       <ChangeOrdersPanel
@@ -814,6 +739,11 @@ export function QuoteDetailPage() {
         onError={setActionError}
         onSuccess={setActionSuccess}
       />
+
+      <div className="quote-total-bar" aria-label="報價總額">
+        <span><small>目前總額</small><strong>NT${totals.total.toLocaleString()}</strong></span>
+        <button type="button" className="btn btn-steel" onClick={() => document.getElementById('export-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>預覽／匯出</button>
+      </div>
 
       <section className="panel stack">
         <strong>金額摘要</strong>
