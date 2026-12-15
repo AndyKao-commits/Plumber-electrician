@@ -1366,3 +1366,196 @@ button {
   gap: 10px;
 }
 .nlp-management input[type='checkbox'] { width: 20px; height: 20px; flex: none; }
+
+
+/* Quote editor: quick entry, inline rows, and a thumb-friendly total bar. */
+.quote-detail-page {
+  padding-bottom: 82px;
+}
+
+.quote-editor-hint {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+}
+
+.quote-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.quote-line-preview {
+  color: var(--color-primary);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quote-item-row {
+  overflow: hidden;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: var(--color-surface);
+}
+
+.quote-item-row.is-editing {
+  border-color: var(--color-link);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-link) 12%, transparent);
+}
+
+.quote-item-summary {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 70px;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.quote-item-summary:enabled {
+  cursor: pointer;
+}
+
+.quote-item-summary:enabled:hover {
+  background: color-mix(in srgb, var(--color-link) 6%, var(--color-surface));
+}
+
+.quote-item-number {
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-item-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.quote-item-copy strong,
+.quote-item-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quote-item-copy small {
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+
+.quote-item-amount {
+  color: var(--color-primary);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.quote-item-chevron {
+  color: var(--ink-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.quote-item-row.is-editing .quote-item-chevron {
+  transform: rotate(180deg);
+}
+
+.quote-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.quote-inline-form > .field {
+  margin-top: 12px;
+}
+
+.quote-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quote-inline-actions .btn {
+  min-height: 42px;
+  padding: 10px 12px;
+}
+
+.quote-total-bar {
+  position: fixed;
+  z-index: 12;
+  left: 50%;
+  bottom: max(78px, calc(70px + env(safe-area-inset-bottom, 0px)));
+  transform: translateX(-50%);
+  width: min(688px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 66px;
+  padding: 8px 10px 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--color-primary) 16%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.quote-total-bar span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.quote-total-bar small {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.quote-total-bar strong {
+  color: var(--color-primary);
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.quote-total-bar .btn {
+  min-height: 46px;
+  padding: 10px 14px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .quote-entry-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 380px) {
+  .quote-item-summary {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .quote-item-chevron {
+    display: none;
+  }
+
+  .quote-item-amount {
+    font-size: 0.82rem;
+  }
+}
