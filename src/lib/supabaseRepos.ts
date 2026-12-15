@@ -2133,6 +2133,7 @@ export const supabaseRepos = {
       p_label: input.locationLabel,
       p_address: input.locationAddress,
     })
+    input.assertConnected?.()
     if (error || !data) throw new AppError(toUserMessage(error, '上班打卡失敗'))
     const record = mapAttendance(data)
     if (record.userId !== userId) throw new AppError('出勤帳號不一致，請重新登入')
@@ -2156,6 +2157,7 @@ export const supabaseRepos = {
       p_label: input.locationLabel,
       p_address: input.locationAddress,
     })
+    input.assertConnected?.()
     if (error || !data) throw new AppError(toUserMessage(error, '下班打卡失敗'))
     const record = mapAttendance(data)
     if (record.userId !== userId) throw new AppError('出勤帳號不一致，請重新登入')
