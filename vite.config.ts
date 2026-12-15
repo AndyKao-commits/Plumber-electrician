@@ -33,6 +33,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
+      includeManifestIcons: false,
       manifest: {
         name: '工程管家',
         short_name: '工程管家',
@@ -43,6 +44,18 @@ export default defineConfig({
         start_url: '/',
         lang: 'zh-Hant',
         icons: [
+          {
+            src: '/app-icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/app-icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any maskable',
+          },
           {
             src: '/favicon.svg',
             sizes: 'any',
