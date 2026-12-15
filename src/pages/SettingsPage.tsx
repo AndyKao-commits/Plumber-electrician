@@ -9,6 +9,8 @@ import { useSites } from '@/hooks/useSites'
 import { selectAccountingSites } from '@/domain/siteStatus'
 import { useUser } from '@/hooks/useUser'
 import { supabase } from '@/lib/supabase'
+import { isFormalMode } from '@/lib/dataMode'
+import { supabaseRepos } from '@/lib/supabaseRepos'
 import { beginOnlineOperation } from '@/lib/onlineOperation'
 
 export function SettingsPage() {
