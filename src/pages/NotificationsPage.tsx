@@ -1,3 +1,4 @@
+import { TestPhoneNotification } from '@/components/TestPhoneNotification'
 import { Link } from 'react-router-dom'
 import { useNotices } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
@@ -35,6 +36,7 @@ export function NotificationsPage() {
             </button>
           ) : null}
         </div>
+        <TestPhoneNotification />
       </section>
 
       <section className="stack">
