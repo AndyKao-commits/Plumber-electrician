@@ -83,6 +83,8 @@ jobs:
 
       - name: Organization announcement authorization and dismissal
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql
+      - name: Account team membership limits
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/organization_membership_limits.sql
 
   isolated-baseline-postgres17:
     runs-on: ubuntu-latest
@@ -194,3 +196,5 @@ jobs:
 
       - name: Organization announcement authorization and dismissal
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql
+      - name: Account team membership limits
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/organization_membership_limits.sql
