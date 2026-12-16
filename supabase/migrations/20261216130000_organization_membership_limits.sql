@@ -59,7 +59,6 @@ ON CONFLICT (user_id, organization_id) DO NOTHING;
 CREATE OR REPLACE FUNCTION public.seed_profile_organization_membership()
 RETURNS trigger
 LANGUAGE plpgsql
-SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
