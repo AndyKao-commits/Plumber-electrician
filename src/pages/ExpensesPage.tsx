@@ -36,6 +36,7 @@ import { formatTaipei, taipeiDateString } from '@/lib/time'
 import { supabase } from '@/lib/supabase'
 import { runOnlineOperation } from '@/lib/onlineOperation'
 import { supabaseRepos } from '@/lib/supabaseRepos'
+import { WorkIcon } from '@/components/WorkIcon'
 
 function currentMonth(): string {
   return taipeiDateString().slice(0, 7)
@@ -119,6 +120,7 @@ export function ExpensesPage() {
   const entryLock = useRef(false)
   const [entryForm, setEntryForm] = useState<'expense' | 'receipt' | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [financeView, setFinanceView] = useState<'overview' | 'advances' | 'ledger'>('overview')
   const [filterMonth, setFilterMonth] = useState(currentMonth)
   const [filterKind, setFilterKind] = useState<LedgerEntryKind | 'all'>('all')
   /** Default: hide voided (cancelled) rows — they are not registered. */
@@ -132,12 +134,14 @@ export function ExpensesPage() {
     setFilterKind(filter.kind)
     setFilterStatus(filter.status)
     setFilterSiteId(filter.siteId)
+    setFinanceView('ledger')
     setDetailsOpen(true)
     const id = window.setTimeout(() => document.getElementById('ledger-detail')?.scrollIntoView({ block: 'start' }), 60)
     return () => window.clearTimeout(id)
   }, [pendingType])
   useEffect(() => {
     if (focus !== 'expense' && focus !== 'receipt') return
+    setFinanceView('overview')
     setEntryForm(focus)
     const id = window.setTimeout(() => document.getElementById(`report-${focus}`)?.scrollIntoView({ block: 'start' }), 60)
     return () => window.clearTimeout(id)
@@ -254,6 +258,7 @@ export function ExpensesPage() {
     setFilterKind(filter.kind)
     setFilterStatus(filter.status)
     setFilterSiteId(filter.siteId)
+    setFinanceView('ledger')
     setDetailsOpen(true)
     window.setTimeout(() => document.getElementById('ledger-detail')?.scrollIntoView({ block: 'start' }), 60)
   }
@@ -411,16 +416,43 @@ export function ExpensesPage() {
   }
 
   return (
-    <div className="stack fade-up">
+    <div className="stack fade-up workspace-finance-page">
+      {entryForm || financeView !== 'overview' ? <div className="workspace-page-heading"><button type="button" className="btn btn-ghost workspace-return" disabled={submittingEntry} onClick={() => {setEntryForm(null);setFinanceView('overview')}}>← 返回收支</button></div> : null}
+      <div className="stack workspace-site-tab-content" hidden={entryForm !== null || financeView !== 'overview'}>
+      <div className="workspace-site-hero stack">
+        <h1>收支與核銷</h1>
+      </div>
       <section className="panel stack">
-        <strong>收支管理</strong>
-        <div className="finance-actions">
-          <button type="button" className="btn btn-primary" disabled={submittingEntry} aria-expanded={entryForm === 'expense'} onClick={() => setEntryForm(v => v === 'expense' ? null : 'expense')}>＋ 回報支出</button>
-          <button type="button" className="btn btn-primary" disabled={submittingEntry} aria-expanded={entryForm === 'receipt'} onClick={() => setEntryForm(v => v === 'receipt' ? null : 'receipt')}>＋ 回報收款</button>
+        <div className="row between"><h2 className="workspace-section-title">本月摘要</h2><span className="muted">{currentMonth().replace('-', ' 年 ')} 月</span></div>
+        <div className="workspace-finance-metrics">
+          <div><span><WorkIcon name="income" />收款</span><strong>NT$ {ledgerSummary.receiptTotal.toLocaleString()}</strong></div>
+          <div><span><WorkIcon name="expense" />支出</span><strong>NT$ {ledgerSummary.expenseTotal.toLocaleString()}</strong></div>
+          <div><span><WorkIcon name="wallet" />淨額</span><strong>NT$ {ledgerSummary.net.toLocaleString()}</strong></div>
         </div>
+        <small className="muted">僅計入已確認收支</small>
       </section>
+      <div className="workspace-shortcuts workspace-finance-actions">
+        <button type="button" disabled={submittingEntry} onClick={() => setEntryForm('expense')}><WorkIcon name="expense" />回報支出</button>
+        <button type="button" disabled={submittingEntry} onClick={() => setEntryForm('receipt')}><WorkIcon name="income" />回報收款</button>
+      </div>
+      <section className="panel workspace-finance-pending">
+        <button type="button" className="workspace-finance-row" onClick={() => showPending('expense')}><WorkIcon name="checklist" /><span>待審核支出</span><strong>{pendingExpenses.length} 筆</strong><WorkIcon name="chevron" /></button>
+        <button type="button" className="workspace-finance-row" onClick={() => showPending('receipt')}><WorkIcon name="wallet" /><span>待確認收款</span><strong>{pendingReceipts.length} 筆</strong><WorkIcon name="chevron" /></button>
+        <button type="button" className="workspace-finance-row" onClick={() => setFinanceView('advances')}><WorkIcon name="document" /><span>{isBoss ? '待核銷代墊' : '我的待核銷代墊'}</span><strong>{openAdvances.length} 筆</strong><WorkIcon name="chevron" /></button>
+      </section>
+      <section className="panel stack">
+        <div className="row between"><h2 className="workspace-section-title">最近收支紀錄</h2><button className="btn btn-ghost" type="button" onClick={() => {setFinanceView('ledger'); setDetailsOpen(true)}}>篩選／匯出</button></div>
+        {ledgerAll.filter(row => row.status !== 'cancelled').length === 0 ? <div className="empty">尚無收支紀錄</div> : ledgerAll.filter(row => row.status !== 'cancelled').slice(0, 5).map(row => (
+          <div key={row.id} className="workspace-finance-recent">
+            <span className="workspace-menu-icon"><WorkIcon name={row.kind === 'receipt' ? 'income' : 'expense'} /></span>
+            <div><strong>{row.item}</strong><small>{row.date} · {row.siteName || '未指定工地'} · {row.statusLabel}</small></div>
+            <strong className={row.kind === 'receipt' ? 'is-receipt' : 'is-expense'}>{row.kind === 'receipt' ? '+' : '−'} NT$ {row.amount.toLocaleString()}</strong>
+          </div>
+        ))}
+      </section>
+      </div>
       <section id="report-expense" className="panel stack" hidden={entryForm !== 'expense'} style={{ display: entryForm === 'expense' ? undefined : 'none' }}>
-        <strong>回報支出</strong>
+        <h2 className="workspace-section-title">回報支出</h2>
         <form
           className="stack"
           onSubmit={(e) => {
@@ -582,7 +614,7 @@ export function ExpensesPage() {
       </section>
 
       <section id="report-receipt" className="panel stack" hidden={entryForm !== 'receipt'} style={{ display: entryForm === 'receipt' ? undefined : 'none' }}>
-        <strong>回報收款</strong>
+        <h2 className="workspace-section-title">回報收款</h2>
         <p className="muted" style={{ margin: 0 }}>
           填金額與日期即可；不一定要有報價。單一已接受報價會自動帶入。
         </p>
@@ -725,35 +757,7 @@ export function ExpensesPage() {
           </button>
         </form>
       </section>
-
-      <section className={`panel stack finance-pending ${pendingExpenses.length + pendingReceipts.length > 0 ? 'has-pending' : ''}`}>
-        <strong>{isBoss ? '待你處理' : '等老闆確認'}</strong>
-        <h2 className="finance-pending-count">{pendingExpenses.length + pendingReceipts.length} 筆</h2>
-        <p className="muted" style={{ margin: 0 }}>支出待審核 {pendingExpenses.length} · 收款待確認 {pendingReceipts.length}</p>
-        {pendingExpenses.length + pendingReceipts.length === 0 ? <p className="muted">目前沒有待處理的支出或收款</p> : null}
-        <button type="button" className="btn btn-ghost" onClick={() => showPending('expense')}>待審核支出 · {pendingExpenses.length} 筆</button>
-        <button type="button" className="btn btn-ghost" onClick={() => showPending('receipt')}>待確認收款 · {pendingReceipts.length} 筆</button>
-        <button type="button" className="btn btn-ghost" onClick={() => document.getElementById('finance-advances')?.scrollIntoView({ block: 'start' })}>待核銷代墊 · {openAdvances.length} 筆</button>
-      </section>
-      <section className="panel stack">
-        <strong>本月摘要</strong>
-        <div className="finance-summary">
-          <div>
-            <p>收款</p>
-            <h3>NT${ledgerSummary.receiptTotal.toLocaleString()}</h3>
-          </div>
-          <div>
-            <p>支出</p>
-            <h3>NT${ledgerSummary.expenseTotal.toLocaleString()}</h3>
-          </div>
-          <div>
-            <p>淨額</p>
-            <h3>NT${ledgerSummary.net.toLocaleString()}</h3>
-          </div>
-        </div>
-        <p className="muted" style={{ margin: 0 }}>僅計入已確認收支</p>
-      </section>
-
+      <div className="stack workspace-site-tab-content" hidden={entryForm !== null || financeView !== 'advances'}>
       <section id="finance-advances" className="panel stack">
         <strong>{isBoss ? '代墊核銷' : '我的代墊'}</strong>
         {advances.length === 0 ? (
@@ -846,8 +850,8 @@ export function ExpensesPage() {
           </>
         )}
       </section>
-
-
+      </div>
+      <div className="stack workspace-site-tab-content" hidden={entryForm !== null || financeView !== 'ledger'}>
       <details id="finance-details" className="panel" open={detailsOpen} onToggle={e => setDetailsOpen(e.currentTarget.open)}>
         <summary className="finance-details-toggle">明細與匯出</summary>
         <div className="stack" style={{ marginTop: 16 }}>
@@ -1264,6 +1268,7 @@ export function ExpensesPage() {
 
         </div>
       </details>
+      </div>
       {viewingSignatureUrl ? (
         <div className="signature-viewer-backdrop" role="presentation">
           <section

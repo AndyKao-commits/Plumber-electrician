@@ -14,6 +14,7 @@ import { useQuotes } from '@/hooks/useQuotes'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
 import { formatTaipei } from '@/lib/time'
+import { WorkIcon } from '@/components/WorkIcon'
 
 export function QuotesPage() {
   const navigate = useNavigate()
@@ -68,6 +69,9 @@ export function QuotesPage() {
     [billingDocuments, visibleQuoteIds],
   )
 
+  const [tab, setTab] = useState<'quotes' | 'billing'>('quotes')
+  const [query, setQuery] = useState('')
+  const filteredQuotes = visibleQuotes.filter(q => (tab === 'quotes' || q.workflowStatus === 'accepted' || billingDocuments.some(doc => doc.quotationId === q.id)) && [q.title, q.customerName, q.siteAddress, q.quoteNumber].some(value => value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
   const [showCreate, setShowCreate] = useState(Boolean(requestedSiteId))
   const [title, setTitle] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -107,33 +111,32 @@ export function QuotesPage() {
   }
 
   return (
-    <div className="stack fade-up">
-      <section className="panel stack">
+    <div className="stack fade-up workspace-quotes">
+      <section className="workspace-page-heading">
         <div className="row between">
-          <strong>{requestedSiteId ? `本案報價 · ${linkedSite?.name ?? '指定工程'}` : '報價案件'}</strong>
-          {requestedSiteId ? <Link to="/quotes">查看全部報價</Link> : null}
+          <h1>{requestedSiteId ? '本案報價與請款' : '報價與請款'}</h1>
+          {requestedSiteId ? <Link to="/quotes">全部報價</Link> : null}
         </div>
+        {linkedSite ? <p className="muted">{linkedSite.name}</p> : null}
         {requestedSiteId && !linkedSite ? <p role="alert">找不到指定工程或無權存取。</p> : null}
         {linkedSite && scopedSites.length === 0 ? <p>此工地已結案；可查看歷史報價，重開工程後才可新增。</p> : null}
-        <div className="site-link">
-          <p>有效合約金額</p>
-          <h3>NT${contractTotal.toLocaleString()}</h3>
-          <p className="muted" style={{ margin: '6px 0 0' }}>
-            已開立請款 NT${billedTotal.toLocaleString()}
-          </p>
+        <nav className="workspace-segments" aria-label="報價與請款">
+          <button type="button" aria-pressed={tab === 'quotes'} className={tab === 'quotes' ? 'is-active' : ''} onClick={() => setTab('quotes')}>報價案件</button>
+          <button type="button" aria-pressed={tab === 'billing'} className={tab === 'billing' ? 'is-active' : ''} onClick={() => setTab('billing')}>請款管理</button>
+        </nav>
+        <div className="workspace-quote-amounts">
+          <div><small>有效合約金額</small><strong>NT$ {contractTotal.toLocaleString()}</strong></div>
+          <div><small>已開立請款</small><strong>NT$ {billedTotal.toLocaleString()}</strong></div>
         </div>
-        {canCreate && (!requestedSiteId || scopedSites.length > 0) ? (
-          <button
-            type="button"
-            className="btn btn-steel"
-            onClick={() => setShowCreate((v) => !v)}
-          >
-            {showCreate ? '收合建立表單' : '新增報價案件'}
+        {tab === 'quotes' && canCreate && (!requestedSiteId || scopedSites.length > 0) ? (
+          <button type="button" className="btn btn-primary btn-block" onClick={() => setShowCreate(v => !v)}>
+            {showCreate ? '收合建立表單' : '＋ 新增報價案件'}
           </button>
         ) : null}
+        <div className="workspace-search"><input type="search" aria-label="搜尋報價" placeholder="搜尋案件、客戶、工地或報價編號" value={query} onChange={e => setQuery(e.target.value)} /></div>
       </section>
 
-      {showCreate && (!requestedSiteId || scopedSites.length > 0) ? (
+      {tab === 'quotes' && canCreate && showCreate && (!requestedSiteId || scopedSites.length > 0) ? (
         <section className="panel stack">
           <strong>新增報價案件</strong>
           <form className="stack" onSubmit={(e) => void onCreate(e)}>
@@ -226,51 +229,28 @@ export function QuotesPage() {
         </section>
       ) : null}
 
-      <section className="panel stack">
-        <strong>案件列表</strong>
+      <section className="stack">
         {isLoading ? <p className="muted">載入中…</p> : null}
-        {visibleQuotes.length === 0 ? (
-          <div className="empty">尚無報價案件</div>
-        ) : (
-          <div className="stack">
-            {visibleQuotes.map((q) => (
-              <div key={q.id} className="site-link stack">
-                <div className="row between">
-                  <span className="badge steel">
-                    {QUOTE_WORKFLOW_LABELS[q.workflowStatus]}
-                  </span>
-                  <span className={`badge ${q.workflowStatus === 'accepted' ? 'ok' : q.workflowStatus === 'rejected' ? 'danger' : q.workflowStatus === 'cancelled' ? 'cancel' : q.workflowStatus === 'editing' ? '' : 'pending'}`}>
-                    {CUSTOMER_ACCEPT_LABELS[q.workflowStatus]}
-                  </span>
-                </div>
-                <h3 style={{ margin: 0 }}>{q.title}</h3>
-                <p className="muted" style={{ margin: 0 }}>
-                  {q.quoteNumber}
-                  {q.currentVersion > 0 ? ` · v${q.currentVersion}` : ''}
-                </p>
-                <p style={{ margin: 0 }}>
-                  客戶：{q.customerName || '—'}
-                  <br />
-                  地址：{q.siteAddress || '—'}
-                  <br />
-                  總額：NT${q.amountAfterTax.toLocaleString()}
-                  <br />
-                  更新：{formatTaipei(q.updatedAt, 'MM/dd HH:mm')}
-                </p>
-                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <Link className="btn btn-steel" to={`/quotes/${q.id}`}>
-                    進入案件
-                  </Link>
-                  {canExport ? (
-                    <Link className="btn btn-ghost" to={`/quotes/${q.id}?export=1`}>
-                      匯出報價
-                    </Link>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {!isLoading && filteredQuotes.length === 0 ? <div className="panel empty">{query.trim() ? '沒有符合的案件' : tab === 'billing' ? '尚無可請款案件' : '尚無報價案件'}</div> : null}
+        {filteredQuotes.map(q => (
+          <article key={q.id} className="panel stack workspace-quote-card">
+            <div className="row between">
+              <h2>{q.title}</h2>
+              <span className={`badge ${q.workflowStatus === 'accepted' ? 'ok' : q.workflowStatus === 'rejected' ? 'danger' : q.workflowStatus === 'cancelled' ? 'cancel' : 'pending'}`}>{CUSTOMER_ACCEPT_LABELS[q.workflowStatus]}</span>
+            </div>
+            <div className="workspace-quote-info">
+              <span><WorkIcon name="person" />{q.customerName || '未填寫客戶'}</span>
+              <span><WorkIcon name="pin" />{q.siteAddress || '未填寫地址'}</span>
+              <span><WorkIcon name="document" />{q.quoteNumber}{q.currentVersion > 0 ? ` · v${q.currentVersion}` : ''} · {QUOTE_WORKFLOW_LABELS[q.workflowStatus]}</span>
+            </div>
+            <div className="row between workspace-quote-card-total"><small>{tab === 'billing' ? '已開立請款' : '報價總額'}</small><strong>NT$ {(tab === 'billing' ? sumIssuedBillingAmount(billingDocuments.filter(doc => doc.quotationId === q.id)) : q.amountAfterTax).toLocaleString()}</strong></div>
+            <div className="workspace-quote-card-actions">
+              <Link className="btn btn-primary" to={`/quotes/${q.id}${tab === 'billing' ? '?tab=billing' : ''}`}>{tab === 'billing' ? '請款管理' : '進入案件'}</Link>
+              {tab === 'quotes' && canExport ? <Link className="btn btn-ghost" to={`/quotes/${q.id}?export=1`}>匯出</Link> : null}
+            </div>
+            <small className="muted">更新：{formatTaipei(q.updatedAt, 'MM/dd HH:mm')}</small>
+          </article>
+        ))}
       </section>
     </div>
   )

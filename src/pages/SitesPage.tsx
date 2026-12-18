@@ -8,11 +8,12 @@ import { PendingSiteCleanupPanel } from '@/components/PendingSiteCleanupPanel'
 import { SITE_STATUS_LABELS, isOpenSiteStatus } from '@/domain/siteStatus'
 import type { ProjectKind } from '@/domain/types'
 import { useSites } from '@/hooks/useSites'
+import { WorkIcon } from '@/components/WorkIcon'
 
 type ListTab = 'open' | 'closed'
 
 export function SitesPage() {
-  const { sites, createSite, isCreating, isLoading } = useSites()
+  const { sites, createSite, isCreating, isLoading, error } = useSites()
   const { user } = useUser()
   const location = useLocation()
   const purgeMessage = (location.state as { purgeMessage?: unknown } | null)?.purgeMessage
@@ -22,6 +23,8 @@ export function SitesPage() {
   const [customerName, setCustomerName] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [tab, setTab] = useState<ListTab>('open')
+  const [search, setSearch] = useState('')
+  const [formError, setFormError] = useState('')
 
   const openSites = useMemo(
     () => sites.filter((s) => isOpenSiteStatus(s.status)),
@@ -31,57 +34,74 @@ export function SitesPage() {
     () => sites.filter((s) => s.status === 'closed'),
     [sites],
   )
-  const visible = tab === 'open' ? openSites : closedSites
+  const visible = (tab === 'open' ? openSites : closedSites).filter(site =>
+    [site.name, site.customerName, site.address].some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())),
+  )
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     if (!name.trim()) return
-    await createSite({ name, kind, address, customerName })
+    setFormError('')
+    try {
+      await createSite({ name, kind, address, customerName })
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : '無法建立工地')
+      return
+    }
     setName('')
     setAddress('')
     setCustomerName('')
     setKind('formal')
     setShowForm(false)
     setTab('open')
+    setSearch('')
   }
 
   return (
-    <div className="stack fade-up">
+    <div className="stack fade-up workspace-sites">
       {typeof purgeMessage === 'string' ? <div className="panel" role="status">{purgeMessage}</div> : null}
       {isFormalMode() && user && isBossLike(user) && hasFeature(user, 'site_delete') ? <PendingSiteCleanupPanel key={user.id} actor={user} /> : null}
-      <section className="panel stack">
+      <section className="workspace-page-heading">
         <div className="row between">
           <div>
-            <strong>工地／案件</strong>
+            <h1>工地管理</h1>
+            <p className="muted">工程案件與臨時維修</p>
           </div>
           <button
             type="button"
             className="btn btn-primary"
             onClick={() => setShowForm((v) => !v)}
           >
-            {showForm ? '取消' : '新增'}
+            {showForm ? '取消' : '＋ 新增工地'}
           </button>
         </div>
 
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div className="workspace-site-filters" aria-label="案件狀態">
           <button
             type="button"
-            className={`btn ${tab === 'open' ? 'btn-steel' : 'btn-ghost'}`}
+            className={tab === 'open' ? 'is-active' : ''}
+            aria-pressed={tab === 'open'}
             onClick={() => setTab('open')}
           >
-            進行中（{openSites.length}）
+            <span>未結案</span><strong>{isLoading || error ? '—' : openSites.length}</strong>
           </button>
           <button
             type="button"
-            className={`btn ${tab === 'closed' ? 'btn-steel' : 'btn-ghost'}`}
+            className={tab === 'closed' ? 'is-active' : ''}
+            aria-pressed={tab === 'closed'}
             onClick={() => setTab('closed')}
           >
-            已結案（{closedSites.length}）
+            <span>已結案</span><strong>{isLoading || error ? '—' : closedSites.length}</strong>
           </button>
         </div>
+        <div className="workspace-search">
+          <input type="search" aria-label="搜尋工地" placeholder="搜尋名稱、客戶或地址" value={search} onChange={event => setSearch(event.target.value)} />
+        </div>
+      </section>
 
         {showForm ? (
-          <form className="stack" onSubmit={onSubmit}>
+          <form className="panel stack" onSubmit={onSubmit}>
+            <h2 className="workspace-section-title">新增工地</h2>
             <div className="field">
               <label htmlFor="site-name">工地／案件名稱</label>
               <input
@@ -121,35 +141,39 @@ export function SitesPage() {
                 placeholder="工地地址"
               />
             </div>
-            <button className="btn btn-steel btn-block" type="submit" disabled={isCreating}>
+            {formError ? <p role="alert" style={{ color: 'var(--danger)' }}>{formError}</p> : null}
+            <button className="btn btn-primary btn-block" type="submit" disabled={isCreating}>
               {isCreating ? '建立中…' : '建立工地'}
             </button>
           </form>
         ) : null}
-      </section>
 
       <section className="stack">
         {isLoading ? <div className="empty">載入工地…</div> : null}
-        {!isLoading && visible.length === 0 ? (
+        {error ? <div className="panel empty" role="alert">無法載入工地：{error.message}</div> : null}
+        {!isLoading && !error && visible.length === 0 ? (
           <div className="panel empty">
-            {tab === 'open' ? '尚無進行中工地。' : '尚無已結案工地。'}
+            {search.trim() ? '找不到符合的工地。' : tab === 'open' ? '尚無未結案工地。' : '尚無已結案工地。'}
           </div>
         ) : null}
         {visible.map((site) => (
-          <Link key={site.id} className="site-link" to={`/sites/${site.id}`}>
-            <div className="row between" style={{ marginBottom: 8 }}>
+          <Link key={site.id} className="workspace-site-card panel" to={`/sites/${site.id}`}>
+            <div className="workspace-site-card-top">
+              <span className="workspace-menu-icon"><WorkIcon name="site" /></span>
+              <div className="workspace-site-card-title"><h2>{site.name}</h2>
               <span className="badge steel">
                 {site.kind === 'formal' ? '正式工程' : '臨時維修'}
               </span>
-              <span className={`badge ${site.status === 'closed' ? '' : 'ok'}`}>
+              </div>
+              <span className={`badge ${site.status === 'closed' ? 'cancel' : site.status === 'pending_close' || site.status === 'warranty' ? 'pending' : 'ok'}`}>
                 {SITE_STATUS_LABELS[site.status]}
               </span>
             </div>
-            <h3>{site.name}</h3>
-            <p>
-              {[site.customerName, site.address].filter(Boolean).join(' · ') ||
-                '尚未填寫客戶或地址'}
-            </p>
+            <div className="workspace-site-card-info">
+              {site.customerName ? <span><WorkIcon name="person" />{site.customerName}</span> : null}
+              <span><WorkIcon name="pin" />{site.address || '尚未填寫地址'}</span>
+              <WorkIcon name="chevron" />
+            </div>
           </Link>
         ))}
       </section>

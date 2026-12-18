@@ -35,11 +35,17 @@ import { ChangeOrdersPanel } from '@/pages/ChangeOrdersPanel'
 import { FinanceSummaryPanel } from '@/pages/FinanceSummaryPanel'
 import { PaymentsPanel } from '@/pages/PaymentsPanel'
 import { RefundsPanel } from '@/pages/RefundsPanel'
+import { WorkIcon, type WorkIconName } from '@/components/WorkIcon'
+
+type QuoteTab = 'edit' | 'versions' | 'billing' | 'finance'
 
 export function QuoteDetailPage() {
   const { quoteId = '' } = useParams()
   const [search] = useSearchParams()
   const navigate = useNavigate()
+  const [tab, setTab] = useState<QuoteTab>('edit')
+  useEffect(() => { setTab(search.get('export') === '1' ? 'versions' : search.get('tab') === 'billing' ? 'billing' : 'edit') }, [search, quoteId])
+  useEffect(() => { window.scrollTo({ top: 0 }) }, [tab, quoteId])
   const { user } = useUser()
   const { receipts: fieldReceipts, receiptPaymentLinks, receiptPaymentReady } = useFieldFinance(user?.id)
   const {
@@ -145,11 +151,6 @@ export function QuoteDetailPage() {
     [items, discount, taxMode, quote?.taxRate],
   )
 
-  useEffect(() => {
-    if (search.get('export') === '1' && quote && canExport) {
-      // highlight export panel; no auto-run
-    }
-  }, [search, quote, canExport])
 
   async function pdfOptions() {
     if (!quote || !user || !canExport || quote.organizationId !== user.organizationId) {
@@ -342,29 +343,234 @@ export function QuoteDetailPage() {
     )
   }
 
+  const tabs: { id: QuoteTab; label: string; icon: WorkIconName }[] = [
+    { id: 'edit', label: '報價', icon: 'document' },
+    { id: 'versions', label: '版本／匯出', icon: 'checklist' },
+    { id: 'billing', label: '請款', icon: 'wallet' },
+    { id: 'finance', label: '帳務', icon: 'income' },
+  ]
+
   return (
-    <div className="stack fade-up quote-detail-page">
-      <section className="panel stack">
+    <div className={`stack fade-up quote-detail-page${tab === 'edit' ? ' has-quote-total' : ''}`}>
+      <section className="workspace-site-hero stack">
         <div className="row between">
-          <Link to="/quotes" className="btn btn-ghost">
+          <Link to="/quotes" className="workspace-site-back">
             ← 案件列表
           </Link>
           <span className="badge steel">
             {QUOTE_WORKFLOW_LABELS[quote.workflowStatus]}
           </span>
         </div>
-        <h2 style={{ margin: 0 }}>{quote.title}</h2>
-        <p className="muted" style={{ margin: 0 }}>
+        <h1>{quote.title}</h1>
+        <p className="workspace-site-address">
           {quote.quoteNumber}
           {quote.currentVersion > 0 ? ` · 最新版本 v${quote.currentVersion}` : ''}
           <br />
-          客戶接受：{CUSTOMER_ACCEPT_LABELS[quote.workflowStatus]}
+          {quote.customerName || '未填寫客戶'} · {quote.siteAddress || '未填寫地址'}
           <br />
-          更新：{formatTaipei(quote.updatedAt, 'yyyy/MM/dd HH:mm')}
+          {CUSTOMER_ACCEPT_LABELS[quote.workflowStatus]}
         </p>
-        {canDelete ? <QuoteFinanceDeleteButton kind="quote" recordId={quote.id} disabled={busy} onDeleted={()=>navigate('/quotes',{replace:true})} /> : null}
+      </section>
+      <nav className="workspace-site-tabs" aria-label="報價功能">
+        {tabs.map(item => <button key={item.id} type="button" aria-pressed={tab === item.id} className={tab === item.id ? 'is-active' : ''} aria-controls={`quote-tab-${item.id}`} onClick={() => setTab(item.id)}><WorkIcon name={item.icon} /><span>{item.label}</span></button>)}
+      </nav>
+      {actionSuccess ? (
+        <p role="status" className="workspace-quote-feedback" style={{ color: 'var(--status-ok-ink)' }}>{actionSuccess}</p>
+      ) : null}
+      {actionError ? (
+        <p role="alert" className="workspace-quote-feedback" style={{ color: 'var(--danger)' }}>{actionError}</p>
+      ) : null}
+      <div className="stack workspace-site-tab-content" id="quote-tab-edit" hidden={tab !== 'edit'}>
+      <section className="panel stack quote-editor">
+        <div className="row between" style={{ gap: 12 }}>
+          <div>
+            <strong>快速加入細項</strong>
+
+          </div>
+
+        </div>
+        {canEdit ? (
+          <form className="stack quote-quick-form" onSubmit={(e) => void submitItem(e)}>
+            <div className="field">
+              <label htmlFor="quote-item-description">項目名稱</label>
+              <input id="quote-item-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="例如：廚房插座新增" required />
+            </div>
+            <div className="quote-entry-grid">
+              <div className="field"><label htmlFor="quote-item-kind">類型</label><select id="quote-item-kind" value={kind} onChange={(e) => setKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
+              <div className="field"><label htmlFor="quote-item-unit">單位</label><input id="quote-item-unit" value={unit} onChange={(e) => setUnit(e.target.value)} required /></div>
+              <div className="field"><label htmlFor="quote-item-qty">數量</label><input id="quote-item-qty" type="number" min="0" step="0.001" value={qty} onChange={(e) => setQty(e.target.value)} required /></div>
+              <div className="field"><label htmlFor="quote-item-price">單價</label><input id="quote-item-price" type="number" min="0" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} required /></div>
+            </div>
+            <div className="row between" style={{ gap: 12 }}>
+              <span className="quote-line-preview">本項 NT${((Number(qty) || 0) * (Number(unitPrice) || 0)).toLocaleString()}</span>
+              <button className="btn btn-steel" type="submit" disabled={busy}>加入細項</button>
+            </div>
+          </form>
+        ) : <p className="muted">此報價目前不可再新增或修改細項</p>}
       </section>
 
+      <section className="panel stack quote-items-panel">
+        <div className="row between"><strong>報價明細（{items.length} 項）</strong>{canEdit ? <span className="muted">點選修改</span> : null}</div>
+        {items.length === 0 ? <div className="empty">尚無細項，從上方開始加入。</div> : (
+          <div className="quote-items-list">
+            {items.map((item, index) => {
+              const isEditing = editingId === item.id
+              return (
+                <article key={item.id} className={`quote-item-row${isEditing ? ' is-editing' : ''}`}>
+                  <button type="button" className="quote-item-summary" onClick={() => { if (canEdit) { if (isEditing) cancelInlineEdit(); else startInlineEdit(item) } }} aria-expanded={isEditing} disabled={!canEdit || busy}>
+                    <span className="quote-item-number">#{item.lineNo}</span>
+                    <span className="quote-item-copy"><strong>{item.description}</strong><small>{QUOTE_ITEM_KIND_LABELS[item.kind]} · {item.qty} {item.unit} × NT${item.unitPrice.toLocaleString()}</small></span>
+                    <strong className="quote-item-amount">NT${item.amount.toLocaleString()}</strong>
+                    {canEdit ? <span className="quote-item-chevron" aria-hidden="true">⌄</span> : null}
+                  </button>
+                  {isEditing && canEdit ? (
+                    <form className="quote-inline-form" onSubmit={(e) => void saveInlineItem(e)}>
+                      <div className="field"><label htmlFor={`quote-edit-description-${item.id}`}>項目名稱</label><input id={`quote-edit-description-${item.id}`} value={editDescription} onChange={(e) => setEditDescription(e.target.value)} required /></div>
+                      <div className="quote-entry-grid">
+                        <div className="field"><label htmlFor={`quote-edit-kind-${item.id}`}>類型</label><select id={`quote-edit-kind-${item.id}`} value={editKind} onChange={(e) => setEditKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
+                        <div className="field"><label htmlFor={`quote-edit-unit-${item.id}`}>單位</label><input id={`quote-edit-unit-${item.id}`} value={editUnit} onChange={(e) => setEditUnit(e.target.value)} required /></div>
+                        <div className="field"><label htmlFor={`quote-edit-qty-${item.id}`}>數量</label><input id={`quote-edit-qty-${item.id}`} type="number" min="0" step="0.001" value={editQty} onChange={(e) => setEditQty(e.target.value)} required /></div>
+                        <div className="field"><label htmlFor={`quote-edit-price-${item.id}`}>單價</label><input id={`quote-edit-price-${item.id}`} type="number" min="0" value={editUnitPrice} onChange={(e) => setEditUnitPrice(e.target.value)} required /></div>
+                      </div>
+                      <div className="quote-inline-actions">
+                        <button className="btn btn-steel" type="submit" disabled={busy}>儲存修改</button>
+                        <button className="btn btn-ghost" type="button" disabled={busy} onClick={cancelInlineEdit}>取消</button>
+                        <button type="button" className="btn btn-ghost" aria-label="向上移動細項" disabled={busy || index === 0} onClick={() => { const ids = items.map((i) => i.id); [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; void reorderItems(ids) }}>↑</button>
+                        <button type="button" className="btn btn-ghost" aria-label="向下移動細項" disabled={busy || index === items.length - 1} onClick={() => { const ids = items.map((i) => i.id); [ids[index + 1], ids[index]] = [ids[index], ids[index + 1]]; void reorderItems(ids) }}>↓</button>
+                        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void removeItem(item.id).then(() => { cancelInlineEdit(); setActionSuccess('細項已刪除') }).catch((e: unknown) => setActionError(e instanceof Error ? e.message : '刪除失敗'))}>刪除</button>
+                      </div>
+                    </form>
+                  ) : null}
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </section>
+      <section className="panel stack">
+        <strong>金額摘要</strong>
+        <p style={{ margin: 0 }}>
+          小計 NT${totals.subtotal.toLocaleString()}
+          <br />
+          折扣 NT${totals.discount.toLocaleString()}
+          <br />
+          稅額 NT${totals.taxAmount.toLocaleString()}
+          <br />
+          <strong>總金額 NT${totals.total.toLocaleString()}</strong>
+        </p>
+        {quote.workflowStatus === 'accepted' ? (
+          <p className="muted" style={{ margin: 0 }}>
+            已計入有效合約
+          </p>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>
+            尚未計入有效合約
+          </p>
+        )}
+      </section>
+      <div className="quote-total-bar" aria-label="報價總額">
+        <span><small>目前總額</small><strong>NT${totals.total.toLocaleString()}</strong></span>
+        <button type="button" className="btn btn-primary" onClick={() => setTab('versions')}>預覽／匯出</button>
+      </div>
+      </div>
+      <div className="stack workspace-site-tab-content" id="quote-tab-versions" hidden={tab !== 'versions'}>
+      <section className="panel stack">
+        <div className="row between"><strong>案件／客戶／工地</strong><small className="muted">更新：{formatTaipei(quote.updatedAt, 'yyyy/MM/dd HH:mm')}</small></div>
+        <form className="stack" onSubmit={(e) => void saveMeta(e)}>
+          <div className="field">
+            <label htmlFor="d-title">案件名稱</label>
+            <input
+              id="d-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              disabled={!canEdit}
+              required
+            />
+          </div>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="d-customer">客戶名稱</label>
+              <input
+                id="d-customer"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="d-addr">工地地址</label>
+              <input
+                id="d-addr"
+                value={siteAddress}
+                onChange={(e) => setSiteAddress(e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+          </div>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="d-tax">稅務</label>
+              <select
+                id="d-tax"
+                value={taxMode}
+                onChange={(e) => setTaxMode(e.target.value as TaxMode)}
+                disabled={!canEdit}
+              >
+                <option value="exclusive">未稅＋另計稅</option>
+                <option value="inclusive">含稅</option>
+                <option value="zero">免稅</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="d-discount">折扣</label>
+              <input
+                id="d-discount"
+                type="number"
+                min="0"
+                value={discount}
+                onChange={(e) => setDiscount(e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+          </div>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="d-pay">付款方式</label>
+              <input
+                id="d-pay"
+                value={paymentTerms}
+                onChange={(e) => setPaymentTerms(e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="d-valid">有效期限</label>
+              <input
+                id="d-valid"
+                type="date"
+                value={validUntil}
+                onChange={(e) => setValidUntil(e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="d-notes">備註</label>
+            <textarea
+              id="d-notes"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              disabled={!canEdit}
+              rows={3}
+            />
+          </div>
+          {canEdit ? (
+            <button className="btn btn-ghost" type="submit" disabled={busy}>
+              儲存案件資料
+            </button>
+          ) : null}
+        </form>
+      </section>
       <section className="panel stack" id="export-panel">
         <strong>匯出</strong>
         {canExport ? (
@@ -494,186 +700,9 @@ export function QuoteDetailPage() {
           </div>
         ) : null}
       </section>
-
-      <section className="panel stack">
-        <strong>案件／客戶／工地</strong>
-        <form className="stack" onSubmit={(e) => void saveMeta(e)}>
-          <div className="field">
-            <label htmlFor="d-title">案件名稱</label>
-            <input
-              id="d-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              disabled={!canEdit}
-              required
-            />
-          </div>
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="d-customer">客戶名稱</label>
-              <input
-                id="d-customer"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                disabled={!canEdit}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="d-addr">工地地址</label>
-              <input
-                id="d-addr"
-                value={siteAddress}
-                onChange={(e) => setSiteAddress(e.target.value)}
-                disabled={!canEdit}
-              />
-            </div>
-          </div>
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="d-tax">稅務</label>
-              <select
-                id="d-tax"
-                value={taxMode}
-                onChange={(e) => setTaxMode(e.target.value as TaxMode)}
-                disabled={!canEdit}
-              >
-                <option value="exclusive">未稅＋另計稅</option>
-                <option value="inclusive">含稅</option>
-                <option value="zero">免稅</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="d-discount">折扣</label>
-              <input
-                id="d-discount"
-                type="number"
-                min="0"
-                value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
-                disabled={!canEdit}
-              />
-            </div>
-          </div>
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="d-pay">付款方式</label>
-              <input
-                id="d-pay"
-                value={paymentTerms}
-                onChange={(e) => setPaymentTerms(e.target.value)}
-                disabled={!canEdit}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="d-valid">有效期限</label>
-              <input
-                id="d-valid"
-                type="date"
-                value={validUntil}
-                onChange={(e) => setValidUntil(e.target.value)}
-                disabled={!canEdit}
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="d-notes">備註</label>
-            <textarea
-              id="d-notes"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              disabled={!canEdit}
-              rows={3}
-            />
-          </div>
-          {canEdit ? (
-            <button className="btn btn-ghost" type="submit" disabled={busy}>
-              儲存案件資料
-            </button>
-          ) : null}
-        </form>
-      </section>
-
-      <section className="panel stack quote-editor">
-        <div className="row between" style={{ gap: 12 }}>
-          <div>
-            <strong>快速加入細項</strong>
-            <p className="muted quote-editor-hint">輸入後直接加入，下方清單會立即更新。</p>
-          </div>
-          <span className="badge steel">{items.length} 項</span>
-        </div>
-        {canEdit ? (
-          <form className="stack quote-quick-form" onSubmit={(e) => void submitItem(e)}>
-            <div className="field">
-              <label htmlFor="quote-item-description">項目名稱</label>
-              <input id="quote-item-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="例如：廚房插座新增" required />
-            </div>
-            <div className="quote-entry-grid">
-              <div className="field"><label htmlFor="quote-item-kind">類型</label><select id="quote-item-kind" value={kind} onChange={(e) => setKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
-              <div className="field"><label htmlFor="quote-item-unit">單位</label><input id="quote-item-unit" value={unit} onChange={(e) => setUnit(e.target.value)} required /></div>
-              <div className="field"><label htmlFor="quote-item-qty">數量</label><input id="quote-item-qty" type="number" min="0" step="0.001" value={qty} onChange={(e) => setQty(e.target.value)} required /></div>
-              <div className="field"><label htmlFor="quote-item-price">單價</label><input id="quote-item-price" type="number" min="0" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} required /></div>
-            </div>
-            <div className="row between" style={{ gap: 12 }}>
-              <span className="quote-line-preview">本項 NT${((Number(qty) || 0) * (Number(unitPrice) || 0)).toLocaleString()}</span>
-              <button className="btn btn-steel" type="submit" disabled={busy}>加入細項</button>
-            </div>
-          </form>
-        ) : <p className="muted">此報價目前不可再新增或修改細項</p>}
-      </section>
-
-      <section className="panel stack quote-items-panel">
-        <div className="row between"><strong>報價明細</strong><span className="muted">點選項目即可原地修改</span></div>
-        {items.length === 0 ? <div className="empty">尚無細項，從上方開始加入。</div> : (
-          <div className="quote-items-list">
-            {items.map((item, index) => {
-              const isEditing = editingId === item.id
-              return (
-                <article key={item.id} className={`quote-item-row${isEditing ? ' is-editing' : ''}`}>
-                  <button type="button" className="quote-item-summary" onClick={() => { if (canEdit) { if (isEditing) cancelInlineEdit(); else startInlineEdit(item) } }} aria-expanded={isEditing} disabled={!canEdit || busy}>
-                    <span className="quote-item-number">#{item.lineNo}</span>
-                    <span className="quote-item-copy"><strong>{item.description}</strong><small>{QUOTE_ITEM_KIND_LABELS[item.kind]} · {item.qty} {item.unit} × NT${item.unitPrice.toLocaleString()}</small></span>
-                    <strong className="quote-item-amount">NT${item.amount.toLocaleString()}</strong>
-                    {canEdit ? <span className="quote-item-chevron" aria-hidden="true">⌄</span> : null}
-                  </button>
-                  {isEditing && canEdit ? (
-                    <form className="quote-inline-form" onSubmit={(e) => void saveInlineItem(e)}>
-                      <div className="field"><label htmlFor={`quote-edit-description-${item.id}`}>項目名稱</label><input id={`quote-edit-description-${item.id}`} value={editDescription} onChange={(e) => setEditDescription(e.target.value)} required /></div>
-                      <div className="quote-entry-grid">
-                        <div className="field"><label htmlFor={`quote-edit-kind-${item.id}`}>類型</label><select id={`quote-edit-kind-${item.id}`} value={editKind} onChange={(e) => setEditKind(e.target.value as QuotationItemKind)}><option value="material">材料</option><option value="labor">工資</option><option value="other">其他</option></select></div>
-                        <div className="field"><label htmlFor={`quote-edit-unit-${item.id}`}>單位</label><input id={`quote-edit-unit-${item.id}`} value={editUnit} onChange={(e) => setEditUnit(e.target.value)} required /></div>
-                        <div className="field"><label htmlFor={`quote-edit-qty-${item.id}`}>數量</label><input id={`quote-edit-qty-${item.id}`} type="number" min="0" step="0.001" value={editQty} onChange={(e) => setEditQty(e.target.value)} required /></div>
-                        <div className="field"><label htmlFor={`quote-edit-price-${item.id}`}>單價</label><input id={`quote-edit-price-${item.id}`} type="number" min="0" value={editUnitPrice} onChange={(e) => setEditUnitPrice(e.target.value)} required /></div>
-                      </div>
-                      <div className="quote-inline-actions">
-                        <button className="btn btn-steel" type="submit" disabled={busy}>儲存修改</button>
-                        <button className="btn btn-ghost" type="button" disabled={busy} onClick={cancelInlineEdit}>取消</button>
-                        <button type="button" className="btn btn-ghost" aria-label="向上移動細項" disabled={busy || index === 0} onClick={() => { const ids = items.map((i) => i.id); [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; void reorderItems(ids) }}>↑</button>
-                        <button type="button" className="btn btn-ghost" aria-label="向下移動細項" disabled={busy || index === items.length - 1} onClick={() => { const ids = items.map((i) => i.id); [ids[index + 1], ids[index]] = [ids[index], ids[index + 1]]; void reorderItems(ids) }}>↓</button>
-                        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void removeItem(item.id).then(() => { cancelInlineEdit(); setActionSuccess('細項已刪除') }).catch((e: unknown) => setActionError(e instanceof Error ? e.message : '刪除失敗'))}>刪除</button>
-                      </div>
-                    </form>
-                  ) : null}
-                </article>
-              )
-            })}
-          </div>
-        )}
-      </section>
-
-      <ChangeOrdersPanel
-        quote={quote}
-        changeOrders={changeOrders}
-        userRole={user?.role || 'member'}
-        saving={busy}
-        createChangeOrder={createChangeOrder}
-        addChangeOrderItem={addChangeOrderItem}
-        removeChangeOrderItem={removeChangeOrderItem}
-        setChangeOrderStatus={setChangeOrderStatus}
-        listChangeOrderItems={listChangeOrderItems}
-        onError={setActionError}
-        onSuccess={setActionSuccess}
-      />
-
+        {canDelete ? <section className="panel stack"><QuoteFinanceDeleteButton kind="quote" recordId={quote.id} disabled={busy} onDeleted={()=>navigate('/quotes',{replace:true})} /></section> : null}
+      </div>
+      <div className="stack workspace-site-tab-content" id="quote-tab-billing" hidden={tab !== 'billing'}>
       <BillingPanel
         quote={quote}
         changeOrders={changeOrders}
@@ -688,7 +717,21 @@ export function QuoteDetailPage() {
         onError={setActionError}
         onSuccess={setActionSuccess}
       />
-
+      <ChangeOrdersPanel
+        quote={quote}
+        changeOrders={changeOrders}
+        userRole={user?.role || 'member'}
+        saving={busy}
+        createChangeOrder={createChangeOrder}
+        addChangeOrderItem={addChangeOrderItem}
+        removeChangeOrderItem={removeChangeOrderItem}
+        setChangeOrderStatus={setChangeOrderStatus}
+        listChangeOrderItems={listChangeOrderItems}
+        onError={setActionError}
+        onSuccess={setActionSuccess}
+      />
+      </div>
+      <div className="stack workspace-site-tab-content" id="quote-tab-finance" hidden={tab !== 'finance'}>
       <PaymentsPanel
         quote={quote}
         billingDocuments={billingDocuments}
@@ -739,40 +782,7 @@ export function QuoteDetailPage() {
         onError={setActionError}
         onSuccess={setActionSuccess}
       />
-
-      <div className="quote-total-bar" aria-label="報價總額">
-        <span><small>目前總額</small><strong>NT${totals.total.toLocaleString()}</strong></span>
-        <button type="button" className="btn btn-steel" onClick={() => document.getElementById('export-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>預覽／匯出</button>
       </div>
-
-      <section className="panel stack">
-        <strong>金額摘要</strong>
-        <p style={{ margin: 0 }}>
-          小計 NT${totals.subtotal.toLocaleString()}
-          <br />
-          折扣 NT${totals.discount.toLocaleString()}
-          <br />
-          稅額 NT${totals.taxAmount.toLocaleString()}
-          <br />
-          <strong>總金額 NT${totals.total.toLocaleString()}</strong>
-        </p>
-        {quote.workflowStatus === 'accepted' ? (
-          <p className="muted" style={{ margin: 0 }}>
-            已計入有效合約
-          </p>
-        ) : (
-          <p className="muted" style={{ margin: 0 }}>
-            尚未計入有效合約
-          </p>
-        )}
-      </section>
-
-      {actionSuccess ? (
-        <p style={{ color: 'var(--status-ok-ink)' }}>{actionSuccess}</p>
-      ) : null}
-      {actionError ? (
-        <p style={{ color: 'var(--danger)' }}>{actionError}</p>
-      ) : null}
     </div>
   )
 }
