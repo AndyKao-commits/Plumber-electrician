@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ensureLiffReady } from '@/lib/liffApp'
 import { LiffFrame } from '@/components/LiffFrame'
-import { ExpenseCategoryPicker } from '@/components/ExpenseCategoryPicker'
+import { WorkIcon } from '@/components/WorkIcon'
 import { AccountingLocationPicker } from '@/components/AccountingLocationPicker'
 import { ReceiptSignatureSheet } from '@/components/ReceiptSignatureSheet'
 import { pickAutoQuoteId } from '@/domain/fieldFinance'
@@ -42,6 +42,8 @@ export function LiffExpensePage() {
     createReceiptError,
   } = useFieldFinance(user?.id)
 
+  const submitLock = useRef(false)
+  const [submitting, setSubmitting] = useState(false)
   const [kind, setKind] = useState<Kind>('expense')
   const [locationChoice, setLocationChoice] = useState('')
   const [newLocationName, setNewLocationName] = useState('')
@@ -75,7 +77,7 @@ export function LiffExpensePage() {
 
   const [submitError, setSubmitError] = useState<string | null>(null)
 
-  const busy = isCreatingExpense || isCreatingAdvance || isCreatingReceipt
+  const busy = submitting || isCreatingExpense || isCreatingAdvance || isCreatingReceipt
   const err =
     kind === 'expense'
       ? isAdvanceExpense
@@ -146,10 +148,13 @@ export function LiffExpensePage() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
+    if (submitLock.current || busy || isUpsertingTemporaryLocation) return
     setDoneMsg(null)
     const n = Number(amount)
-    if (!Number.isFinite(n) || n <= 0) return
+    if (!Number.isFinite(n) || n <= 0 || (kind==='expense' && !selectedCategory)) return
 
+    submitLock.current = true
+    setSubmitting(true)
     setSubmitError(null)
     try {
     await runOnlineOperation(async (assertConnected) => {
@@ -219,11 +224,11 @@ export function LiffExpensePage() {
     })
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : '送出失敗，請重新連線後再試')
-    }
+    } finally { submitLock.current=false; setSubmitting(false) }
   }
 
   return (
-    <LiffFrame title="記帳" liffEntry="expense">
+    <LiffFrame title="記帳" liffEntry="expense" feature="expenses">
       {doneMsg ? (
         <section className="panel stack">
           <span className="badge ok">完成</span>
@@ -236,77 +241,28 @@ export function LiffExpensePage() {
           </button>
         </section>
       ) : (
-        <form className="panel stack" onSubmit={(e) => void onSubmit(e)}>
+        <form className="panel stack liff-expense-form" onSubmit={(e) => void onSubmit(e)}>
           {submitError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{submitError}</p> : null}
-          <div className="row" style={{ gap: 8 }}>
+          <div className="liff-finance-tabs" role="group" aria-label="收支類型">
             <button
               type="button"
               className={`btn ${kind === 'expense' ? 'btn-primary' : 'btn-ghost'}`}
-              style={{ flex: 1 }}
+              aria-pressed={kind==='expense'} disabled={busy}
               onClick={() => setKind('expense')}
             >
-              支出
+              <WorkIcon name="expense" /> 支出
             </button>
             <button
               type="button"
               className={`btn ${kind === 'receipt' ? 'btn-primary' : 'btn-ghost'}`}
-              style={{ flex: 1 }}
+              aria-pressed={kind==='receipt'} disabled={busy}
               onClick={() => setKind('receipt')}
             >
-              收款
+              <WorkIcon name="income" /> 收款
             </button>
           </div>
 
-          {kind === 'expense' ? (
-            <section className="expense-category-section stack">
-              <div>
-                <strong className="expense-category-title">選擇支出項目</strong>
-                <p className="muted expense-category-subtitle">
-                  點選一個分類後再填寫金額與其他資料。
-                </p>
-              </div>
-              {categoriesLoading ? (
-                <div className="empty">載入分類中…</div>
-              ) : (
-                <ExpenseCategoryPicker
-                  categories={categories}
-                  value={categoryId}
-                  onChange={setCategoryId}
-                />
-              )}
-              {categoriesError ? (
-                <p style={{ color: 'var(--danger)', margin: 0 }}>
-                  {(categoriesError as Error).message}
-                </p>
-              ) : null}
-            </section>
-          ) : null}
-
-          {kind === 'expense' ? (
-            <label className={`advance-toggle${isAdvanceExpense ? ' is-checked' : ''}`}>
-              <input
-                type="checkbox"
-                checked={isAdvanceExpense}
-                onChange={(e) => setIsAdvanceExpense(e.target.checked)}
-              />
-              <span className="advance-toggle-check" aria-hidden="true">✓</span>
-              <span>
-                <strong>這筆是我先代墊</strong>
-                <small>勾選後會登記到我的代墊，等待老闆核銷。</small>
-              </span>
-            </label>
-          ) : null}
-
-          <AccountingLocationPicker
-            sites={openSites}
-            temporaryLocations={temporaryLocations}
-            value={locationChoice}
-            onChange={setLocationChoice}
-            newLocationName={newLocationName}
-            onNewLocationNameChange={setNewLocationName}
-            disabled={isUpsertingTemporaryLocation}
-          />
-
+          {kind==='expense' && <div className="field"><label htmlFor="liff-category" className="liff-field-label"><WorkIcon name="checklist" /> 支出分類</label><select id="liff-category" value={categoryId} disabled={busy||categoriesLoading} required onChange={e=>setCategoryId(e.target.value)}><option value="">{categoriesLoading?'載入分類中…':'選擇分類'}</option>{categories.map(category=><option key={category.id} value={category.id}>{category.name}</option>)}</select>{categoriesError && <p role="alert" className="liff-error-note">{(categoriesError as Error).message}</p>}</div>}
           <div className="grid-2">
             <div className="field">
               <label htmlFor="liff-exp-date">
@@ -323,7 +279,7 @@ export function LiffExpensePage() {
               />
             </div>
             <div className="field">
-              <label htmlFor="liff-exp-amt">金額</label>
+              <label htmlFor="liff-exp-amt" className="liff-field-label"><WorkIcon name="cash" /> 金額（NT$）</label>
               <input
                 id="liff-exp-amt"
                 type="number"
@@ -337,6 +293,31 @@ export function LiffExpensePage() {
               />
             </div>
           </div>
+
+          <AccountingLocationPicker
+            sites={openSites}
+            temporaryLocations={temporaryLocations}
+            value={locationChoice}
+            onChange={setLocationChoice}
+            newLocationName={newLocationName}
+            onNewLocationNameChange={setNewLocationName}
+            disabled={isUpsertingTemporaryLocation || busy}
+          />
+
+          {kind === 'expense' ? (
+            <label className={`advance-toggle${isAdvanceExpense ? ' is-checked' : ''}`}>
+              <input
+                type="checkbox"
+                checked={isAdvanceExpense}
+                onChange={(e) => setIsAdvanceExpense(e.target.checked)}
+              />
+              <span className="advance-toggle-check" aria-hidden="true">✓</span>
+              <span>
+                <strong>這筆是我先代墊</strong>
+                <small>勾選後會登記到我的代墊，等待老闆核銷。</small>
+              </span>
+            </label>
+          ) : null}
 
           {kind === 'receipt' && selectedSiteId ? (
             <div className="field">
@@ -356,7 +337,8 @@ export function LiffExpensePage() {
 
           <div className="field">
             <label htmlFor="liff-exp-note">備註（選填）</label>
-            <input
+            <textarea
+              rows={2}
               id="liff-exp-note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
@@ -417,10 +399,10 @@ export function LiffExpensePage() {
 
           <button
             type="submit"
-            className="clock-btn in"
+            className="clock-btn in liff-large-action"
             disabled={busy || isUpsertingTemporaryLocation || (kind === 'expense' && (!categoryId || categoriesLoading))}
           >
-            {busy
+            <WorkIcon name="check" /> {busy
               ? '送出中…'
               : kind === 'expense'
                 ? isAdvanceExpense

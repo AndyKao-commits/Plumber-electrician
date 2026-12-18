@@ -1,3 +1,5 @@
+import { WorkIcon, type WorkIconName } from '@/components/WorkIcon'
+import { RefinedTitle, PlatformBanner } from '@/components/RefinedPage'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
@@ -86,30 +88,48 @@ export function NlpTestPage() {
     return <section className="panel stack" role="alert"><h1>權限不足</h1><p>此功能僅供管理者使用。</p><Link to="/more">返回更多</Link></section>
   }
   return (
-    <div className="stack fade-up nlp-management">
-      <section className="panel stack">
-        <h1>試一句工作用語</h1>
-        <p>按下方示範，畫面會告訴你「想做什麼」和「還缺什麼」。例如按「下班打卡」，可看到系統如何判斷「收工」。</p>
-        <p className="muted">這裡只練習判斷，不保存語句，也不會真的打卡、記帳或修改工程資料。</p>
-        <Link to="/nlp-training">我要教系統新的說法</Link>
-        <div className="row" style={{ flexWrap: 'wrap' }}>
-          {EXAMPLES.map(example => <button key={example.label} type="button" disabled={rulesLoading} style={{ minHeight: 44 }} onClick={() => runTest(example.text)}>試試：{example.label}</button>)}
-        </div>
-        {rulesLoading && <p>載入規則中…</p>}
-        {ruleError && <p role="alert">自訂規則尚未載入；目前只使用內建規則測試。培訓功能需先確認資料庫版本與權限。</p>}
-        {!rulesLoading && !ruleError && <p>目前已啟用自訂說法：{rules.length} 筆。停用中的說法不參與判斷；內建說法仍可使用。</p>}
+    <div className="stack fade-up nlp-management mock-workspace mock-nlp">
+      <PlatformBanner /><RefinedTitle title="語意測試" />
+      <section className="panel stack refined-nlp-input">
         <label htmlFor="nlp-text">輸入工作用語</label>
         <textarea
           id="nlp-text"
           value={input}
           maxLength={500}
-          rows={4}
+          rows={3}
           onChange={event => { setInput(event.target.value); setResult(null); setDraft(null); setDraftNotice('') }}
           placeholder="例如：今天錦州街買水管花了八百塊，我先墊的"
-          style={{ width: '100%', minHeight: 100 }}
+          style={{ width: '100%', minHeight: 84 }}
         />
-        <button type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading} onClick={() => runTest(input)}>測試判斷</button>
+        <button className="btn btn-steel" type="button" style={{ minHeight: 48 }} disabled={!input.trim() || rulesLoading} onClick={() => runTest(input)}><WorkIcon name="chat" /> 測試判斷</button>
+        <details><summary>試用示範句</summary><div className="mock-example-list">{EXAMPLES.map(example => <button key={example.label} type="button" disabled={rulesLoading} onClick={()=>runTest(example.text)}>{example.label}</button>)}</div></details>
+        {ruleError && <p role="alert">自訂規則未載入，僅使用內建規則。</p>}
+        <Link className="mock-inline-link" to="/nlp-training">語意培訓中心 <WorkIcon name="chevron" /></Link>
       </section>
+      {result && (
+        <section className="panel stack" aria-live="polite">
+          <h2>判斷結果</h2>
+          <p><strong>{statusLabel(result.status)}</strong></p>
+          {result.reason && <p>{result.reason}</p>}
+          {result.actions.map((action, index) => (
+            <div key={index} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
+              <strong className="mock-intent"><WorkIcon name="document" /> {intentLabel(action.intent)}</strong>
+              <div className="refined-result-slots">{Object.entries(action.slots).filter(([, value]) => value !== undefined && value !== '').map(([key,value])=>{const icon:WorkIconName=key==='amount'?'wallet':key==='item'?'folder':key==='siteHint'||key==='siteId'?'pin':key==='date'?'calendar':key==='time'?'clock':'document';return <div className="mock-slot" key={key}><span><WorkIcon name={icon} />{SLOT_LABELS[key]??key}</span><strong>{key==='amount'?'NT$'+Number(value).toLocaleString('zh-TW'):String(value)}</strong></div>})}</div>
+              <details><summary>判斷關鍵字</summary><p>{action.matchedRules.join('、') || '無'}</p></details>
+              {action.intent.startsWith('attendance.') && !action.slots.date && !action.slots.time &&
+                <p className="muted">這句話沒有提供日期或時間；測試不會猜測或建立打卡紀錄。</p>}
+              <CasePreview hint={action.slots.siteHint} sites={sites} loading={sitesLoading} error={Boolean(sitesError)} />
+              {action.missing.length > 0 && <div className="mock-slot refined-missing"><span><WorkIcon name="pin" /> 尚需確認</span><strong>{action.missing.map(key => SLOT_LABELS[key] ?? key).join("、")}</strong></div>}
+              {action.ambiguities.map((value, n) => <p key={n} role="alert">{value}</p>)}
+              <div className="refined-info-note"><WorkIcon name="shield" /> 僅測試，不執行操作</div>
+            </div>
+          ))}
+          <details>
+            <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>查看判斷細節</summary>
+            {result.actions.map((action, index) => <p key={index}>{intentLabel(action.intent)}：規則分數 {action.score}（只用於排序，不是正確機率）</p>)}
+          </details>
+        </section>
+      )}
       {draft && <section className="panel stack">
         <h2>多輪草稿測試</h2>
         <p className="muted">草稿僅在此頁記憶體中；未查詢案件 ID，也不會執行業務操作。</p>
@@ -123,30 +143,6 @@ export function NlpTestPage() {
         <p>仍需確認：{draft.action.missing.map(key => SLOT_LABELS[key] ?? key).join('、') || '待後端驗證'}</p>
       </section>}
       {draftNotice && <p role="status">{draftNotice}</p>}
-      {result && (
-        <section className="panel stack" aria-live="polite">
-          <h2>系統聽懂了嗎？</h2>
-          <p><strong>{statusLabel(result.status)}</strong></p>
-          {result.reason && <p>{result.reason}</p>}
-          {result.actions.map((action, index) => (
-            <div key={index} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
-              <strong>{intentLabel(action.intent)}</strong>
-              <p>聽到的關鍵字：{action.matchedRules.join('、') || '無'}</p>
-              {Object.entries(action.slots).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => <p key={key}>{SLOT_LABELS[key] ?? key}：{value}</p>)}
-              {action.intent.startsWith('attendance.') && !action.slots.date && !action.slots.time &&
-                <p className="muted">這句話沒有提供日期或時間；測試不會猜測或建立打卡紀錄。</p>}
-              <CasePreview hint={action.slots.siteHint} sites={sites} loading={sitesLoading} error={Boolean(sitesError)} />
-              {action.missing.length > 0 && <p>尚需確認：{action.missing.map(key => SLOT_LABELS[key] ?? key).join('、')}</p>}
-              {action.ambiguities.map((value, n) => <p key={n} role="alert">{value}</p>)}
-              <p className="muted">這只是判斷示範，沒有執行「{intentLabel(action.intent)}」。</p>
-            </div>
-          ))}
-          <details>
-            <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>查看判斷細節</summary>
-            {result.actions.map((action, index) => <p key={index}>{intentLabel(action.intent)}：規則分數 {action.score}（只用於排序，不是正確機率）</p>)}
-          </details>
-        </section>
-      )}
     </div>
   )
 }

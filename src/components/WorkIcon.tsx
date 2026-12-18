@@ -1,5 +1,26 @@
 /** Small dependency-free interface icons using the existing theme. */
 const paths = {
+  search: 'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14.5 14.5l5.5 5.5',
+  lock: 'M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3 M12 14v3',
+  cloud: 'M6 18a4 4 0 0 1-.6-8 7 7 0 0 1 13.5 1A3.5 3.5 0 0 1 18 18z',
+  cash: 'M3 5h18v14H3z M7 5v14 M17 5v14 M14 9h-3a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4h-3 M12 7v2 M12 17v1',
+  history: 'M3 12a9 9 0 1 1 3 6.7 M3 5v7h7 M12 7v5l4 2',
+  restore: 'M3 12a9 9 0 1 1 3 6.7 M3 5v7h7',
+  calendar: 'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 14h2 M14 14h2 M8 17h2',
+  check: 'M4 12l5 5L20 6',
+  close: 'M6 6l12 12 M18 6 6 18',
+  plus: 'M12 4v16 M4 12h16',
+  edit: 'M4 16v4h4L20 8l-4-4z M13 7l4 4',
+  download: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',
+  upload: 'M12 16V4 M7 9l5-5 5 5 M4 16v5h16v-5',
+  image: 'M3 4h18v16H3z M7 8h.01 M3 17l5-5 4 4 4-5 5 6',
+  folder: 'M3 6h7l2 2h9v12H3z',
+  trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
+  back: 'M20 12H4 M10 6l-6 6 6 6',
+  left: 'm15 6-6 6 6 6',
+  right: 'm9 6 6 6-6 6',
+  clockIn: 'M14 3h7v18h-7 M3 12h12 M10 7l5 5-5 5',
+  clockOut: 'M10 3H3v18h7 M9 12h12 M16 7l5 5-5 5',
   home: 'M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z',
   site: 'M3 17h18v3H3z M5 17v-4a7 7 0 0 1 5-6.7 M19 17v-4a7 7 0 0 0-5-6.7 M10 12V5h4v7',
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 7v5l4 2',
@@ -17,6 +38,7 @@ const paths = {
   megaphone: 'M3 9h5l11-5v16L8 15H3z M7 15l2 6h3',
   chat: 'M3 4h18v13h-9l-5 4v-4H3z M7 9h10 M7 13h6',
   chevron: 'm9 6 6 6-6 6',
+  down: 'm6 9 6 6 6-6',
   income: 'M3 7h18v14H3z M12 10v8 M8 14l4 4 4-4 M7 3h10',
   expense: 'M3 7h18v14H3z M12 18v-8 M8 14l4-4 4 4 M7 3h10',
   pin: 'M12 22s7-8 7-13A7 7 0 0 0 5 9c0 5 7 13 7 13z M15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
@@ -37,9 +59,11 @@ export function workIconForPath(path: string): WorkIconName {
     case '/photos': return 'camera'
     case '/notifications': return 'bell'
     case '/todos': return 'checklist'
-    case '/reports': case '/quotes': case '/audit': return 'document'
+    case '/reports': return 'checklist'
+    case '/quotes': return 'document'
+    case '/audit': return 'history'
     case '/team': return 'team'
-    case '/salary': case '/my-salary': return 'wallet'
+    case '/salary': case '/my-salary': return 'cash'
     case '/profile': return 'person'
     case '/settings': return 'settings'
     case '/access': return 'shield'

@@ -1,3 +1,4 @@
+import { WorkIcon } from '@/components/WorkIcon'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   BILLING_DOCUMENT_STATUS_LABELS,
@@ -150,9 +151,9 @@ export function BillingPanel({
       <h2 className="workspace-section-title">請款管理</h2>
       {quote.workflowStatus === 'accepted' ? (
         <div className="workspace-finance-metrics">
-          <div><small>有效合約</small><strong>NT$ {rem.contract.toLocaleString()}</strong></div>
-          <div><small>已開立請款</small><strong>NT$ {rem.billed.toLocaleString()}</strong></div>
-          <div><small>尚未請款</small><strong>NT$ {rem.remaining.toLocaleString()}</strong></div>
+          <div><small><WorkIcon name="document" />有效合約</small><strong>NT$ {rem.contract.toLocaleString()}</strong></div>
+          <div><small><WorkIcon name="check" />已開立請款</small><strong>NT$ {rem.billed.toLocaleString()}</strong></div>
+          <div><small><WorkIcon name="clock" />尚未請款</small><strong>NT$ {rem.remaining.toLocaleString()}</strong></div>
         </div>
       ) : (
         <p className="muted" style={{ margin: 0 }}>
@@ -166,9 +167,9 @@ export function BillingPanel({
           <div className="empty">尚無請款節點</div>
         ) : (
           milestones.map((m) => (
-            <div key={m.id} className="site-link stack workspace-billing-milestone">
+            <div key={m.id} className={`site-link stack workspace-billing-milestone refined-billing-node is-${m.status}`}>
               <div className="row between">
-                <div><strong>{m.title}</strong><p className="muted">{m.code} · NT$ {m.plannedAmount.toLocaleString()}</p></div>
+                <div className="refined-billing-title"><span className="refined-billing-dot"><WorkIcon name={m.status==='billed'?'check':m.status==='cancelled'?'close':'clock'} /></span><div><strong>{m.title}</strong><p className="muted">{m.code} · NT$ {m.plannedAmount.toLocaleString()}</p></div></div>
                 <span className={`badge ${m.status === 'billed' ? 'ok' : m.status === 'cancelled' ? 'cancel' : 'pending'}`}>{BILLING_MILESTONE_STATUS_LABELS[m.status]}</span>
               </div>
               {canManage && m.status === 'planned' && !documents.some(d => d.milestoneId === m.id && d.status !== 'void') ? (

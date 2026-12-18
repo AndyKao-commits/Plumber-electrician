@@ -1,3 +1,4 @@
+import { WorkIcon } from '@/components/WorkIcon'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
@@ -77,9 +78,9 @@ export function ReportsPage() {
 
   if (!isFormalMode) {
     return (
-      <div className="stack fade-up">
+      <div className="stack fade-up workspace-detail">
         <section className="panel stack">
-          <strong>施工回報</strong>
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="document" /></span><span>施工回報</span></strong>
           <p className="muted" style={{ margin: 0 }}>本機示範模式請切換正式模式。</p>
         </section>
       </div>
@@ -87,9 +88,9 @@ export function ReportsPage() {
   }
 
   return (
-    <div className="stack fade-up">
+    <div className="stack fade-up workspace-detail">
       <section className="panel stack">
-        <strong>施工回報</strong>
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="document" /></span><span>施工回報</span></strong>
       </section>
 
       <section className="panel stack">
@@ -153,7 +154,7 @@ export function ReportsPage() {
       </section>
 
       <section className="stack">
-        <strong>最近回報</strong>
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="checklist" /></span><span>最近回報</span></strong>
         {deleteError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{deleteError}</p> : null}
         {deleted ? (
           <div role="status" className="panel stack">

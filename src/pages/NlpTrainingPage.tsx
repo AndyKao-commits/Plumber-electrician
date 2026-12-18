@@ -1,3 +1,5 @@
+import { WorkIcon } from '@/components/WorkIcon'
+import { RefinedTitle, PlatformBanner } from '@/components/RefinedPage'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
@@ -164,33 +166,19 @@ export function NlpTrainingPage() {
   if (userLoading) return <section className="panel stack"><p>載入帳號中…</p></section>
   if (!manager) return <section className="panel stack" role="alert"><h1>權限不足</h1><Link to="/more">返回更多</Link></section>
   return (
-    <div className="stack fade-up nlp-management">
-      <section className="panel stack">
-        <h1>教系統新的說法</h1>
-        <p>「意圖」就是你希望系統做的事，例如「收工」代表下班打卡。新增一句話後，還要人工確認例句，才能啟用。</p>
-        <ol>
-          <li>新增一句常用說法，指定它代表哪種操作。</li>
-          <li>建立並確認一筆沒有個資的測試例句。</li>
-          <li>按「檢查並啟用」，再到語意測試頁試說一次。</li>
-        </ol>
+    <div className="stack fade-up nlp-management mock-workspace mock-nlp">
+      <PlatformBanner /><RefinedTitle title="語意培訓中心" />
+      <section className="refined-nlp-steps stack">
+        <div className="mock-steps">{['新增一句說法','確認測試例句','檢查並啟用'].map((label,i)=><div key={label}><span>{i+1}</span><small>{label}</small></div>)}</div>
         {isPreviewReadOnly() && <p role="status">預覽站連接正式資料庫；僅允許管理者修改語意規則、標註與未知語句，業務操作維持停用。</p>}
-        <p className="muted">規則由管理者確認後啟用；此處不能授予新的業務操作權限。</p>
-        <Link to="/nlp-test">前往語意測試</Link>
+        <Link className="mock-inline-link" to="/nlp-test">前往語意測試 <WorkIcon name="chevron" /></Link>
         {message && <p role="status">{message}</p>}
         {loading && <p>載入中…</p>}
-        {!supabase && <p role="alert">目前沒有資料庫連線，規則管理暫停。</p>}
+
       </section>
       <section className="panel stack">
-        <h2>內建基礎語句</h2>
-        <p className="muted">目前支援 {builtIn.length} 種操作、{builtIn.reduce((n, rule) => n + rule.terms.length, 0)} 個內建說法，可直接參與測試；下方自訂規則另行管理。</p>
-        <details>
-          <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>查看內建說法</summary>
-          {builtIn.map(rule => <p key={rule.intent}><strong>{intentLabel(rule.intent)}</strong>：{rule.terms.join('、')}</p>)}
-        </details>
-      </section>
-      <section className="panel stack">
-        <h2>第 1 步：新增一句說法</h2>
-        <p className="muted">例如輸入「準備打烊」，選「下班打卡」。新增後先保持停用，確認例句後再啟用。</p>
+        <h2>新增一句說法</h2>
+
         <details>
           <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>進階：說法類別</summary>
           <label htmlFor="nlp-kind">類別</label>
@@ -198,22 +186,16 @@ export function NlpTrainingPage() {
             <option value="synonym">同義詞</option><option value="intent">操作詞</option><option value="example">完整語句範例</option>
           </select>
         </details>
-        <label htmlFor="nlp-intent">這句話要做什麼？</label>
-        <select id="nlp-intent" value={intent} onChange={e => setIntent(e.target.value as IntentId)} style={{ minHeight: 48 }}>
-          {INTENTS.map(id => <option key={id} value={id}>{intentLabel(id)}</option>)}
-        </select>
-        <label htmlFor="nlp-term">師傅會怎麼說？</label>
-        <input id="nlp-term" maxLength={80} value={term} onChange={e => setTerm(e.target.value)} style={{ minHeight: 48 }} />
-        <button type="button" disabled={busy || !supabase} onClick={() => void create()} style={{ minHeight: 48 }}>先保存這句說法</button>
+        <div className="refined-nlp-form"><div className="field"><label htmlFor="nlp-term">工作用語</label><input id="nlp-term" placeholder="例如：收工了" maxLength={80} value={term} onChange={e=>setTerm(e.target.value)} /></div>
+        <div className="field"><label htmlFor="nlp-intent">系統動作</label><select id="nlp-intent" value={intent} onChange={e=>setIntent(e.target.value as IntentId)}>{INTENTS.map(id=><option key={id} value={id}>{intentLabel(id)}</option>)}</select></div></div>
+        <button className="btn btn-primary" type="button" disabled={busy || !supabase} onClick={() => void create()}>先保存這句說法</button><small className="muted">新增後保持停用，確認例句後再啟用。</small>
       </section>
-      {user && <NlpCasePanel organizationId={user.organizationId} userId={user.id} rules={rows} />}
+
       <section className="panel stack">
-        <h2>第 3 步：檢查並啟用</h2>
-        <p className="muted">每條說法都要有自己的已確認例句；啟用時不能讓原本通過的例句退步。其他仍停用說法的例句可稍後逐條處理。啟用後仍只用於判斷，不會直接執行業務操作。</p>
+        <h2>說法規則清單（{rows.length}）</h2>
+        <details><summary>啟用規則說明</summary><p className="muted">每條說法都要有已確認例句；啟用時不能讓既有例句退步。啟用後仍只用於判斷，不會直接執行業務操作。</p></details>
         {!loading && rows.length === 0 && <p>尚無自訂規則。</p>}
-        {rows.map(row => <div key={row.id} className="stack" style={{ borderTop: '1px solid var(--border, #E3EAED)', paddingTop: 16 }}>
-          <strong>{row.payload?.term ?? '(空白)'} · {intentLabel(row.intent_id)}</strong>
-          <span>類別：{NLP_KIND_LABELS[row.kind]}　版本：{row.revision}　狀態：{row.enabled ? '已啟用' : '已停用'}</span>
+        {rows.map(row => <details key={row.id} className="refined-rule-detail"><summary className="refined-rule-row"><WorkIcon name="chat" /><span><strong>{row.payload?.term ?? "(空白)"}</strong><small>→ {intentLabel(row.intent_id)}</small></span><span className={`badge ${row.enabled?"ok":"cancel"}`}>{row.enabled?"已啟用":"已停用"}</span><WorkIcon name="chevron" /></summary><div className="stack refined-rule-actions"><small className="muted">{NLP_KIND_LABELS[row.kind]} · 版本 {row.revision}</small>
           <div className="row">
             <button type="button" disabled={busy} onClick={() => void toggleRule(row)}>{row.enabled ? '停用' : '檢查並啟用'}</button>
             <button type="button" disabled={busy} onClick={() => {
@@ -235,7 +217,16 @@ export function NlpTrainingPage() {
             }}>刪除</button>
           </div>
           {ruleNotice?.id === row.id && <p role="status">{ruleNotice.text}</p>}
-        </div>)}
+        </div></details>)}
+      </section>
+      {user && <NlpCasePanel organizationId={user.organizationId} userId={user.id} rules={rows} />}
+      <section className="panel stack">
+        <h2>內建基礎語句</h2>
+        <p className="muted">目前支援 {builtIn.length} 種操作、{builtIn.reduce((n, rule) => n + rule.terms.length, 0)} 個內建說法，可直接參與測試；下方自訂規則另行管理。</p>
+        <details>
+          <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>查看內建說法</summary>
+          {builtIn.map(rule => <p key={rule.intent}><strong>{intentLabel(rule.intent)}</strong>：{rule.terms.join('、')}</p>)}
+        </details>
       </section>
       <section className="panel stack">
         <h2>版本紀錄</h2>

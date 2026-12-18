@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { QuoteFinanceDeleteButton } from '@/components/QuoteFinanceDeleteButton'
+import { hasFeature } from '@/domain/featureAccess'
 import { hasPermission, PERMISSIONS } from '@/domain/permissions'
 import { permissionRoleOf } from '@/domain/roleGroups'
 import {
   CUSTOMER_ACCEPT_LABELS,
-  QUOTE_WORKFLOW_LABELS,
   calcQuoteTotals,
   isQuoteEditable,
 } from '@/domain/quoteWorkflow'
@@ -36,6 +36,7 @@ import { FinanceSummaryPanel } from '@/pages/FinanceSummaryPanel'
 import { PaymentsPanel } from '@/pages/PaymentsPanel'
 import { RefundsPanel } from '@/pages/RefundsPanel'
 import { WorkIcon, type WorkIconName } from '@/components/WorkIcon'
+import { RefinedTitle } from '@/components/RefinedPage'
 
 type QuoteTab = 'edit' | 'versions' | 'billing' | 'finance'
 
@@ -43,10 +44,13 @@ export function QuoteDetailPage() {
   const { quoteId = '' } = useParams()
   const [search] = useSearchParams()
   const navigate = useNavigate()
-  const [tab, setTab] = useState<QuoteTab>('edit')
+  const [tab, setTab] = useState<QuoteTab>(() => search.get('export') === '1' ? 'versions' : search.get('tab') === 'billing' ? 'billing' : 'edit')
+  const previewDialog = useRef<HTMLDialogElement>(null)
+  const metaDetails = useRef<HTMLDetailsElement>(null)
   useEffect(() => { setTab(search.get('export') === '1' ? 'versions' : search.get('tab') === 'billing' ? 'billing' : 'edit') }, [search, quoteId])
   useEffect(() => { window.scrollTo({ top: 0 }) }, [tab, quoteId])
   const { user } = useUser()
+  const canAccess = hasFeature(user, 'quotes')
   const { receipts: fieldReceipts, receiptPaymentLinks, receiptPaymentReady } = useFieldFinance(user?.id)
   const {
     quote,
@@ -54,7 +58,7 @@ export function QuoteDetailPage() {
     versions,
     changeOrders,
     isLoading,
-    error,
+    error, refreshing, versionsLoading, versionsError, versionsRefreshing, billingLoading, billingError, billingRefreshing, financeLoading, financeError, financeRefreshing,
     updateMeta,
     addItem,
     updateItem,
@@ -88,7 +92,7 @@ export function QuoteDetailPage() {
     operatingCosts,
     createCaseOperatingCost,
     saving,
-  } = useQuoteDetail(quoteId)
+  } = useQuoteDetail(canAccess ? quoteId : undefined)
 
   const effectiveRole = user ? permissionRoleOf(user) : 'member'
   const canEdit =
@@ -107,6 +111,8 @@ export function QuoteDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const actionLock = useRef(false)
+  const [localBusy, setLocalBusy] = useState(false)
   const [title, setTitle] = useState('')
   const [customerName, setCustomerName] = useState('')
   const [siteAddress, setSiteAddress] = useState('')
@@ -138,17 +144,17 @@ export function QuoteDetailPage() {
     setNotes(quote.notes || '')
     setPaymentTerms(quote.paymentTerms || '依約定')
     setValidUntil(quote.validUntil || '')
-  }, [quote])
+  }, [quote?.id, quote?.title, quote?.customerName, quote?.siteAddress, quote?.taxMode, quote?.discount, quote?.notes, quote?.paymentTerms, quote?.validUntil])
 
   const totals = useMemo(
     () =>
       calcQuoteTotals({
         items,
-        discount: Number(discount) || 0,
-        taxMode,
+        discount: quote?.discount ?? 0,
+        taxMode: quote?.taxMode ?? 'exclusive',
         taxRate: quote?.taxRate,
       }),
-    [items, discount, taxMode, quote?.taxRate],
+    [items, quote?.discount, quote?.taxMode, quote?.taxRate],
   )
 
 
@@ -167,8 +173,9 @@ export function QuoteDetailPage() {
   }
 
   function assertQuoteReadyForExport() {
+    if (!canExport || !canAccess) throw new Error('沒有匯出權限')
     if (!quote) throw new Error('案件資料尚未載入，請稍後再試')
-    if (isLoading) throw new Error('報價資料載入中，請稍後再試')
+    if (error || isLoading || refreshing || versionsLoading || versionsRefreshing || versionsError) throw new Error('報價或版本資料尚未確認，請重新整理後再試')
     if (typeof quote.amountAfterTax !== 'number') {
       throw new Error('總金額尚未就緒，請重新整理後再試')
     }
@@ -186,6 +193,8 @@ export function QuoteDetailPage() {
 
   async function saveMeta(e: FormEvent) {
     e.preventDefault()
+    if (!canEdit || busy || actionLock.current) return
+    actionLock.current = true; setLocalBusy(true)
     setActionError(null)
     setActionSuccess(null)
     try {
@@ -202,11 +211,13 @@ export function QuoteDetailPage() {
       setActionSuccess('案件資料已儲存')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '儲存失敗')
-    }
+    } finally { actionLock.current = false; setLocalBusy(false) }
   }
 
   async function submitItem(e: FormEvent) {
     e.preventDefault()
+    if (!canEdit || busy || actionLock.current) return
+    actionLock.current = true; setLocalBusy(true)
     setActionError(null)
     setActionSuccess(null)
     try {
@@ -217,7 +228,7 @@ export function QuoteDetailPage() {
       setActionSuccess('細項已加入')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '細項儲存失敗')
-    }
+    } finally { actionLock.current = false; setLocalBusy(false) }
   }
 
   function startInlineEdit(item: (typeof items)[number]) {
@@ -237,7 +248,8 @@ export function QuoteDetailPage() {
 
   async function saveInlineItem(e: FormEvent) {
     e.preventDefault()
-    if (!editingId) return
+    if (!editingId || !canEdit || busy || actionLock.current) return
+    actionLock.current = true; setLocalBusy(true)
     setActionError(null)
     setActionSuccess(null)
     try {
@@ -249,10 +261,12 @@ export function QuoteDetailPage() {
       setActionSuccess('細項已更新')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '細項更新失敗')
-    }
+    } finally { actionLock.current = false; setLocalBusy(false) }
   }
 
   async function doExport(format: 'pdf' | 'csv' | 'print') {
+    if (!canExport || busy || actionLock.current) return
+    actionLock.current = true
     setActionError(null)
     setActionSuccess(null)
     setExporting(true)
@@ -277,11 +291,14 @@ export function QuoteDetailPage() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '匯出失敗')
     } finally {
+      actionLock.current = false
       setExporting(false)
     }
   }
 
   async function downloadLatestPdf() {
+    if (!canExport || busy || actionLock.current) return
+    actionLock.current = true
     setActionError(null)
     setActionSuccess(null)
     setExporting(true)
@@ -299,6 +316,7 @@ export function QuoteDetailPage() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '下載失敗')
     } finally {
+      actionLock.current = false
       setExporting(false)
     }
   }
@@ -307,6 +325,8 @@ export function QuoteDetailPage() {
     snapshot: QuoteExportSnapshot,
     mode: 'pdf' | 'print',
   ) {
+    if (!canExport || busy || actionLock.current) return
+    actionLock.current = true
     setActionError(null)
     setActionSuccess(null)
     setExporting(true)
@@ -321,11 +341,26 @@ export function QuoteDetailPage() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '開啟失敗')
     } finally {
+      actionLock.current = false
       setExporting(false)
     }
   }
 
-  const busy = saving || exporting
+  const busy = saving || exporting || localBusy || refreshing
+  const billingBusy = busy || billingRefreshing
+  const financeBusy = billingBusy || financeRefreshing
+  const versionBusy = busy || versionsRefreshing
+
+  async function runQuoteAction(action: () => Promise<unknown>, message: string) {
+    if (busy || actionLock.current) return
+    actionLock.current = true
+    setLocalBusy(true); setActionError(null); setActionSuccess(null)
+    try { await action(); setActionSuccess(message) }
+    catch (err) { setActionError(err instanceof Error ? err.message : '報價操作失敗') }
+    finally { actionLock.current = false; setLocalBusy(false) }
+  }
+
+  if (!canAccess) return <section className="panel stack"><strong>報價與請款</strong><p role="alert">目前沒有報價功能權限。</p><Link to="/more">返回更多</Link></section>
 
   if (isLoading) {
     return (
@@ -334,10 +369,10 @@ export function QuoteDetailPage() {
       </div>
     )
   }
-  if (!quote) {
+  if (error || !quote || quote.organizationId !== user?.organizationId) {
     return (
       <div className="panel stack">
-        <p>{(error as Error)?.message || '找不到報價案件'}</p>
+        <p role="alert">{(error as Error)?.message || '找不到報價案件或無權存取'}</p>
         <Link to="/quotes">返回列表</Link>
       </div>
     )
@@ -352,24 +387,10 @@ export function QuoteDetailPage() {
 
   return (
     <div className={`stack fade-up quote-detail-page${tab === 'edit' ? ' has-quote-total' : ''}`}>
-      <section className="workspace-site-hero stack">
-        <div className="row between">
-          <Link to="/quotes" className="workspace-site-back">
-            ← 案件列表
-          </Link>
-          <span className="badge steel">
-            {QUOTE_WORKFLOW_LABELS[quote.workflowStatus]}
-          </span>
-        </div>
-        <h1>{quote.title}</h1>
-        <p className="workspace-site-address">
-          {quote.quoteNumber}
-          {quote.currentVersion > 0 ? ` · 最新版本 v${quote.currentVersion}` : ''}
-          <br />
-          {quote.customerName || '未填寫客戶'} · {quote.siteAddress || '未填寫地址'}
-          <br />
-          {CUSTOMER_ACCEPT_LABELS[quote.workflowStatus]}
-        </p>
+      <RefinedTitle title={tab==='edit'?'編輯報價':tab==='versions'?'報價版本與匯出':tab==='billing'?'請款管理':'案件帳務'} back="/quotes"><span className={`badge ${quote.workflowStatus==='accepted'?'ok':'steel'}`}>{CUSTOMER_ACCEPT_LABELS[quote.workflowStatus]}</span></RefinedTitle>
+      <section className="panel refined-quote-identity">
+        <div className="row"><WorkIcon name="site" /><h2>{quote.title}</h2>{canEdit && <button type="button" className="refined-edit-meta" aria-label="編輯案件資料" onClick={()=>{setTab('versions');if(metaDetails.current)metaDetails.current.open=true}}><WorkIcon name="edit" /></button>}</div>
+        <div className="refined-quote-meta"><span><WorkIcon name="person" />{quote.customerName || '未填寫客戶'}</span><span><WorkIcon name="pin" />{quote.siteAddress || '未填寫地址'}</span><small>{quote.quoteNumber}{quote.currentVersion>0?` · v${quote.currentVersion}`:''}</small></div>
       </section>
       <nav className="workspace-site-tabs" aria-label="報價功能">
         {tabs.map(item => <button key={item.id} type="button" aria-pressed={tab === item.id} className={tab === item.id ? 'is-active' : ''} aria-controls={`quote-tab-${item.id}`} onClick={() => setTab(item.id)}><WorkIcon name={item.icon} /><span>{item.label}</span></button>)}
@@ -384,7 +405,7 @@ export function QuoteDetailPage() {
       <section className="panel stack quote-editor">
         <div className="row between" style={{ gap: 12 }}>
           <div>
-            <strong>快速加入細項</strong>
+            <strong className="refined-heading"><WorkIcon name="plus" /> 快速加入細項</strong>
 
           </div>
 
@@ -403,7 +424,7 @@ export function QuoteDetailPage() {
             </div>
             <div className="row between" style={{ gap: 12 }}>
               <span className="quote-line-preview">本項 NT${((Number(qty) || 0) * (Number(unitPrice) || 0)).toLocaleString()}</span>
-              <button className="btn btn-steel" type="submit" disabled={busy}>加入細項</button>
+              <button className="btn btn-primary refined-add-item" type="submit" disabled={busy}><WorkIcon name="plus" /> 加入細項</button>
             </div>
           </form>
         ) : <p className="muted">此報價目前不可再新增或修改細項</p>}
@@ -421,7 +442,7 @@ export function QuoteDetailPage() {
                     <span className="quote-item-number">#{item.lineNo}</span>
                     <span className="quote-item-copy"><strong>{item.description}</strong><small>{QUOTE_ITEM_KIND_LABELS[item.kind]} · {item.qty} {item.unit} × NT${item.unitPrice.toLocaleString()}</small></span>
                     <strong className="quote-item-amount">NT${item.amount.toLocaleString()}</strong>
-                    {canEdit ? <span className="quote-item-chevron" aria-hidden="true">⌄</span> : null}
+                    {canEdit ? <span className="quote-item-chevron" aria-hidden="true"><WorkIcon name="edit" /></span> : null}
                   </button>
                   {isEditing && canEdit ? (
                     <form className="quote-inline-form" onSubmit={(e) => void saveInlineItem(e)}>
@@ -435,9 +456,9 @@ export function QuoteDetailPage() {
                       <div className="quote-inline-actions">
                         <button className="btn btn-steel" type="submit" disabled={busy}>儲存修改</button>
                         <button className="btn btn-ghost" type="button" disabled={busy} onClick={cancelInlineEdit}>取消</button>
-                        <button type="button" className="btn btn-ghost" aria-label="向上移動細項" disabled={busy || index === 0} onClick={() => { const ids = items.map((i) => i.id); [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; void reorderItems(ids) }}>↑</button>
-                        <button type="button" className="btn btn-ghost" aria-label="向下移動細項" disabled={busy || index === items.length - 1} onClick={() => { const ids = items.map((i) => i.id); [ids[index + 1], ids[index]] = [ids[index], ids[index + 1]]; void reorderItems(ids) }}>↓</button>
-                        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void removeItem(item.id).then(() => { cancelInlineEdit(); setActionSuccess('細項已刪除') }).catch((e: unknown) => setActionError(e instanceof Error ? e.message : '刪除失敗'))}>刪除</button>
+                        <button type="button" className="btn btn-ghost" aria-label="向上移動細項" disabled={busy || index === 0} onClick={() => { const ids = items.map((i) => i.id); [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; void runQuoteAction(()=>reorderItems(ids),'細項順序已更新') }}>↑</button>
+                        <button type="button" className="btn btn-ghost" aria-label="向下移動細項" disabled={busy || index === items.length - 1} onClick={() => { const ids = items.map((i) => i.id); [ids[index + 1], ids[index]] = [ids[index], ids[index + 1]]; void runQuoteAction(()=>reorderItems(ids),'細項順序已更新') }}>↓</button>
+                        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => { if(window.confirm(`確認刪除「${item.description}」？`)) void runQuoteAction(async()=>{await removeItem(item.id);cancelInlineEdit()},'細項已刪除') }}>刪除</button>
                       </div>
                     </form>
                   ) : null}
@@ -469,13 +490,14 @@ export function QuoteDetailPage() {
         )}
       </section>
       <div className="quote-total-bar" aria-label="報價總額">
-        <span><small>目前總額</small><strong>NT${totals.total.toLocaleString()}</strong></span>
-        <button type="button" className="btn btn-primary" onClick={() => setTab('versions')}>預覽／匯出</button>
+        <span><small>報價總額</small><strong>NT${totals.total.toLocaleString()}</strong></span>
+        <button type="button" className="btn btn-ghost" onClick={()=>previewDialog.current?.showModal()}><WorkIcon name="document" /> 預覽</button>
+        <button type="button" className="btn btn-primary" disabled={!canExport || busy} onClick={()=>setTab('versions')}><WorkIcon name="download" /> 匯出</button>
       </div>
       </div>
+      <dialog className="workspace-cover-sheet refined-quote-preview" ref={previewDialog} aria-labelledby="quote-preview-title"><div className="row between"><h2 id="quote-preview-title">報價預覽</h2><button className="workspace-sheet-close" type="button" aria-label="關閉預覽" onClick={()=>previewDialog.current?.close()}><WorkIcon name="close" /></button></div><p className="muted">已儲存的明細與金額，未建立正式匯出版本。</p><strong>{quote.title}</strong>{items.map(item=><div className="refined-preview-item" key={item.id}><span><strong>{item.description}</strong><small>{item.qty} {item.unit} × NT${item.unitPrice.toLocaleString()}</small></span><strong>NT${item.amount.toLocaleString()}</strong></div>)}<div className="row between muted"><span>折扣</span><span>NT${totals.discount.toLocaleString()}</span></div><div className="row between muted"><span>稅額</span><span>NT${totals.taxAmount.toLocaleString()}</span></div><div className="row between"><span>總額</span><strong>NT${totals.total.toLocaleString()}</strong></div><button className="btn btn-primary" type="button" disabled={!canExport || busy} onClick={()=>{previewDialog.current?.close();setTab('versions')}}>前往匯出</button></dialog>
       <div className="stack workspace-site-tab-content" id="quote-tab-versions" hidden={tab !== 'versions'}>
-      <section className="panel stack">
-        <div className="row between"><strong>案件／客戶／工地</strong><small className="muted">更新：{formatTaipei(quote.updatedAt, 'yyyy/MM/dd HH:mm')}</small></div>
+      <details className="panel refined-quote-terms" ref={metaDetails}><summary aria-label="編輯案件及付款條件"><span><WorkIcon name="folder" />折扣<strong>NT${totals.discount.toLocaleString()}</strong><WorkIcon name="chevron" /></span><span><WorkIcon name="wallet" />稅務<strong>NT${totals.taxAmount.toLocaleString()}</strong><WorkIcon name="chevron" /></span><span><WorkIcon name="document" />付款方式<strong>{quote.paymentTerms || '依約定'}</strong><WorkIcon name="chevron" /></span><span><WorkIcon name="calendar" />有效期限<strong>{quote.validUntil || '未設定'}</strong><WorkIcon name="chevron" /></span></summary><div className="refined-disclosure-content stack"><div className="row between"><strong>案件／客戶／工地</strong><small className="muted">更新：{formatTaipei(quote.updatedAt, 'yyyy/MM/dd HH:mm')}</small></div>
         <form className="stack" onSubmit={(e) => void saveMeta(e)}>
           <div className="field">
             <label htmlFor="d-title">案件名稱</label>
@@ -570,31 +592,31 @@ export function QuoteDetailPage() {
             </button>
           ) : null}
         </form>
-      </section>
-      <section className="panel stack" id="export-panel">
+      </div></details>
+      {versionsError ? <p role="alert" className="operation-feedback is-error">{versionsError.message}，請重新整理。</p> : versionsLoading ? <p role="status" className="empty">載入版本中…</p> : <section className="panel stack" id="export-panel">
         <strong>匯出</strong>
         {canExport ? (
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div className="refined-export-grid">
             <button
               type="button"
-              className="btn btn-steel"
-              disabled={busy}
+              className="btn btn-ghost refined-export-main"
+              disabled={versionBusy}
               onClick={() => void doExport('pdf')}
             >
-              {exporting ? '匯出中…' : '匯出 PDF'}
+              <WorkIcon name="document" /> {exporting ? '匯出中…' : '匯出 PDF'}
             </button>
             <button
               type="button"
               className="btn btn-ghost"
-              disabled={busy}
+              disabled={versionBusy}
               onClick={() => void doExport('csv')}
             >
-              匯出 Excel／CSV
+              <WorkIcon name="download" /> 匯出 Excel／CSV
             </button>
             <button
               type="button"
               className="btn btn-ghost"
-              disabled={busy}
+              disabled={versionBusy}
               onClick={() => void doExport('print')}
             >
               列印
@@ -602,7 +624,7 @@ export function QuoteDetailPage() {
             <button
               type="button"
               className="btn btn-ghost"
-              disabled={busy}
+              disabled={versionBusy}
               onClick={() => void downloadLatestPdf()}
             >
               下載最新版本 PDF
@@ -617,48 +639,32 @@ export function QuoteDetailPage() {
             <button
               type="button"
               className="btn btn-ghost"
-              disabled={busy}
-              onClick={() =>
-                void setStatus('sent_to_customer').catch((e: unknown) =>
-                  setActionError(e instanceof Error ? e.message : '失敗'),
-                )
-              }
+              disabled={versionBusy}
+              onClick={()=>{ void runQuoteAction(()=>setStatus('sent_to_customer'),'已標記提供客戶') }}
             >
               標記已提供客戶
             </button>
             <button
               type="button"
               className="btn btn-steel"
-              disabled={busy}
-              onClick={() =>
-                void setStatus('accepted').catch((e: unknown) =>
-                  setActionError(e instanceof Error ? e.message : '失敗'),
-                )
-              }
+              disabled={versionBusy || !['exported','sent_to_customer','rejected'].includes(quote.workflowStatus)}
+              onClick={()=>{ if(!window.confirm('確認客戶已接受？接受後明細將凍結並計入有效合約。')) return; void runQuoteAction(()=>setStatus('accepted'),'已標記客戶接受') }}
             >
               客戶已接受
             </button>
             <button
               type="button"
               className="btn btn-ghost"
-              disabled={busy}
-              onClick={() =>
-                void setStatus('rejected').catch((e: unknown) =>
-                  setActionError(e instanceof Error ? e.message : '失敗'),
-                )
-              }
+              disabled={versionBusy}
+              onClick={()=>{ void runQuoteAction(()=>setStatus('rejected'),'已標記客戶未接受') }}
             >
               客戶未接受
             </button>
             <button
               type="button"
               className="btn btn-ghost"
-              disabled={busy}
-              onClick={() =>
-                void setStatus('cancelled').catch((e: unknown) =>
-                  setActionError(e instanceof Error ? e.message : '失敗'),
-                )
-              }
+              disabled={versionBusy}
+              onClick={()=>{ if(!window.confirm('確認取消此報價案件？')) return; void runQuoteAction(()=>setStatus('cancelled'),'案件已取消') }}
             >
               取消案件
             </button>
@@ -669,17 +675,12 @@ export function QuoteDetailPage() {
             <strong>歷史版本</strong>
             {versions.map((v) => {
               return (
-                <div key={v.id} className="row between" style={{ gap: 8 }}>
-                  <span>
-                    v{v.versionNo} · {formatTaipei(v.exportedAt, 'MM/dd HH:mm')}{' '}
-                    · {v.exportFormat} · NT${' '}
-                    {Number(v.snapshot.total || 0).toLocaleString('zh-TW')}
-                  </span>
+                <div key={v.id} className="refined-version-row"><WorkIcon name="document" /><div><strong>v{v.versionNo}{v.versionNo===quote.currentVersion?'（目前版本）':''}</strong><small>{formatTaipei(v.exportedAt, 'MM/dd HH:mm')} · {v.exportFormat} · NT${Number(v.snapshot.total || 0).toLocaleString('zh-TW')}</small></div>
                   <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn-ghost"
-                      disabled={busy}
+                      disabled={!canExport || versionBusy}
                       onClick={() => void viewVersion(v.snapshot, 'pdf')}
                     >
                       下載 PDF
@@ -687,7 +688,7 @@ export function QuoteDetailPage() {
                     <button
                       type="button"
                       className="btn btn-ghost"
-                      disabled={busy}
+                      disabled={!canExport || versionBusy}
                       onClick={() => void viewVersion(v.snapshot, 'print')}
                     >
                       列印
@@ -699,39 +700,42 @@ export function QuoteDetailPage() {
             })}
           </div>
         ) : null}
-      </section>
+      </section>}
         {canDelete ? <section className="panel stack"><QuoteFinanceDeleteButton kind="quote" recordId={quote.id} disabled={busy} onDeleted={()=>navigate('/quotes',{replace:true})} /></section> : null}
       </div>
       <div className="stack workspace-site-tab-content" id="quote-tab-billing" hidden={tab !== 'billing'}>
+      {billingError ? <p role="alert" className="operation-feedback is-error">{billingError.message}，請重新整理。</p> : billingLoading ? <p role="status" className="empty">載入請款資料中…</p> : <>
       <BillingPanel
         quote={quote}
         changeOrders={changeOrders}
         milestones={billingMilestones}
         documents={billingDocuments}
         userRole={effectiveRole}
-        saving={busy}
+        saving={billingBusy}
         createBillingMilestone={createBillingMilestone}
         createBillingDocument={createBillingDocument}
         issueBillingDocument={issueBillingDocument}
         manageBillingRecord={manageBillingRecord}
-        onError={setActionError}
-        onSuccess={setActionSuccess}
+        onError={message=>{setActionSuccess(null);setActionError(message)}}
+        onSuccess={message=>{setActionError(null);setActionSuccess(message)}}
       />
       <ChangeOrdersPanel
         quote={quote}
         changeOrders={changeOrders}
-        userRole={user?.role || 'member'}
-        saving={busy}
+        userRole={effectiveRole}
+        saving={billingBusy}
         createChangeOrder={createChangeOrder}
         addChangeOrderItem={addChangeOrderItem}
         removeChangeOrderItem={removeChangeOrderItem}
         setChangeOrderStatus={setChangeOrderStatus}
         listChangeOrderItems={listChangeOrderItems}
-        onError={setActionError}
-        onSuccess={setActionSuccess}
+        onError={message=>{setActionSuccess(null);setActionError(message)}}
+        onSuccess={message=>{setActionError(null);setActionSuccess(message)}}
       />
+      </>}
       </div>
       <div className="stack workspace-site-tab-content" id="quote-tab-finance" hidden={tab !== 'finance'}>
+      {billingError || financeError ? <p role="alert" className="operation-feedback is-error">{(billingError || financeError)?.message}，請重新整理。</p> : billingLoading || financeLoading ? <p role="status" className="empty">載入帳務資料中…</p> : <>
       <PaymentsPanel
         quote={quote}
         billingDocuments={billingDocuments}
@@ -742,14 +746,14 @@ export function QuoteDetailPage() {
         allocations={paymentAllocations}
         advances={advances}
         advanceApplications={advanceApplications}
-        userRole={user?.role || 'member'}
-        saving={busy}
+        userRole={effectiveRole}
+        saving={financeBusy}
         createCustomerPayment={createCustomerPayment}
         allocatePayment={allocatePayment}
         createCustomerAdvance={createCustomerAdvance}
         applyCustomerAdvance={applyCustomerAdvance}
-        onError={setActionError}
-        onSuccess={setActionSuccess}
+        onError={message=>{setActionSuccess(null);setActionError(message)}}
+        onSuccess={message=>{setActionError(null);setActionSuccess(message)}}
       />
 
       <RefundsPanel
@@ -759,12 +763,12 @@ export function QuoteDetailPage() {
         payments={payments}
         creditNotes={creditNotes}
         refunds={refunds}
-        userRole={user?.role || 'member'}
-        saving={busy}
+        userRole={effectiveRole}
+        saving={financeBusy}
         createCustomerCreditNote={createCustomerCreditNote}
         createCustomerRefund={createCustomerRefund}
-        onError={setActionError}
-        onSuccess={setActionSuccess}
+        onError={message=>{setActionSuccess(null);setActionError(message)}}
+        onSuccess={message=>{setActionError(null);setActionSuccess(message)}}
       />
 
       <FinanceSummaryPanel
@@ -775,13 +779,14 @@ export function QuoteDetailPage() {
         creditNotes={creditNotes}
         refunds={refunds}
         operatingCosts={operatingCosts}
-        userRole={user?.role || 'member'}
+        userRole={effectiveRole}
         financeAuthorized={Boolean(user?.financeAuthorized)}
-        saving={busy}
+        saving={financeBusy}
         createCaseOperatingCost={createCaseOperatingCost}
-        onError={setActionError}
-        onSuccess={setActionSuccess}
+        onError={message=>{setActionSuccess(null);setActionError(message)}}
+        onSuccess={message=>{setActionError(null);setActionSuccess(message)}}
       />
+      </>}
       </div>
     </div>
   )

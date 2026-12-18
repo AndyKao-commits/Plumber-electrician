@@ -1,3 +1,4 @@
+import { WorkIcon } from '@/components/WorkIcon'
 import { useSalaryStatements } from '@/hooks/useSalaryStatements'
 import { salaryStatementExportInput } from '@/domain/salaryStatement'
 import { downloadSalarySlipExcel, downloadSalarySlipPdf } from '@/lib/salarySlipExport'
@@ -44,7 +45,7 @@ export function MySalaryPage() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [view, setView] = useState<'home' | 'month'>('month')
 
-  const { setting, entries, payments, isLoading } = useSalaryPeriod(
+  const { setting, entries, payments, isLoading, error } = useSalaryPeriod(
     year,
     month,
     user?.id,
@@ -96,6 +97,9 @@ export function MySalaryPage() {
     })),
   })
 
+  const historyError = historyQueries.find(q=>q.error)?.error
+  const historyLoading = historyQueries.some(q=>q.isLoading)
+  const historyReady = !historyError && !historyLoading
   const unpaidOverview = useMemo(() => {
     const months = historyQueries
       .map((q) => q.data)
@@ -125,28 +129,28 @@ export function MySalaryPage() {
 
   if (view === 'home') {
     return (
-      <div className="stack fade-up">
+      <div className="stack fade-up workspace-detail mock-workspace mock-salary">
         <section className="panel stack">
           <div className="row between">
-            <strong>我的薪資</strong>
+            <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="wallet" /></span><span>我的薪資</span></strong>
             <Link className="btn btn-ghost" to="/profile">
-              個人資料
+              <WorkIcon name="person" /> 個人資料
             </Link>
           </div>
-          <div className="site-link">
-            <p>目前累計尚未領到</p>
+          <div className="workspace-salary-balance">
+            <p><WorkIcon name="wallet" /> 目前累計尚未領到</p>
             <h2 style={{ margin: '8px 0 0' }}>
-              NT${unpaidOverview.unpaidTotal.toLocaleString()}
+              {historyReady ? "NT$"+unpaidOverview.unpaidTotal.toLocaleString() : "—"}
             </h2>
             <p className="muted" style={{ margin: '8px 0 0', fontSize: '0.85rem' }}>
-              僅計已確認應領 − 已付款；待確認另計
+              僅計最近 {options.length} 個月已確認應領 − 已付款；待確認另計
             </p>
           </div>
         </section>
 
         <section className="panel stack">
-          <strong>各月明細</strong>
-          {unpaidOverview.months.length === 0 ? (
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="calendar" /></span><span>各月明細</span></strong>
+          {historyError ? <p role="alert" className="operation-feedback is-error">{historyError.message}，累計金額尚未確認。</p> : historyLoading ? <p role="status">讀取歷月薪資中…</p> : unpaidOverview.months.length === 0 ? (
             <div className="empty">尚無薪資紀錄</div>
           ) : (
             unpaidOverview.months.map((m) => (
@@ -186,60 +190,33 @@ export function MySalaryPage() {
   }
 
   return (
-    <div className="stack fade-up">
+    <div className="stack fade-up workspace-detail mock-workspace mock-salary">
       <section className="panel stack">
-        <div className="row between">
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => setView('home')}
-          >
-            ← 累計總覽
-          </button>
-          <Link className="btn btn-ghost" to="/attendance">
-            出勤
-          </Link>
-        </div>
-        <div className="field">
-          <label htmlFor="sal-month">月份</label>
-          <select
-            id="sal-month"
-            value={`${year}-${month}`}
-            onChange={(e) => {
-              const [y, m] = e.target.value.split('-').map(Number)
-              setYear(y)
-              setMonth(m)
-              setSelectedDay(null)
-            }}
-          >
-            {options.map((o) => (
-              <option key={o.label} value={`${o.year}-${o.month}`}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+        <div className="mock-page-title"><h1><WorkIcon name="person" /> 我的薪資</h1><button type="button" className="mock-small-btn" onClick={() => setView('home')}>累計總覽 <WorkIcon name="chevron" /></button></div>
+        <div className="mock-period">
+          <button type="button" className="mock-icon-link" aria-label="上個月" disabled={options.findIndex(o=>o.year===year&&o.month===month)===options.length-1} onClick={()=>{const i=options.findIndex(o=>o.year===year&&o.month===month);const o=options[i+1];if(o){setYear(o.year);setMonth(o.month);setSelectedDay(null)}}}><WorkIcon name="left" /></button>
+          <select aria-label="薪資月份" id="sal-month" value={`${year}-${month}`} onChange={e=>{const [y,m]=e.target.value.split('-').map(Number);setYear(y);setMonth(m);setSelectedDay(null)}}>{options.map(o=><option key={o.label} value={`${o.year}-${o.month}`}>{o.label}</option>)}</select>
+          <button type="button" className="mock-icon-link" aria-label="下個月" disabled={options.findIndex(o=>o.year===year&&o.month===month)<=0} onClick={()=>{const i=options.findIndex(o=>o.year===year&&o.month===month);const o=options[i-1];if(o){setYear(o.year);setMonth(o.month);setSelectedDay(null)}}}><WorkIcon name="right" /></button>
         </div>
       </section>
 
+      {error ? <section className="panel stack"><p role="alert" className="operation-feedback is-error">{error.message}，請重新整理。</p></section> : isLoading ? <section className="panel empty" role="status">讀取本月薪資中…</section> : <>
       <section className="panel stack">
-        <strong>
-          {year} 年 {month} 月
-        </strong>
         <div className="salary-summary-grid">
           <div>
-            <p>出工天數</p>
-            <h3>{summary.workDays}</h3>
+            <p className="workspace-stat-label"><WorkIcon name="calendar" /> 出工天數</p>
+            <h3>{summary.workDays} <small>天</small></h3>
           </div>
           <div>
-            <p>應領</p>
+            <p className="workspace-stat-label"><WorkIcon name="wallet" /> 應領薪資</p>
             <h3>NT${summary.confirmedTotal.toLocaleString()}</h3>
           </div>
           <div>
-            <p>實領</p>
+            <p className="workspace-stat-label"><WorkIcon name="check" /> 實領薪資</p>
             <h3>NT${summary.paidTotal.toLocaleString()}</h3>
           </div>
           <div>
-            <p>尚未收到</p>
+            <p className="workspace-stat-label"><WorkIcon name="clock" /> 尚未收到</p>
             <h3>NT${summary.unpaidTotal.toLocaleString()}</h3>
           </div>
         </div>
@@ -260,34 +237,7 @@ export function MySalaryPage() {
       </section>
 
       <section className="panel stack">
-        <strong>已發放薪資單</strong>
-        {statements.loading ? <p>載入中…</p> : null}
-        {statements.error || downloadError ? <p role="alert">{statements.error?.message || downloadError}</p> : null}
-        {statements.statements.map(s=><div className="site-link stack" key={s.id}>
-          <strong>V{s.version} · 已發放</strong>
-          <p>發放日期：{s.released_at?.slice(0,10)}</p>
-          <div className="salary-download-grid">
-            <button type="button" className="btn btn-primary" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}>下載 PDF</button>
-            <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}>CSV</button>
-          </div>
-          <div className="salary-slip-lines">
-            <strong>薪資單內容</strong>
-            {s.entries.filter(e => e.status === 'confirmed' || e.status === 'paid').map(e => (
-              <div className="row between" key={e.id}>
-                <span>{SALARY_CATEGORY_LABELS[e.category]} · {e.title}</span>
-                <span>NT${e.amount.toLocaleString()}</span>
-              </div>
-            ))}
-            <div className="row between"><strong>應領</strong><strong>NT${summarizeSalaryMonth(s.entries, s.payments).confirmedTotal.toLocaleString()}</strong></div>
-            <div className="row between"><span>實領</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).paidTotal.toLocaleString()}</span></div>
-            <div className="row between"><span>尚未收到</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).unpaidTotal.toLocaleString()}</span></div>
-          </div>
-        </div>)}
-        {!statements.loading && !statements.statements.length ? <p>本月尚無已發放薪資單</p> : null}
-      </section>
-
-      <section className="panel stack">
-        <strong>明細日曆</strong>
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="calendar" /></span><span>出工明細日曆</span></strong><Link className="mock-inline-link" to="/attendance">查看出勤 <WorkIcon name="chevron" /></Link>
         {isLoading ? <div className="empty">載入中…</div> : null}
         <div className="attendance-cal">
           {['日', '一', '二', '三', '四', '五', '六'].map((d) => (
@@ -314,7 +264,7 @@ export function MySalaryPage() {
                     ? {
                         borderColor: hasPending ? 'var(--status-pending-line)' : 'transparent',
                         borderWidth: hasPending ? 2 : 1,
-                        background: hasPending ? 'var(--status-pending-bg)' : 'var(--color-surface)',
+                        background: hasPending ? 'var(--status-pending-bg)' : 'var(--status-ok-bg)',
                         color: hasPending ? 'var(--status-pending-ink)' : color,
                       }
                     : undefined
@@ -351,6 +301,34 @@ export function MySalaryPage() {
           </div>
         ) : null}
       </section>
+      </>}
+      <section className="panel stack">
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="document" /></span><span>已發放薪資單</span></strong>
+        {statements.loading ? <p>載入中…</p> : null}
+        {statements.error || downloadError ? <p role="alert">{statements.error?.message || downloadError}</p> : null}
+        {!statements.error && statements.statements.map(s=><div className="site-link stack" key={s.id}>
+          <strong>V{s.version} · 已發放</strong>
+          <p>發放日期：{s.released_at?.slice(0,10)}</p>
+          <div className="salary-download-grid">
+            <button type="button" className="btn btn-primary" onClick={()=>void downloadSalarySlipPdf(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`).catch(err=>setDownloadError(String(err)))}><WorkIcon name="download" /> 下載 PDF</button>
+            <button type="button" className="btn btn-ghost" onClick={()=>downloadSalarySlipExcel(salaryStatementExportInput(s),`薪資單_${year}-${month}_V${s.version}`)}><WorkIcon name="download" /> CSV</button>
+          </div>
+          <div className="salary-slip-lines">
+            <strong>薪資單內容</strong>
+            {s.entries.filter(e => e.status === 'confirmed' || e.status === 'paid').map(e => (
+              <div className="row between" key={e.id}>
+                <span>{SALARY_CATEGORY_LABELS[e.category]} · {e.title}</span>
+                <span>NT${e.amount.toLocaleString()}</span>
+              </div>
+            ))}
+            <div className="row between"><strong>應領</strong><strong>NT${summarizeSalaryMonth(s.entries, s.payments).confirmedTotal.toLocaleString()}</strong></div>
+            <div className="row between"><span>實領</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).paidTotal.toLocaleString()}</span></div>
+            <div className="row between"><span>尚未收到</span><span>NT${summarizeSalaryMonth(s.entries, s.payments).unpaidTotal.toLocaleString()}</span></div>
+          </div>
+        </div>)}
+        {!statements.enabled ? <p className="muted">正式薪資單需連線正式資料服務。</p> : !statements.loading && !statements.error && !statements.statements.length ? <p>本月尚無已發放薪資單</p> : null}
+      </section>
+
     </div>
   )
 }

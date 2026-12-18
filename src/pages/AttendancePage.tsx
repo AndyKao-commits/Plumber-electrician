@@ -1,7 +1,11 @@
+import { attendanceStateLabel, clockInAddressLabel, clockResultMessage } from '@/domain/attendanceDisplay'
+import { hasFeature } from '@/domain/featureAccess'
+import { useAttendanceAction } from '@/hooks/useAttendanceAction'
+import { WorkIcon } from '@/components/WorkIcon'
+import { Link } from 'react-router-dom'
+import { useEffect } from 'react'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { formatDistanceStrict } from 'date-fns'
-import { zhTW } from 'date-fns/locale'
 import {
   buildMonthGrid,
   currentTaipeiYearMonth,
@@ -50,6 +54,7 @@ export function AttendancePage() {
   const openSites = useMemo(() => selectOpenSites(sites), [sites])
   const {
     openShift,
+    isLoading, isRefreshing, error: statusError, refreshStatus, isLoadingAddress, addressError, isLoadingHistory, historyError,
     history,
     corrections,
     isLoadingCorrections,
@@ -77,8 +82,10 @@ export function AttendancePage() {
   const submittingCorrection = useRef(false)
   const [correctionMessage, setCorrectionMessage] = useState('')
   const [correctionError, setCorrectionError] = useState('')
-  const [attendanceMessage, setAttendanceMessage] = useState('')
-  const [attendanceError, setAttendanceError] = useState('')
+  const action = useAttendanceAction()
+  const statusLoading = isLoading || isRefreshing
+  const busy = action.running || statusLoading || Boolean(statusError) || isClockingIn || isClockingOut || isAssigningSite
+  const stateLabel = attendanceStateLabel({ loading: statusLoading, error: statusError, openShift })
   const [linkAttendanceId, setLinkAttendanceId] = useState('')
   const [proposedIn, setProposedIn] = useState('')
   const [proposedOut, setProposedOut] = useState('')
@@ -86,6 +93,9 @@ export function AttendancePage() {
   const [reason, setReason] = useState('')
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({})
   const [dayTimelineOpen, setDayTimelineOpen] = useState(false)
+  const [attendanceTab, setAttendanceTab] = useState<'clock' | 'correction'>('clock')
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => { const id = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(id) }, [])
   const initialYm = currentTaipeiYearMonth()
   const [calYear, setCalYear] = useState(initialYm.year)
   const [calMonth, setCalMonth] = useState(initialYm.monthIndex)
@@ -129,6 +139,7 @@ export function AttendancePage() {
   })
 
   function fillFromRecord(attendanceId: string) {
+    setAttendanceTab('correction')
     setLinkAttendanceId(attendanceId.startsWith('pending-') ? '' : attendanceId)
     const record = history.find((h) => h.id === attendanceId)
     if (!record) return
@@ -173,61 +184,45 @@ export function AttendancePage() {
     }
   }
 
-  async function runAttendance(action: () => Promise<unknown>, success: string) {
-    setAttendanceMessage('')
-    setAttendanceError('')
-    try {
-      await action()
-      setAttendanceMessage(success)
-    } catch (error) {
-      setAttendanceError(error instanceof Error ? error.message : '操作失敗，請稍後再試')
-    }
-  }
+  if (!hasFeature(user, 'attendance')) return <section className="panel stack"><strong>出勤打卡</strong><p role="alert">目前沒有出勤操作權限。</p><Link className="btn btn-ghost" to="/">返回首頁</Link></section>
 
   return (
-    <div className="stack fade-up">
-      <section className="panel stack">
-        <strong>出勤打卡</strong>
+    <div className="stack fade-up workspace-detail mock-workspace mock-attendance">
+      <div className="mock-tabs" role="group" aria-label="出勤頁面">
+        <button type="button" aria-pressed={attendanceTab === 'clock'} onClick={() => setAttendanceTab('clock')}><WorkIcon name="clock" /> 出勤打卡</button>
+        <button type="button" aria-pressed={attendanceTab === 'correction'} onClick={() => setAttendanceTab('correction')}><WorkIcon name="edit" /> 申請更正{pendingCorrections.length > 0 ? `（${pendingCorrections.length}）` : ''}</button>
+      </div>
+      {attendanceTab === 'clock' ? <>
+      <section className="panel stack workspace-clock-panel mock-clock">
+        <time className="mock-clock-time" dateTime={now.toISOString()}>{formatTaipei(now, 'HH:mm')}</time>
+        <span className={`badge mock-clock-status ${openShift && !statusLoading && !statusError ? 'ok' : 'steel'}`}>● {stateLabel}</span>
 
-        {openShift ? (
+        {statusLoading || statusError ? <div className="mock-location-row"><WorkIcon name="clock" /><div><strong>{statusLoading ? '確認出勤狀態中…' : '暫時無法確認目前出勤'}</strong></div></div> : openShift ? (
           <>
-            <div className="attendance-day-card is-open">
-              <div className="row between" style={{ alignItems: 'center' }}>
-                <span className="badge">上班中</span>
-                <span className="muted">
-                  已打卡{' '}
-                  {formatDistanceStrict(new Date(openShift.clockInAt), new Date(), {
-                    locale: zhTW,
-                  })}
-                </span>
-              </div>
-              <p className="attendance-day-time" style={{ marginTop: 10 }}>
-                {formatTaipei(openShift.clockInAt, 'yyyy/MM/dd HH:mm')} 上班
-                {openShift.latitude != null
-                  ? ` · GPS ${openShift.latitude.toFixed(4)}, ${openShift.longitude?.toFixed(4)}`
-                  : ''}
-              </p>
-              {openShift.siteId ? (
-                <p className="attendance-day-site">{siteName(openShift.siteId)}</p>
-              ) : (
-                <p className="attendance-day-site is-missing">尚未指定工地</p>
-              )}
-            </div>
+            <div className="mock-location-row"><WorkIcon name="pin" /><div><small>GPS 地點</small><strong>{clockInAddressLabel(openShift, isLoadingAddress, addressError)}</strong><small>{siteName(openShift.siteId) || '尚未指定工地'} · 上班 {formatTaipei(openShift.clockInAt,'HH:mm')}</small></div><Link to="/location-checkin" className="mock-icon-link" aria-label="紀錄施工地點"><WorkIcon name="chevron" /></Link></div>
 
+            <button
+              type="button"
+              className="btn btn-steel btn-block"
+              disabled={busy}
+              onClick={() => { if (!busy) void action.run(async () => clockResultMessage('下班', await clockOut())) }}
+            >
+              <WorkIcon name="clockOut" /> {isClockingOut ? '下班中…' : '下班打卡'}
+            </button>
             <div className="field">
               <label htmlFor="assign-site">補登／切換工地</label>
               <select
                 id="assign-site"
-                disabled={isAssigningSite}
-                defaultValue={openShift.siteId ?? ''}
+                disabled={busy}
+                value={openShift.siteId ?? ''}
                 onChange={(e) => {
                   const siteId = e.target.value
-                  if (!siteId) return
+                  if (!siteId || busy) return
                   const site = sites.find((s) => s.id === siteId)
-                  void runAttendance(() => assignSite({
-                    siteId,
-                    jobType: site?.kind === 'repair' ? 'repair' : 'project',
-                  }), '工地已更新')
+                  void action.run(async () => {
+                    await assignSite({ siteId, jobType: site?.kind === 'repair' ? 'repair' : 'project' })
+                    return '工地已更新'
+                  })
                 }}
               >
                 <option value="">選擇工地</option>
@@ -238,207 +233,27 @@ export function AttendancePage() {
                 ))}
               </select>
             </div>
-
-            <button
-              type="button"
-              className="btn btn-steel btn-block"
-              disabled={isClockingOut}
-              onClick={() => void runAttendance(clockOut, '已下班')}
-            >
-              {isClockingOut ? '下班中…' : '下班打卡'}
-            </button>
           </>
         ) : (
+          <>
+          <div className="mock-location-row"><WorkIcon name="pin" /><div><small>GPS 地點</small><strong>打卡時擷取定位</strong></div></div>
           <button
             type="button"
             className="clock-btn in"
-            disabled={isClockingIn}
-            onClick={() => void runAttendance(clockIn, '已上班')}
+            disabled={busy}
+            onClick={() => { if (!busy) void action.run(async () => clockResultMessage('上班', await clockIn())) }}
           >
-            {isClockingIn ? '打卡中…' : '一鍵上班'}
+            <WorkIcon name="clockIn" /> {isClockingIn ? '打卡中…' : '一鍵上班'}
           </button>
+          </>
         )}
-        {attendanceMessage ? <p role="status" style={{ color: attendanceMessage.includes('草稿') ? 'var(--color-ink-muted)' : 'var(--status-ok-ink)' }}>{attendanceMessage}</p> : null}
-        {attendanceError ? <p role="alert" className="error">{attendanceError}</p> : null}
+        {action.message && <p className="attendance-feedback is-success" role="status">{action.message}</p>}
+        {action.error && <p className="attendance-feedback is-error" role="alert">{action.error}</p>}
+        {statusError && <div className="attendance-feedback is-error" role="alert"><span>{statusError.message}</span><button type="button" className="btn btn-ghost" disabled={statusLoading || action.running} onClick={() => void refreshStatus()}>重新讀取</button></div>}
       </section>
 
-      {canApproveCorrections && pendingCorrections.length > 0 ? (
-        <section className="panel stack">
-          <strong>待核准補打卡</strong>
-          <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-            管理員可核准自己的申請；主管只能核准其他人的申請。
-          </p>
-          {pendingCorrections.map((c) => (
-            <div key={c.id} className="site-link stack">
-              <div className="row between">
-                <span className="badge pending">待核准</span>
-                <span className="muted">
-                  {formatTaipei(c.createdAt, 'MM/dd HH:mm')}
-                </span>
-              </div>
-              <p style={{ margin: 0 }}>
-                {correctionPersonName(c, user?.id, user?.name)} · 
-                擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
-                {c.proposedClockOutAt
-                  ? ` → ${formatTaipei(c.proposedClockOutAt, 'HH:mm')}`
-                  : ' → （未填下班）'}
-                {c.proposedSiteId ? ` · ${siteName(c.proposedSiteId)}` : ''}
-              </p>
-              {c.originalClockInAt ? (
-                <p className="muted" style={{ margin: 0 }}>
-                  原始 {formatTaipei(c.originalClockInAt, 'MM/dd HH:mm')}
-                  {c.originalClockOutAt
-                    ? ` → ${formatTaipei(c.originalClockOutAt, 'HH:mm')}`
-                    : ' → （無下班）'}
-                </p>
-              ) : (
-                <p className="muted" style={{ margin: 0 }}>
-                  無對應原始打卡（漏打補登）
-                </p>
-              )}
-              <p style={{ margin: 0 }}>原因：{c.reason}</p>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-steel"
-                  disabled={isApprovingCorrection}
-                  onClick={() => void approveCorrection(c.id)}
-                >
-                  核准並覆蓋出勤
-                </button>
-              </div>
-              <div className="field">
-                <label htmlFor={`reject-ac-${c.id}`}>駁回原因</label>
-                <input
-                  id={`reject-ac-${c.id}`}
-                  value={rejectReasons[c.id] ?? ''}
-                  onChange={(e) =>
-                    setRejectReasons((prev) => ({
-                      ...prev,
-                      [c.id]: e.target.value,
-                    }))
-                  }
-                  placeholder="必填"
-                />
-              </div>
-              <button
-                type="button"
-                className="btn btn-block"
-                disabled={isRejectingCorrection}
-                onClick={() =>
-                  void rejectCorrection({
-                    correctionId: c.id,
-                    reason: rejectReasons[c.id] ?? '',
-                  })
-                }
-              >
-                駁回
-              </button>
-            </div>
-          ))}
-          {approveCorrectionError ? (
-            <p className="error">{(approveCorrectionError as Error).message}</p>
-          ) : null}
-          {rejectCorrectionError ? (
-            <p className="error">{(rejectCorrectionError as Error).message}</p>
-          ) : null}
-        </section>
-      ) : null}
-
-      <section className="panel stack" id="correction-form">
-        <strong>申請更正</strong>
-        <form className="stack" onSubmit={(e) => void onSubmitCorrection(e)}>
-          <div className="field">
-            <label htmlFor="link-attendance">對應出勤（可選）</label>
-            <select
-              id="link-attendance"
-              value={linkAttendanceId}
-              onChange={(e) => fillFromRecord(e.target.value)}
-            >
-              <option value="">漏打補登（無原始紀錄）</option>
-              {history.filter(record => !record.id.startsWith('pending-')).map((record) => (
-                <option key={record.id} value={record.id}>
-                  {formatTaipei(record.clockInAt, 'MM/dd HH:mm')}
-                  {record.clockOutAt
-                    ? ` → ${formatTaipei(record.clockOutAt, 'HH:mm')}`
-                    : ' → 進行中'}{' '}
-                  · {siteName(record.siteId)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="proposed-in">擬訂上班（台北時間）</label>
-            <input
-              id="proposed-in"
-              type="datetime-local"
-              required
-              value={proposedIn}
-              onChange={(e) => setProposedIn(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="proposed-out">擬訂下班（可空）</label>
-            <input
-              id="proposed-out"
-              type="datetime-local"
-              value={proposedOut}
-              onChange={(e) => setProposedOut(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="proposed-site">擬訂工地（可空）</label>
-            <select
-              id="proposed-site"
-              value={proposedSiteId}
-              onChange={(e) => setProposedSiteId(e.target.value)}
-            >
-              <option value="">不指定</option>
-              {openSites.map((site) => (
-                <option key={site.id} value={site.id}>
-                  {site.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="correction-reason">原因</label>
-            <input
-              id="correction-reason"
-              required
-              minLength={2}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="例如：手機沒電漏打卡"
-            />
-          </div>
-          <button
-            type="submit"
-            className="btn btn-steel btn-block"
-            disabled={isApplyingCorrection}
-          >
-            {isApplyingCorrection ? '送出中…' : '送出更正申請'}
-          </button>
-          {correctionMessage ? <p role="status">{correctionMessage}</p> : null}
-          {correctionError ? <p role="alert" className="error">{correctionError}</p> : null}
-          {applyCorrectionError ? (
-            <p className="error">{(applyCorrectionError as Error).message}</p>
-          ) : null}
-        </form>
-      </section>
-
-      <AttendanceCorrectionList
-        key={user?.id}
-        records={corrections}
-        userId={user?.id}
-        userName={user?.name}
-        isManager={isBossLike(user)}
-        isLoading={isLoadingCorrections}
-        error={correctionsError}
-      />
-
-      <section className="panel stack">
-        <strong>最近出勤</strong>
+      <section className="panel stack" id="attendance-month-calendar">
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="calendar" /></span><span>出勤月曆</span></strong>
         <p className="muted" style={{ margin: 0 }}>
           有出勤的日期會標點；點日期看當天摘要。
         </p>
@@ -452,7 +267,7 @@ export function AttendancePage() {
               setCalMonth(next.monthIndex)
             }}
           >
-            上個月
+            <WorkIcon name="left" /> 上個月
           </button>
           <strong style={{ margin: 0 }}>
             {calYear} 年 {calMonth + 1} 月
@@ -466,7 +281,7 @@ export function AttendancePage() {
               setCalMonth(next.monthIndex)
             }}
           >
-            下個月
+            <WorkIcon name="right" /> 下個月
           </button>
         </div>
         <div className="attendance-cal">
@@ -500,7 +315,7 @@ export function AttendancePage() {
           })}
         </div>
 
-        {!selectedDay ? (
+        {isLoadingHistory ? <div className="empty">讀取出勤紀錄中…</div> : historyError ? <div className="empty" role="alert">{historyError.message}</div> : !selectedDay ? (
           <div className="empty">請選擇日期</div>
         ) : dayRecords.length === 0 || !daySummary ? (
           <div className="empty">{selectedDay} 尚無出勤紀錄</div>
@@ -536,7 +351,7 @@ export function AttendancePage() {
             </p>
 
             {daySummary.primarySiteId ? (
-              <p className="attendance-day-site">
+              <p className="attendance-day-site"><WorkIcon name="pin" />
                 {siteName(daySummary.primarySiteId)}
               </p>
             ) : (
@@ -556,7 +371,7 @@ export function AttendancePage() {
                   }
                 }}
               >
-                補登工地
+                <WorkIcon name="pin" /> 補登工地
               </button>
             )}
 
@@ -566,7 +381,7 @@ export function AttendancePage() {
               style={{ marginTop: 8, paddingLeft: 0, alignSelf: 'flex-start' }}
               onClick={() => setDayTimelineOpen((v) => !v)}
             >
-              {dayTimelineOpen ? '收合明細' : '展開明細'}
+              <WorkIcon name="document" /> {dayTimelineOpen ? '收合明細' : '展開明細'}
             </button>
 
             {dayTimelineOpen ? (
@@ -597,7 +412,7 @@ export function AttendancePage() {
                       style={{ padding: 0, marginTop: 4 }}
                       onClick={() => fillFromRecord(seg.id)}
                     >
-                      申請更正
+                      <WorkIcon name="edit" /> 申請更正
                     </button>
                     <AttendanceDeleteButton attendanceId={seg.id} />
                   </div>
@@ -671,6 +486,187 @@ export function AttendancePage() {
           </div>
         )}
       </section>
+      <section className="panel stack">
+        <div className="row between"><strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="clock" /></span><span>最近出勤</span></strong></div>
+        {isLoadingHistory ? <div className="empty">讀取出勤紀錄中…</div> : historyError ? <div className="empty" role="alert">{historyError.message}</div> : history.length===0?<div className="empty">尚無出勤紀錄</div>:[...history].sort((a,b)=>b.clockInAt.localeCompare(a.clockInAt)).slice(0,3).map(r=><button type="button" key={r.id} className="mock-recent-shift" onClick={()=>{const d=taipeiDateString(r.clockInAt);setCalYear(Number(d.slice(0,4)));setCalMonth(Number(d.slice(5,7))-1);setSelectedDay(d);setDayTimelineOpen(false);document.getElementById('attendance-month-calendar')?.scrollIntoView({behavior:'smooth'})}}><span><WorkIcon name="calendar" /> {formatTaipei(r.clockInAt,'MM/dd EEE')}</span><span><strong>上班 {formatTaipei(r.clockInAt,'HH:mm')} {r.clockOutAt?` · 下班 ${formatTaipei(r.clockOutAt,'HH:mm')}`:''}</strong><small>{siteName(r.siteId)||'尚未指定工地'}</small></span><WorkIcon name="chevron" /></button>)}
+      </section>
+      </> : <>
+      {canApproveCorrections && pendingCorrections.length > 0 ? (
+        <section className="panel stack">
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="shield" /></span><span>待核准補打卡</span></strong>
+          <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
+            團隊老闆可核准自己的申請；管理員只能核准其他人的申請。
+          </p>
+          {pendingCorrections.map((c) => (
+            <div key={c.id} className="site-link stack">
+              <div className="row between">
+                <span className="badge pending">待核准</span>
+                <span className="muted">
+                  {formatTaipei(c.createdAt, 'MM/dd HH:mm')}
+                </span>
+              </div>
+              <p style={{ margin: 0 }}>
+                {correctionPersonName(c, user?.id, user?.name)} ·
+                擬訂 {formatTaipei(c.proposedClockInAt, 'MM/dd HH:mm')}
+                {c.proposedClockOutAt
+                  ? ` → ${formatTaipei(c.proposedClockOutAt, 'HH:mm')}`
+                  : ' → （未填下班）'}
+                {c.proposedSiteId ? ` · ${siteName(c.proposedSiteId)}` : ''}
+              </p>
+              {c.originalClockInAt ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  原始 {formatTaipei(c.originalClockInAt, 'MM/dd HH:mm')}
+                  {c.originalClockOutAt
+                    ? ` → ${formatTaipei(c.originalClockOutAt, 'HH:mm')}`
+                    : ' → （無下班）'}
+                </p>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  無對應原始打卡（漏打補登）
+                </p>
+              )}
+              <p style={{ margin: 0 }}>原因：{c.reason}</p>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-steel"
+                  disabled={isApprovingCorrection}
+                  onClick={() => void approveCorrection(c.id)}
+                >
+                  <WorkIcon name="check" /> 核准並覆蓋出勤
+                </button>
+              </div>
+              <div className="field">
+                <label htmlFor={`reject-ac-${c.id}`}>駁回原因</label>
+                <input
+                  id={`reject-ac-${c.id}`}
+                  value={rejectReasons[c.id] ?? ''}
+                  onChange={(e) =>
+                    setRejectReasons((prev) => ({
+                      ...prev,
+                      [c.id]: e.target.value,
+                    }))
+                  }
+                  placeholder="必填"
+                />
+              </div>
+              <button
+                type="button"
+                className="btn btn-block"
+                disabled={isRejectingCorrection}
+                onClick={() =>
+                  void rejectCorrection({
+                    correctionId: c.id,
+                    reason: rejectReasons[c.id] ?? '',
+                  })
+                }
+              >
+                <WorkIcon name="close" /> 駁回
+              </button>
+            </div>
+          ))}
+          {approveCorrectionError ? (
+            <p className="error">{(approveCorrectionError as Error).message}</p>
+          ) : null}
+          {rejectCorrectionError ? (
+            <p className="error">{(rejectCorrectionError as Error).message}</p>
+          ) : null}
+        </section>
+      ) : null}
+
+      <section className="panel stack mock-form" id="correction-form">
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="edit" /></span><span>申請更正出勤</span></strong>
+        <form className="stack" onSubmit={(e) => void onSubmitCorrection(e)}>
+          <div className="field">
+            <label htmlFor="link-attendance">對應出勤（可選）</label>
+            <select
+              id="link-attendance"
+              value={linkAttendanceId}
+              onChange={(e) => fillFromRecord(e.target.value)}
+            >
+              <option value="">漏打補登（無原始紀錄）</option>
+              {history.filter(record => !record.id.startsWith('pending-')).map((record) => (
+                <option key={record.id} value={record.id}>
+                  {formatTaipei(record.clockInAt, 'MM/dd HH:mm')}
+                  {record.clockOutAt
+                    ? ` → ${formatTaipei(record.clockOutAt, 'HH:mm')}`
+                    : ' → 進行中'}{' '}
+                  · {siteName(record.siteId)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="proposed-in">擬訂上班（台北時間）</label>
+            <input
+              id="proposed-in"
+              type="datetime-local"
+              required
+              value={proposedIn}
+              onChange={(e) => setProposedIn(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="proposed-out">擬訂下班（可空）</label>
+            <input
+              id="proposed-out"
+              type="datetime-local"
+              value={proposedOut}
+              onChange={(e) => setProposedOut(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="proposed-site">擬訂工地（可空）</label>
+            <select
+              id="proposed-site"
+              value={proposedSiteId}
+              onChange={(e) => setProposedSiteId(e.target.value)}
+            >
+              <option value="">不指定</option>
+              {openSites.map((site) => (
+                <option key={site.id} value={site.id}>
+                  {site.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="correction-reason">原因</label>
+            <input
+              id="correction-reason"
+              required
+              minLength={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="例如：手機沒電漏打卡"
+            />
+          </div>
+          <button
+            type="submit"
+            className="btn btn-steel btn-block"
+            disabled={isApplyingCorrection}
+          >
+            <WorkIcon name="check" /> {isApplyingCorrection ? '送出中…' : '送出更正申請'}
+          </button>
+          {correctionMessage ? <p role="status">{correctionMessage}</p> : null}
+          {correctionError ? <p role="alert" className="error">{correctionError}</p> : null}
+          {applyCorrectionError ? (
+            <p className="error">{(applyCorrectionError as Error).message}</p>
+          ) : null}
+        </form>
+      </section>
+
+      <AttendanceCorrectionList
+        key={user?.id}
+        records={corrections}
+        userId={user?.id}
+        userName={user?.name}
+        isManager={isBossLike(user)}
+        isLoading={isLoadingCorrections}
+        error={correctionsError}
+      />
+
+      </>}
     </div>
   )
 }

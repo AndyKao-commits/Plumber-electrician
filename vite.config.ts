@@ -28,6 +28,17 @@ export default defineConfig({
       process.env.VITE_SUPABASE_ANON_KEY || supabaseAnonKey,
     ),
   },
+  // Separate document-generation libraries from the app entry so static assets
+  // stay below Workbox's 2 MiB per-file limit. No business-data caching changes.
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'document-tools', test: /node_modules[\/](jspdf|html2canvas|jszip)[\/]/ }],
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({

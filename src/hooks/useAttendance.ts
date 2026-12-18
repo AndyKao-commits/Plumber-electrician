@@ -80,6 +80,17 @@ export function useAttendance(userId: string | undefined) {
     },
   })
 
+  const activeRecord = openQuery.data
+  const addressQuery = useQuery({
+    queryKey: [...attendanceKeys.all, 'clock-in-address', activeRecord?.organizationId, userId, activeRecord?.id, activeRecord?.clockInAt],
+    enabled: Boolean(formal && activeRecord && userId),
+    queryFn: async () => {
+      if (!activeRecord) return null
+      requireConnection()
+      return supabaseRepos.getClockInAddress(activeRecord)
+    },
+  })
+
   const historyQuery = useQuery({
     queryKey: attendanceKeys.history(userId ?? 'anon'),
     enabled: Boolean(userId),
@@ -360,7 +371,13 @@ export function useAttendance(userId: string | undefined) {
   })
 
   return {
-    openShift: openQuery.data ?? null,
+    openShift: activeRecord ? { ...activeRecord, locationAddress: formal ? addressQuery.data : activeRecord.locationAddress } : null,
+    isLoadingAddress: addressQuery.isLoading,
+    addressError: addressQuery.error,
+    isRefreshing: openQuery.isFetching,
+    refreshStatus: openQuery.refetch,
+    isLoadingHistory: historyQuery.isLoading,
+    historyError: historyQuery.error,
     history: historyQuery.data ?? [],
     corrections: correctionsQuery.data ?? [],
     isLoadingCorrections: correctionsQuery.isLoading,
