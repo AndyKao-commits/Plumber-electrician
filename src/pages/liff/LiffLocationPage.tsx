@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LiffFrame } from '@/components/LiffFrame'
+import { WorkIcon } from '@/components/WorkIcon'
+import { hasFeature } from '@/domain/featureAccess'
 import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
@@ -52,11 +54,12 @@ export function LiffLocationPage() {
   const [summary, setSummary] = useState<string | null>(null)
   const [fix, setFix] = useState<LocationFix | null>(null)
   const [nonce, setNonce] = useState(0)
+  const allowed = hasFeature(user, 'attendance')
   const userId = user?.id
   const organizationId = user?.organizationId
 
   useEffect(() => {
-    if (!user) return
+    if (!user || !allowed) return
     const myRun = ++runId.current
     let cancelled = false
     const connection = beginOnlineOperation()
@@ -106,10 +109,10 @@ export function LiffLocationPage() {
       cancelled = true
       connection.dispose()
     }
-  }, [userId, organizationId, formal, nonce])
+  }, [userId, organizationId, formal, nonce, allowed])
 
   async function onConfirm() {
-    if (!user || !fix || phase !== 'ready' || savingRef.current) return
+    if (!user || !allowed || !fix || phase !== 'ready' || savingRef.current) return
     savingRef.current = true
     setError(null)
     setPhase('saving')
@@ -167,46 +170,18 @@ export function LiffLocationPage() {
   }
 
   return (
-    <LiffFrame title="紀錄地點" liffEntry="location">
-      <section className="panel stack">
-        {phase === 'locating' ? (
-          <>
-            <strong style={{ margin: 0 }}>定位中…</strong>
-            <p className="muted" style={{ margin: 0 }}>請允許使用位置。</p>
-          </>
-        ) : null}
-        {phase === 'ready' && fix ? (
-          <>
-            <strong style={{ margin: 0 }}>確認施工地點</strong>
-            <p style={{ margin: 0 }}>{fix.address || fix.label}</p>
-            <p className="muted" style={{ margin: 0 }}>
-              定位時間：{formatTaipei(fix.recordedAt, 'HH:mm')} · GPS：{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}
-            </p>
-            <button type="button" className="btn btn-primary" onClick={() => void onConfirm()}>
-              確認紀錄
-            </button>
-            <button type="button" className="btn btn-steel" onClick={() => setNonce((n) => n + 1)}>
-              重新定位
-            </button>
-          </>
-        ) : null}
-        {phase === 'saving' ? <strong style={{ margin: 0 }}>寫入中…</strong> : null}
-        {phase === 'done' ? (
-          <>
-            <span className="badge ok">完成</span>
-            <strong style={{ margin: 0 }}>地點已紀錄</strong>
-            <p style={{ margin: 0 }}>{summary}</p>
-          </>
-        ) : null}
-        {phase === 'error' ? (
-          <>
-            <strong style={{ margin: 0 }}>無法完成</strong>
-            <p style={{ color: 'var(--danger)', margin: 0 }}>{error}</p>
-            <button type="button" className="btn btn-steel" onClick={() => setNonce((n) => n + 1)}>
-              再試一次
-            </button>
-          </>
-        ) : null}
+    <LiffFrame title="紀錄地點" liffEntry="location" feature="attendance">
+      <section className="panel stack liff-location-card">
+        {phase === 'locating' && <div className="liff-location-visual" role="status"><span><WorkIcon name="pin" /></span><strong>定位中…</strong><small>請允許使用位置權限</small></div>}
+        {phase === 'ready' && fix && <>
+          <div className="liff-location-visual"><span><WorkIcon name="pin" /></span><strong>GPS 定位完成</strong><small>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}</small></div>
+          <div className="liff-clock-info"><div><WorkIcon name="pin" /><span><strong>目前位置（GPS）</strong><small>{fix.address || '暫時無法解析地址'}</small></span></div><div><WorkIcon name="clock" /><span><strong>定位時間</strong><small>{formatTaipei(fix.recordedAt, 'M 月 d 日 HH:mm')}</small></span></div></div>
+          <button type="button" className="btn btn-primary liff-large-action" onClick={()=>void onConfirm()}><WorkIcon name="pin" /> 確認紀錄</button>
+          <button type="button" className="btn btn-ghost" onClick={()=>setNonce(n=>n+1)}><WorkIcon name="restore" /> 重新定位</button>
+        </>}
+        {phase === 'saving' && <div className="liff-location-visual" role="status"><span><WorkIcon name="pin" /></span><strong>寫入中…</strong></div>}
+        {phase === 'done' && <div className="liff-location-result" role="status"><span className="liff-state-icon"><WorkIcon name="check" /></span><strong>地點已紀錄</strong><p>{summary}</p></div>}
+        {phase === 'error' && <><div className="liff-location-visual is-error" role="alert"><span><WorkIcon name="pin" /></span><strong>無法完成定位</strong><p>{error}</p></div><button type="button" className="btn btn-primary liff-large-action" onClick={()=>setNonce(n=>n+1)}><WorkIcon name="restore" /> 再試一次</button></>}
       </section>
     </LiffFrame>
   )

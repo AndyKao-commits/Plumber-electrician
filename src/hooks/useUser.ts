@@ -43,7 +43,11 @@ export function useUser() {
       localDb.setSessionUserId(user.id)
       return user
     },
-    onSuccess: (user) => queryClient.setQueryData(userKeys.me(), user),
+    onSuccess: async (user) => {
+      await queryClient.cancelQueries()
+      queryClient.removeQueries({predicate:q=>!(q.queryKey[0]==='user' && q.queryKey[1]==='me')})
+      queryClient.setQueryData(userKeys.me(), user)
+    },
   })
 
   const loginPassword = useMutation({
@@ -51,7 +55,11 @@ export function useUser() {
       if (!formal) throw new Error('本機示範模式不支援密碼登入')
       return supabaseRepos.signIn(input.account, input.password)
     },
-    onSuccess: (user) => queryClient.setQueryData(userKeys.me(), user),
+    onSuccess: async (user) => {
+      await queryClient.cancelQueries()
+      queryClient.removeQueries({predicate:q=>!(q.queryKey[0]==='user' && q.queryKey[1]==='me')})
+      queryClient.setQueryData(userKeys.me(), user)
+    },
   })
 
   const signUpMutation = useMutation({
@@ -64,7 +72,11 @@ export function useUser() {
       if (!formal) throw new Error('本機示範模式請直接選擇示範身分')
       return supabaseRepos.signUp(input)
     },
-    onSuccess: (user) => queryClient.setQueryData(userKeys.me(), user),
+    onSuccess: async (user) => {
+      await queryClient.cancelQueries()
+      queryClient.removeQueries({predicate:q=>!(q.queryKey[0]==='user' && q.queryKey[1]==='me')})
+      queryClient.setQueryData(userKeys.me(), user)
+    },
   })
 
   const logoutMutation = useMutation({

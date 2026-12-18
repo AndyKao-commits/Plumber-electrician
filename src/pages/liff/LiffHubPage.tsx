@@ -1,36 +1,31 @@
 import { Link } from 'react-router-dom'
 import { LiffFrame } from '@/components/LiffFrame'
+import { WorkIcon } from '@/components/WorkIcon'
+import { liffMenuItems } from '@/domain/liffMenu'
 import { PhotosPage } from '@/pages/PhotosPage'
 import { TodosPage } from '@/pages/TodosPage'
+import { useUser } from '@/hooks/useUser'
+import { formatTaipei } from '@/lib/time'
 
-/** Landing when LIFF Endpoint opens `/liff` without a subpath. */
+/** Landing when LIFF Endpoint opens /liff. Existing authorized routes only. */
 export function LiffHubPage() {
+  const { user } = useUser()
   return (
-    <LiffFrame title="現場操作" showClose liffEntry="hub">
-      <section className="panel stack">
-        <p className="muted" style={{ margin: 0 }}>
-          請選擇要做的事：
-        </p>
-        <Link className="btn btn-primary" to="/liff/attendance" style={{ textAlign: 'center' }}>
-          出勤打卡
-        </Link>
-        <Link className="btn btn-steel" to="/liff/location" style={{ textAlign: 'center' }}>
-          紀錄地點
-        </Link>
-        <Link className="btn btn-steel" to="/liff/expense" style={{ textAlign: 'center' }}>
-          記帳
-        </Link>
-        <Link className="btn btn-steel" to="/liff/photos" style={{ textAlign: 'center' }}>上傳照片</Link>
-        <Link className="btn btn-steel" to="/liff/todos" style={{ textAlign: 'center' }}>待辦事項</Link>
+    <LiffFrame title="LINE 工作選單" liffEntry="hub">
+      <section className="liff-hub-hero">
+        <h1>工程管家</h1><strong>LINE 工作選單</strong><p>{formatTaipei(new Date(), 'M 月 d 日 EEEE')}</p>
       </section>
+      <nav className="liff-action-grid" aria-label="LINE 工作選單">
+        {liffMenuItems(user).map(item=><Link className={`liff-action-card liff-action-${item.icon}`} key={item.path} to={item.path}>
+          <WorkIcon name={item.icon} /><strong>{item.label}</strong>
+        </Link>)}
+      </nav>
     </LiffFrame>
   )
 }
-
 export function LiffPhotosPage() {
-  return <LiffFrame title="施工照片" liffEntry="hub"><PhotosPage /></LiffFrame>
+  return <LiffFrame title="上傳照片" liffEntry="hub" feature="photos"><PhotosPage variant="liff" /></LiffFrame>
 }
-
 export function LiffTodosPage() {
-  return <LiffFrame title="待辦事項" liffEntry="hub"><TodosPage /></LiffFrame>
+  return <LiffFrame title="待辦事項" liffEntry="hub" feature="todos"><TodosPage variant="liff" /></LiffFrame>
 }

@@ -1,7 +1,12 @@
+import { workspaceMark } from '@/domain/workspaceIdentity'
+import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
+import { previewOrganizationName } from '@/lib/workspacePreviewTeams'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { WorkIcon } from '@/components/WorkIcon'
 import { PRODUCT } from '@/domain/rules'
-import { isBossLike } from '@/domain/roleGroups'
+import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
+import { hasFeature, type FeatureKey } from '@/domain/featureAccess'
 import { useUser } from '@/hooks/useUser'
 import {
   closeLiffWindow,
@@ -11,21 +16,23 @@ import {
   type LiffEntry,
 } from '@/lib/liffApp'
 
-/** Minimal chrome for LINE in-app pages (no bottom tab bar). */
+/** LINE workspace: use the logged-in identity, without pretending to switch organizations. */
 export function LiffFrame({
-  title,
-  children,
-  showClose = true,
-  liffEntry = 'hub',
+  title, children, feature, showClose = true, liffEntry = 'hub',
 }: {
   title: string
   children: ReactNode
+  feature?: FeatureKey
   showClose?: boolean
-  /** Which LIFF id to init (attendance / location dedicated apps). */
   liffEntry?: LiffEntry
 }) {
   const inLine = isLikelyLineWebView()
-  const { user } = useUser()
+  const { pathname } = useLocation()
+  const hub = pathname === '/liff'
+  const { user, isFormalMode } = useUser()
+  const organizationQuery = useWorkspaceOrganization(user, isFormalMode)
+  const organizationName = organizationQuery.data?.name || (isFormalMode ? PRODUCT.name : previewOrganizationName(user?.organizationId))
+  const mark = workspaceMark(organizationName)
   const [liffReady, setLiffReady] = useState(false)
   const [closing, setClosing] = useState(false)
   const [closeHint, setCloseHint] = useState<string | null>(null)
@@ -36,9 +43,7 @@ export function LiffFrame({
     void ensureLiffReady(liffEntry).then((ok) => {
       if (!cancelled) setLiffReady(ok)
     })
-    return () => {
-      cancelled = true
-    }
+    return () => { cancelled = true }
   }, [liffEntry])
 
   async function onClose() {
@@ -50,49 +55,27 @@ export function LiffFrame({
       setClosing(false)
     }
   }
-
+  const allowed = !feature || hasFeature(user, feature)
   return (
-    <div
-      className="liff-shell"
-      data-ui-tone={isBossLike(user) ? 'admin' : 'staff'}
-    >
+    <div className="liff-shell liff-refined" data-ui-tone={isBossLike(user) ? 'admin' : 'staff'}>
       <header className="liff-top">
-        <div>
-          <p className="muted" style={{ margin: 0, fontSize: '0.8rem' }}>
-            {PRODUCT.name}
-            {inLine ? ' · LINE' : ''}
-          </p>
-          <strong style={{ fontSize: '1.15rem' }}>{title}</strong>
+        <div className="liff-identity">
+          <span className="workspace-mark" aria-hidden="true">{mark}</span>
+          <div><strong title={organizationName}>{organizationName}</strong><small>{user ? `${user.name} · ${roleLevelNameOf(user)}` : PRODUCT.name}</small></div>
         </div>
-        {!inLine ? (
-          <Link to="/" className="btn btn-ghost" style={{ fontSize: '0.85rem' }}>
-            完整版
-          </Link>
-        ) : null}
+        {inLine && showClose ? <button type="button" className="liff-header-action" aria-label="關閉回聊天室" disabled={closing} onClick={()=>void onClose()}><WorkIcon name="close" /></button> : <Link to="/" className="liff-header-action" aria-label="進入完整版"><WorkIcon name="home" /></Link>}
       </header>
-      <main className="liff-main stack">{children}</main>
-      {showClose ? (
-        <div className="stack" style={{ marginTop: 16 }}>
-          <button
-            type="button"
-            className="btn btn-steel"
-            style={{ width: '100%' }}
-            disabled={closing}
-            onClick={() => void onClose()}
-          >
-            {closing ? '關閉中…' : liffReady ? '關閉回聊天室' : '關閉／返回聊天室'}
-          </button>
-          {closeHint ? (
-            <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-              {closeHint}
-            </p>
-          ) : !isLiffConfigured(liffEntry) && inLine ? (
-            <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-              尚未設定 LIFF ID 時，請用 LINE 左上角返回聊天室。
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      {!hub && <div className="liff-page-title">
+        {inLine ? <button type="button" className="refined-back" disabled={closing} aria-label="返回聊天室" onClick={()=>void onClose()}><WorkIcon name="back" /></button> : <Link className="refined-back" to="/liff" aria-label="返回 LINE 工作選單"><WorkIcon name="back" /></Link>}
+        <h1>{title}</h1>
+      </div>}
+      <main className={`liff-main stack${hub ? ' liff-hub-main' : ''}`}>
+        {allowed ? children : <section className="panel stack" role="alert"><strong><WorkIcon name="lock" /> 權限不足</strong><p className="muted">此帳號未開放這項功能。</p></section>}
+      </main>
+      {showClose && !hub && <footer className="liff-footer">
+        {inLine ? <button type="button" className="btn btn-ghost btn-block" disabled={closing} onClick={()=>void onClose()}><WorkIcon name="close" /> {closing ? '關閉中…' : liffReady ? '關閉回聊天室' : '返回聊天室'}</button> : <Link to="/liff" className="btn btn-ghost btn-block"><WorkIcon name="back" /> 返回工作選單</Link>}
+      </footer>}
+      {closeHint ? <p className="liff-status-note" role="alert">{closeHint}</p> : null}
     </div>
   )
 }

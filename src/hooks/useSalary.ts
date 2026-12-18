@@ -253,6 +253,8 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
       entriesQuery.isLoading ||
       paymentsQuery.isLoading ||
       attendanceQuery.isLoading,
+    error: settingsQuery.error || entriesQuery.error || paymentsQuery.error || attendanceQuery.error,
+    refreshing: settingsQuery.isFetching || entriesQuery.isFetching || paymentsQuery.isFetching || attendanceQuery.isFetching,
     upsertSetting: upsertSetting.mutateAsync,
     createEntry: createEntry.mutateAsync,
     updateEntryStatus: updateEntryStatus.mutateAsync,

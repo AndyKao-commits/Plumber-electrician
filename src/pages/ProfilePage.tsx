@@ -1,3 +1,7 @@
+import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
+import { previewOrganizationName } from '@/lib/workspacePreviewTeams'
+import { WorkIcon } from '@/components/WorkIcon'
+import { RefinedTitle, SectionHeading, RefinedDisclosure } from '@/components/RefinedPage'
 import { PhoneNotificationSettings } from '@/components/PhoneNotificationSettings'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -45,6 +49,7 @@ export function ProfilePage() {
   const lineUserId = lineDraft ?? user?.lineUserId ?? ''
   const lineLoginReady = isLineLoginConfigured()
 
+  const organizationQuery = useWorkspaceOrganization(user, formal)
   const directoryQuery = useQuery({
     queryKey: [...userKeys.directory(), 'formal'],
     enabled: Boolean(user && isBoss),
@@ -148,19 +153,100 @@ export function ProfilePage() {
   const hiredLocked = Boolean(user.hiredAt) && !isBoss
 
   return (
-    <div className="stack fade-up">
-      <section className="panel stack">
-        <strong>個人中心</strong>
-        <p className="muted" style={{ margin: 0 }}>
-          職等：{roleLevelNameOf(user)}
-        </p>
+    <div className="stack fade-up workspace-detail mock-workspace refined-profile">
+      <RefinedTitle title="個人中心" />
+      <section className="panel refined-identity">
+        <span className="refined-avatar refined-avatar-large" aria-hidden="true">{Array.from(user.name || '師')[0]}</span>
+        <div><strong>{user.name}</strong><small>{organizationQuery.data?.name || (formal ? '目前團隊' : previewOrganizationName(user?.organizationId))}</small><span className="badge steel">{roleLevelNameOf(user)}</span></div>
       </section>
-
-      {formal ? <PhoneNotificationSettings key={user.id} userId={user.id} /> : null}
+      <form className="panel stack refined-profile-form" onSubmit={(e) => void onSubmit(e)}>
+        <SectionHeading icon="person">個人資料</SectionHeading>
+        <div className="field">
+          <label htmlFor="pf-name">姓名 <span className="required-mark">*</span></label>
+          <input
+            id="pf-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="pf-nick">暱稱</label>
+          <input
+            id="pf-nick"
+            value={nickname}
+            onChange={(e) => setNickname(e.target.value)}
+          />
+        </div>
+        <div className="refined-profile-dates">
+          <div className="field">
+            <label htmlFor="pf-birth">生日</label>
+            <input
+              id="pf-birth"
+              type="date"
+              value={birthDate}
+              onChange={(e) => setBirthDate(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="pf-hired">到職日</label>
+            <input
+              id="pf-hired"
+              type="date"
+              value={hiredAt}
+              onChange={(e) => setHiredAt(e.target.value)}
+              disabled={hiredLocked}
+            />
+            {hiredLocked ? (
+              <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.85rem' }}>
+                已鎖定。若需更正請聯絡管理員。
+              </p>
+            ) : !isBoss ? (
+              <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.85rem' }}>
+                首次儲存後不可自行修改。
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor="pf-job">工種／職稱</label>
+          <input
+            id="pf-job"
+            value={jobTitle}
+            onChange={(e) => setJobTitle(e.target.value)}
+            placeholder="例如：水電、泥作"
+          />
+        </div>
+        <details className="refined-profile-extra"><summary>其他資料</summary><div className="field">
+          <label htmlFor="pf-notes">備註</label>
+          <input
+            id="pf-notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </div>
+        <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+          帳號狀態：{user.accountStatus === 'disabled' ? '停用' : '啟用'}
+        </p>
+        </details>
+        <button
+          className="btn btn-primary"
+          type="submit"
+          disabled={saveMutation.isPending}
+        >
+          {saveMutation.isPending ? '儲存中…' : '儲存個人資料'}
+        </button>
+        {saveMutation.error ? (
+          <p style={{ color: 'var(--danger)', margin: 0 }}>
+            {toUserMessage(saveMutation.error)}
+          </p>
+        ) : null}
+        {saved ? <p className="muted" style={{ margin: 0 }}>已儲存</p> : null}
+      </form>
 
       {formal ? (
         <section className="panel stack">
-          <strong>個人 LINE 綁定</strong>
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="chat" /></span><span>LINE 帳號</span></strong>
           <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
             綁定後可用圖文選單做出勤與定位（不主動推播）。
           </p>
@@ -169,9 +255,9 @@ export function ProfilePage() {
           ) : null}
           {user.lineUserId ? (
             <div className="stack">
-              <span className="badge ok">已綁定 LINE</span>
+              <div className="refined-line-status"><WorkIcon name="check" /> 已綁定 LINE</div>
               <button
-                className="btn btn-steel"
+                className="btn btn-ghost"
                 type="button"
                 disabled={syncingLineMenu}
                 onClick={() => {
@@ -189,10 +275,10 @@ export function ProfilePage() {
                     .finally(() => setSyncingLineMenu(false))
                 }}
               >
-                {syncingLineMenu ? '同步中…' : '同步 LINE 選單'}
+                <WorkIcon name="restore" /> {syncingLineMenu ? '同步中…' : '同步 LINE 選單'}
               </button>
               <button
-                className="btn btn-ghost"
+                className="btn refined-danger-outline"
                 type="button"
                 disabled={isBindingLine}
                 onClick={() => {
@@ -212,7 +298,7 @@ export function ProfilePage() {
                     )
                 }}
               >
-                {isBindingLine ? '處理中…' : '解除綁定'}
+                <WorkIcon name="logout" /> {isBindingLine ? '處理中…' : '解除綁定'}
               </button>
             </div>
           ) : (
@@ -319,104 +405,18 @@ export function ProfilePage() {
         </section>
       ) : null}
 
-      <form className="panel stack" onSubmit={(e) => void onSubmit(e)}>
-        <strong>個人資料</strong>
-        <div className="field">
-          <label htmlFor="pf-name">姓名</label>
-          <input
-            id="pf-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="pf-nick">暱稱</label>
-          <input
-            id="pf-nick"
-            value={nickname}
-            onChange={(e) => setNickname(e.target.value)}
-          />
-        </div>
-        <div className="grid-2">
-          <div className="field">
-            <label htmlFor="pf-birth">生日</label>
-            <input
-              id="pf-birth"
-              type="date"
-              value={birthDate}
-              onChange={(e) => setBirthDate(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="pf-hired">到職日</label>
-            <input
-              id="pf-hired"
-              type="date"
-              value={hiredAt}
-              onChange={(e) => setHiredAt(e.target.value)}
-              disabled={hiredLocked}
-            />
-            {hiredLocked ? (
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.85rem' }}>
-                已鎖定。若需更正請聯絡管理員。
-              </p>
-            ) : !isBoss ? (
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.85rem' }}>
-                首次儲存後不可自行修改。
-              </p>
-            ) : null}
-          </div>
-        </div>
-        <div className="field">
-          <label htmlFor="pf-job">工種／職稱</label>
-          <input
-            id="pf-job"
-            value={jobTitle}
-            onChange={(e) => setJobTitle(e.target.value)}
-            placeholder="例如：水電、泥作"
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="pf-notes">備註</label>
-          <input
-            id="pf-notes"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </div>
-        <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-          帳號狀態：{user.accountStatus === 'disabled' ? '停用' : '啟用'}
-        </p>
-        <button
-          className="btn btn-primary"
-          type="submit"
-          disabled={saveMutation.isPending}
-        >
-          {saveMutation.isPending ? '儲存中…' : '儲存個人資料'}
-        </button>
-        {saveMutation.error ? (
-          <p style={{ color: 'var(--danger)', margin: 0 }}>
-            {toUserMessage(saveMutation.error)}
-          </p>
-        ) : null}
-        {saved ? <p className="muted" style={{ margin: 0 }}>已儲存</p> : null}
-      </form>
-
+      {!formal && <section className="panel stack"><SectionHeading icon="chat">LINE 帳號</SectionHeading><div className="refined-line-status is-demo"><WorkIcon name="chat" /> 本機示範 · 未連接 LINE</div><button className="btn btn-ghost" type="button" disabled><WorkIcon name="restore" /> 同步 LINE 選單</button></section>}
+      {formal ? <PhoneNotificationSettings key={user.id} userId={user.id} /> : null}
       {canManageAccounts ? (
         <section className="panel stack">
           <div className="row between">
-            <strong>帳號與管理</strong>
+            <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="shield" /></span><span>帳號與管理</span></strong>
             <Link className="btn btn-steel" to="/access">
               {isBoss ? '開帳／權限' : '協助註冊'}
             </Link>
           </div>
-          {!isBoss ? (
-            <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-              可協助註冊新帳號（預設密碼與帳號相同）。
-            </p>
-          ) : (
-            (directoryQuery.data ?? [])
+          {isBoss && <RefinedDisclosure icon="team" title="成員帳號狀態">
+            {(directoryQuery.data ?? [])
               .filter(
                 (m) =>
                   m.id !== user.id &&
@@ -447,8 +447,8 @@ export function ProfilePage() {
                     {m.accountStatus === 'disabled' ? '啟用' : '停用'}
                   </button>
                 </div>
-              ))
-          )}
+              ))}
+          </RefinedDisclosure>}
         </section>
       ) : null}
     </div>

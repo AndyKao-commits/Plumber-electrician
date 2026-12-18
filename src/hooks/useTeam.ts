@@ -10,11 +10,12 @@ export const teamKeys = {
   today: () => [...teamKeys.all, 'today'] as const,
 }
 
-export function useTeam() {
+export function useTeam(enabled = true) {
   const formal = isFormalMode()
 
   const query = useQuery({
     queryKey: teamKeys.today(),
+    enabled,
     queryFn: async (): Promise<TeamPresence[]> => {
       try {
         if (formal) return await supabaseRepos.listTeamPresence()

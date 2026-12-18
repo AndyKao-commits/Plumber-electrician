@@ -1,3 +1,4 @@
+import { parseOwnMemberships, type OwnWorkspaceMembership } from '@/domain/workspaceIdentity'
 import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import {
   assertCanApproveAttendanceCorrection,
@@ -875,6 +876,18 @@ export const supabaseRepos = {
     return { id: String(data.id), name: String(data.name ?? '').trim() || '未命名團隊' }
   },
 
+  async listOwnWorkspaceMemberships(actor: AppUser): Promise<OwnWorkspaceMembership[]> {
+    const me = await this.getCurrentUser()
+    if (!me || me.id !== actor.id || me.organizationId !== actor.organizationId) throw new AppError('無法確認目前帳號')
+    // Existing membership table only grants SELECT on the authenticated user's own rows.
+    const { data, error } = await sb().from('organization_memberships')
+      .select('user_id, organization_id, relationship, role, organizations(name)')
+      .eq('user_id', me.id)
+      .order('created_at', { ascending:true })
+    if (error) throw new AppError(toUserMessage(error,'無法讀取團隊清單'))
+    return parseOwnMemberships(data, me.id)
+  },
+
   async renameCurrentOrganization(name: string): Promise<{ id: string; name: string }> {
     const normalized = name.replace(/\s+/g, ' ').trim()
     if (normalized.length < 2 || normalized.length > 50) {
@@ -890,10 +903,13 @@ export const supabaseRepos = {
   async getCurrentUser(): Promise<AppUser | null> {
     const client = sb()
     const { data: auth, error: authError } = await client.auth.getUser()
-    if (authError || !auth.user) {
-      // Missing / expired session is a logged-out state, not a hard failure.
-      return null
+    if (authError) {
+      // Expired or absent sessions require login; transport failures must not
+      // masquerade as logout or allow cached account data to keep rendering.
+      if (authError.name === 'AuthSessionMissingError' || authError.status === 401 || authError.status === 403) return null
+      throw new AppError(toUserMessage(authError, '暫時無法確認登入狀態'))
     }
+    if (!auth.user) return null
 
     const { data, error } = await selectProfileRow(auth.user.id)
     if (error) throw new AppError(toUserMessage(error, '無法讀取個人資料'))
@@ -1681,6 +1697,21 @@ export const supabaseRepos = {
       .maybeSingle()
     if (error) throw new AppError(toUserMessage(error, '無法讀取出勤狀態'))
     return data ? mapAttendance(data) : null
+  },
+
+  async getClockInAddress(record: AttendanceRecord): Promise<string | null> {
+    const { data, error } = await sb()
+      .from('location_checkins')
+      .select('address')
+      .eq('organization_id', requireUuid(record.organizationId, '團隊'))
+      .eq('user_id', requireUuid(record.userId, '使用者'))
+      .eq('attendance_id', requireUuid(record.id, '出勤'))
+      .eq('recorded_at', record.clockInAt)
+      .eq('source', 'web_gps')
+      .limit(1)
+      .maybeSingle()
+    if (error) throw new AppError(toUserMessage(error, '無法讀取打卡地址'))
+    return data?.address?.trim() || null
   },
 
   async listAttendance(userId: string): Promise<AttendanceRecord[]> {

@@ -1,4 +1,6 @@
-import { useMemo, useState, type ChangeEvent } from 'react'
+import { WorkIcon } from '@/components/WorkIcon'
+import { QueuedPhotoThumbnail } from '@/components/QueuedPhotoThumbnail'
+import { useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import JSZip from 'jszip'
 import {
@@ -20,7 +22,11 @@ import {
   sitePhotosPdfFilename,
 } from '@/lib/sitePhotoExport'
 
-export function PhotosPage() {
+export function PhotosPage({ variant = 'full' }: { variant?: 'full'|'liff' }) {
+  const liff = variant==='liff'
+  const galleryInput = useRef<HTMLInputElement>(null)
+  const cameraInput = useRef<HTMLInputElement>(null)
+  const uploadLock = useRef(false)
   const [params] = useSearchParams()
   const scopedSiteId = params.get('siteId')
   const { user, isFormalMode } = useUser()
@@ -119,11 +125,12 @@ export function PhotosPage() {
   }
 
   async function confirmPhotoUpload() {
-    if (!uploadQueue.length || uploadingQueue) return
+    if (!uploadQueue.length || uploadingQueue || uploadLock.current) return
     if (!navigator.onLine) {
       setUploadQueueError('網路中斷，請恢復連線後再送出。')
       return
     }
+    uploadLock.current = true
     setUploadingQueue(true)
     setUploadQueueError(null)
     for (const file of uploadQueue) {
@@ -140,6 +147,7 @@ export function PhotosPage() {
         break
       }
     }
+    uploadLock.current = false
     setUploadingQueue(false)
   }
 
@@ -221,9 +229,9 @@ export function PhotosPage() {
 
   if (!isFormalMode) {
     return (
-      <div className="stack fade-up">
+      <div className="stack fade-up workspace-detail">
         <section className="panel stack">
-          <strong>施工照片</strong>
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="camera" /></span><span>施工照片</span></strong>
           <p className="muted" style={{ margin: 0 }}>
             本機示範模式不支援照片上傳。請切換正式模式。
           </p>
@@ -233,27 +241,25 @@ export function PhotosPage() {
   }
 
   return (
-    <div className="stack fade-up">
-      <section className="panel stack">
+    <div className={`stack fade-up workspace-detail${liff?" liff-photo-page":""}`}>
+      {!liff && <section className="panel stack">
         <div className="row between">
-          <strong>
-            {scopedSite ? `${scopedSite.name} · 工地照片` : '施工照片'}
-          </strong>
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="camera" /></span><span>{scopedSite ? `${scopedSite.name} · 工地照片` : '施工照片'}</span></strong>
         </div>
         {scopedSite ? (
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <Link className="btn btn-ghost" to={`/sites/${scopedSite.id}`}>
-              回工地檔案
+              <WorkIcon name="back" /> 回工地檔案
             </Link>
             <Link className="btn btn-ghost" to="/photos">
-              全部照片
+              <WorkIcon name="image" /> 全部照片
             </Link>
           </div>
         ) : null}
-      </section>
+      </section>}
 
-      <section className="panel stack">
-        <strong>上傳</strong>
+      <section className="panel stack refined-photo-upload">
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name={liff?"site":"upload"} /></span><span>{liff?"選擇工地":"上傳"}</span></strong>
         {!scopedSiteId ? (
           <div className="field">
             <label htmlFor="upload-site">工地（必填）</label>
@@ -287,17 +293,11 @@ export function PhotosPage() {
             ))}
           </select>
         </div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <label className="btn btn-steel">
-            從相簿選擇
-            <input type="file" accept="image/*" multiple hidden disabled={uploadingQueue}
-              onChange={onPickFile} />
-          </label>
-          <label className="btn btn-steel">
-            拍照
-            <input type="file" accept="image/*" capture="environment" hidden disabled={uploadingQueue}
-              onChange={onPickFile} />
-          </label>
+        <div className="workspace-photo-actions">
+          <button type="button" className="btn btn-ghost refined-photo-picker" disabled={uploadingQueue} onClick={()=>galleryInput.current?.click()}><WorkIcon name="image" /> 從相簿選擇</button>
+          <button type="button" className="btn btn-ghost refined-photo-picker" disabled={uploadingQueue} onClick={()=>cameraInput.current?.click()}><WorkIcon name="camera" /> 拍照</button>
+          <input ref={galleryInput} aria-label="選擇施工照片" type="file" accept="image/*" multiple hidden disabled={uploadingQueue} onChange={onPickFile}/>
+          <input ref={cameraInput} aria-label="拍攝施工照片" type="file" accept="image/*" capture="environment" hidden disabled={uploadingQueue} onChange={onPickFile}/>
         </div>
         {uploadQueue.length > 0 ? (
           <div className="stack" role="status">
@@ -305,25 +305,29 @@ export function PhotosPage() {
               待上傳 {uploadQueue.length} 張 · {sites.find((site) => site.id === effectiveUploadSite)?.name ?? '工地'}
               {' · '}{PHOTO_TYPE_LABELS[uploadPhotoType]}
             </p>
-            <ul>{uploadQueue.map((file, index) => <li key={index}>{file.name}</li>)}</ul>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="queued-photo-grid">{uploadQueue.map((file,index)=><QueuedPhotoThumbnail file={file} key={`${file.name}-${file.lastModified}-${index}`} disabled={uploadingQueue} onRemove={()=>setUploadQueue(previous=>previous.filter((_,i)=>i!==index))}/>)}</div>
+            {!liff && <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-primary" disabled={uploadingQueue}
                 onClick={() => void confirmPhotoUpload()}>
-                {uploadingQueue ? '上傳中…' : '確認上傳'}
+                <WorkIcon name="upload" /> {uploadingQueue ? '上傳中…' : '確認上傳'}
               </button>
               <button type="button" className="btn btn-steel" disabled={uploadingQueue}
                 onClick={() => { setUploadQueue([]); setUploadedCount(0); setUploadQueueError(null) }}>
-                取消
+                <WorkIcon name="close" /> 取消
               </button>
-            </div>
+            </div>}
           </div>
         ) : null}
         {uploadedCount > 0 ? <p role="status" style={{ margin: 0 }}>已上傳 {uploadedCount} 張</p> : null}
         {uploadQueueError ? <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{uploadQueueError}</p> : null}
         {uploadError && uploadQueue.length > 0 ? (
-          <p style={{ color: 'var(--danger)', margin: 0 }}>{uploadError.message}</p>
+          <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{uploadError.message}</p>
         ) : null}
+        {liff && <div className="stack"><button type="button" className="btn btn-primary liff-large-action" disabled={!isFormalMode || uploadingQueue || !uploadQueue.length || !effectiveUploadSite} onClick={()=>void confirmPhotoUpload()}><WorkIcon name="cloud" />{uploadingQueue?'上傳中…':'確認上傳'}</button>{uploadQueue.length>0 && <button className="btn btn-ghost" type="button" disabled={uploadingQueue} onClick={()=>{setUploadQueue([]);setUploadedCount(0);setUploadQueueError(null)}}>取消選擇</button>}</div>}
       </section>
+      {liff && <Link className="btn btn-ghost btn-block" to="/photos"><WorkIcon name="image" /> 查看照片紀錄</Link>}
+      {!liff && <>
+
 
       {isLoading ? <div className="empty">載入中…</div> : null}
       {error ? (
@@ -334,7 +338,7 @@ export function PhotosPage() {
 
       {!scopedSiteId ? (
         <section className="stack">
-          <strong>待指定工地（{pending.length}）</strong>
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="pin" /></span><span>待指定工地（{pending.length}）</span></strong>
           {pending.length === 0 && !isLoading ? (
             <div className="empty">尚無待處理照片。</div>
           ) : null}
@@ -439,7 +443,7 @@ export function PhotosPage() {
                     void deletePhotos([photo.id])
                   }}
                 >
-                  刪除
+                  <WorkIcon name="trash" /> 刪除
                 </button>
               </div>
             </div>
@@ -449,9 +453,7 @@ export function PhotosPage() {
 
       <section className="stack">
         <div className="row between" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <strong>
-            {scopedSite ? '本工地照片' : '已歸檔'}（{linkedFiltered.length}）
-          </strong>
+          <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="folder" /></span><span>{scopedSite ? '本工地照片' : '已歸檔'}（{linkedFiltered.length}）</span></strong>
           <select
             value={filterType}
             onChange={(e) =>
@@ -475,7 +477,7 @@ export function PhotosPage() {
               className="btn btn-ghost"
               onClick={toggleSelectAll}
             >
-              {linkedFiltered.every((p) => selected[p.id])
+              <WorkIcon name="check" /> {linkedFiltered.every((p) => selected[p.id])
                 ? '取消全選'
                 : '全選'}
             </button>
@@ -489,7 +491,7 @@ export function PhotosPage() {
               }
               onClick={() => void onDownloadSelected()}
             >
-              {busyAction === 'download'
+              <WorkIcon name="download" /> {busyAction === 'download'
                 ? '下載中…'
                 : selectedIds.length > 0
                   ? `下載選取（${selectedIds.length}）`
@@ -505,7 +507,7 @@ export function PhotosPage() {
               }
               onClick={() => void onDeleteSelected()}
             >
-              {busyAction === 'delete' || isDeleting
+              <WorkIcon name="trash" /> {busyAction === 'delete' || isDeleting
                 ? '刪除中…'
                 : `刪除選取（${selectedIds.length}）`}
             </button>
@@ -515,7 +517,7 @@ export function PhotosPage() {
               disabled={Boolean(busyAction) || linkedFiltered.length === 0}
               onClick={() => void onExportPdf()}
             >
-              {busyAction === 'pdf'
+              <WorkIcon name="document" /> {busyAction === 'pdf'
                 ? '匯出中…'
                 : selectedIds.length > 0
                   ? `匯出 PDF（${selectedIds.length}）`
@@ -557,7 +559,7 @@ export function PhotosPage() {
                   })
                 }}
               >
-                刪除
+                <WorkIcon name="trash" /> 刪除
               </button>
             </div>
             {photo.previewUrl ? (
@@ -647,7 +649,7 @@ export function PhotosPage() {
                 className="btn btn-steel"
                 onClick={() => setViewer(null)}
               >
-                關閉
+                <WorkIcon name="close" /> 關閉
               </button>
               <button
                 type="button"
@@ -684,12 +686,13 @@ export function PhotosPage() {
                   void deletePhotos([viewer.id]).then(() => setViewer(null))
                 }}
               >
-                刪除
+                <WorkIcon name="trash" /> 刪除
               </button>
             </div>
           </div>
         </div>
       ) : null}
+      </>}
     </div>
   )
 }

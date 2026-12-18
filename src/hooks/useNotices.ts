@@ -93,6 +93,8 @@ export function useNotices(userId: string | undefined) {
     unreadCount: notices.filter((n) => n.unread).length,
     readCount: notices.filter((n) => !n.unread).length,
     isLoading: listQuery.isLoading,
+    error: listQuery.error,
+    refetch: listQuery.refetch,
     markRead: markRead.mutateAsync,
     complete: complete.mutateAsync,
     deleteNotice: remove.mutateAsync,

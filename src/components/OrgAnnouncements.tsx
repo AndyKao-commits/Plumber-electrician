@@ -1,3 +1,5 @@
+import { WorkIcon } from '@/components/WorkIcon'
+import { RefinedTitle, PlatformBanner } from '@/components/RefinedPage'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
@@ -88,6 +90,7 @@ export function AnnouncementAdmin() {
   const allowed = isBossLike(user) && isFormalMode
   const qc = useQueryClient()
   const q = useQuery({ queryKey: [...key(user?.id ?? ''), 'admin'], queryFn: currentAnnouncement, enabled: allowed, retry: false })
+  const [showEditor,setShowEditor] = useState(false)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
@@ -106,7 +109,7 @@ export function AnnouncementAdmin() {
       const { error: err } = await client().rpc('publish_org_announcement', { p_title: input.title, p_body: input.body, p_id: id })
       if (err) throw err
       pendingId.current = null
-      setTitle(''); setBody('')
+      setTitle(''); setBody(''); setShowEditor(false)
     }, '公告已發布')
   }
   async function submit(work: () => Promise<void>, success: string) {
@@ -119,22 +122,26 @@ export function AnnouncementAdmin() {
     } catch { setError('操作未確認完成，請重新整理確認目前公告後再試。') }
     finally { lock.current = false; setBusy(false) }
   }
-  if (!allowed) return <section className="panel">權限不足</section>
-  return <section className="panel stack">
-    <h2>公告管理</h2>
-    <p className="muted">發布新公告將取代目前公告，不會傳送 LINE 訊息。</p>
-    {q.isLoading ? <p>載入中…</p> : q.isError ? <p role="alert">公告載入失敗，請重新整理。</p> : q.data ? <div className="stack">
-      <strong>目前公告：{q.data.title}</strong>
+  if (!isBossLike(user)) return <section className="panel">權限不足</section>
+  return <div className="stack mock-workspace mock-announcements">
+    <PlatformBanner />
+    <RefinedTitle title="公告管理"><button className="btn btn-steel" type="button" onClick={()=>setShowEditor(v=>!v)}><WorkIcon name={showEditor?'close':'plus'} /> {showEditor?'取消':'新增公告'}</button></RefinedTitle>
+    {!allowed && <p className="muted">本機示範，公告不會發布至正式資料庫。</p>}
+    <section className="refined-announcement-list stack">
+    {q.isLoading ? <p>載入中…</p> : q.isError ? <p role="alert">公告載入失敗，請重新整理。</p> : q.data ? <article className="panel stack mock-announcement-row refined-announcement-card">
+      <div className="row between"><strong><WorkIcon name="megaphone" /> {q.data.title}</strong><span className="badge ok">公告中</span></div><small className="muted">{new Date(q.data.published_at).toLocaleString("zh-TW",{timeZone:"Asia/Taipei"})}</small>
       <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.data.body}</p>
-      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => { const id = q.data?.id; if (id && window.confirm('確定撤下目前公告？')) void submit(async () => { const { error: err } = await client().rpc('withdraw_org_announcement', { p_id: id }); if (err) throw err }, '公告已撤下') }}>撤下公告</button>
-      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => { setTitle(q.data?.title ?? ''); setBody(q.data?.body ?? '') }}>沿用內容編輯新公告</button>
-    </div> : <p className="muted">目前沒有公告</p>}
-    <form className="stack" onSubmit={e => void publish(e)}>
+      <div className="refined-announcement-actions"><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => { const id = q.data?.id; if (id && window.confirm('確定撤下目前公告？')) void submit(async () => { const { error: err } = await client().rpc('withdraw_org_announcement', { p_id: id }); if (err) throw err }, '公告已撤下') }}><WorkIcon name="close" /> 撤下公告</button>
+      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => { setTitle(q.data?.title ?? ''); setBody(q.data?.body ?? ''); setShowEditor(true) }}><WorkIcon name="edit" /> 編輯新公告</button></div>
+    </article> : <p className="muted">目前沒有公告</p>}
+    </section>
+    {showEditor && <form className="panel stack mock-form" onSubmit={e => void publish(e)}>
+      <strong>新增公告</strong><p className="muted">發布新公告將取代目前公告，不會傳送 LINE 訊息。</p>
       <div className="field"><label htmlFor="announcement-title">公告標題</label><input id="announcement-title" maxLength={100} required disabled={busy} value={title} onChange={e => setTitle(e.target.value)} /></div>
       <div className="field"><label htmlFor="announcement-body">公告內容</label><textarea id="announcement-body" rows={5} maxLength={5000} required disabled={busy} value={body} onChange={e => setBody(e.target.value)} /></div>
-      <button className="btn btn-steel" type="submit" disabled={busy || q.isLoading || q.isError || !title.trim() || !body.trim()}>{busy ? '處理中…' : '發布公告'}</button>
-    </form>
+      <button className="btn btn-steel" type="submit" disabled={!allowed || busy || q.isLoading || q.isError || !title.trim() || !body.trim()}>{busy ? '處理中…' : '發布公告'}</button>
+    </form>}
     {message && <p role="status">{message}</p>}
     {error && <p role="alert" style={{ color: 'var(--danger)' }}>{error}</p>}
-  </section>
+  </div>
 }

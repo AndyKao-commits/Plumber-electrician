@@ -1,11 +1,13 @@
+import { workspaceRouteAllowed } from '@/domain/workspaceRouteAccess'
+import { WorkIcon } from '@/components/WorkIcon'
 import { useState, type FormEvent } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import {
   clearPostLoginRedirect,
   peekPostLoginRedirect,
 } from '@/components/RequireAuth'
-import { PRODUCT, ROLES } from '@/domain/rules'
-import { isBossLike } from '@/domain/roleGroups'
+import { PRODUCT } from '@/domain/rules'
+import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
 import { useUser } from '@/hooks/useUser'
 import { isSupabaseConfigured } from '@/lib/supabase'
 
@@ -16,7 +18,7 @@ export function LoginPage() {
     loginAs,
     loginWithPassword,
     isLoggingIn,
-    isLoading,
+    isLoading, isError, refetch,
     isDemoMode,
     passwordLoginError,
   } = useUser()
@@ -30,17 +32,15 @@ export function LoginPage() {
       ? String((location.state as { from: string }).from)
       : null
 
-  if (!isLoading && user) {
+  if (!isLoading && !isError && user) {
     if (user.mustChangePassword) {
       return <Navigate to="/change-password" replace />
     }
     const pendingLineBind =
       typeof sessionStorage !== 'undefined' &&
       Boolean(sessionStorage.getItem('line_bind_pending_user_id'))
-    const redirectTo =
-      (fromState && fromState !== '/login' ? fromState : null) ||
-      peekPostLoginRedirect() ||
-      '/'
+    const requested = fromState || peekPostLoginRedirect() || '/'
+    const redirectTo = workspaceRouteAllowed(user, requested) ? requested : '/'
     clearPostLoginRedirect()
     return (
       <Navigate
@@ -50,20 +50,24 @@ export function LoginPage() {
     )
   }
 
+  if (isError) return <section className="panel stack auth-state-panel" role="alert"><h1>暫時無法確認登入狀態</h1><p>請重新讀取，確認連線後再登入。</p><button className="btn btn-primary" type="button" onClick={()=>void refetch()}>重新讀取</button></section>
+
   async function onPasswordLogin(event: FormEvent) {
     event.preventDefault()
     setFormError(null)
-    await loginWithPassword({ account, password })
+    try { await loginWithPassword({ account, password }) } catch { /* mutation error is displayed in the form */ }
   }
 
   return (
     <div className="login-page">
       <div className="login-card stack fade-up">
-        <section className="panel hero-panel stack">
+        <section className="workspace-login-hero">
+          <img src="/app-icon-v2-192.png" width="72" height="72" alt="" />
           <h1>{PRODUCT.name}</h1>
+          <p>{PRODUCT.tagline}</p>
         </section>
 
-        <section className="panel stack">
+        <section className="panel stack workspace-login-form">
           <strong>{isDemoMode ? '選擇身分開始' : '帳號／密碼登入'}</strong>
           {isDemoMode ? (
             <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
@@ -78,10 +82,11 @@ export function LoginPage() {
           {!isDemoMode && isSupabaseConfigured ? (
             <form className="stack" onSubmit={(e) => void onPasswordLogin(e)}>
               <div className="field">
-                <label htmlFor="login-account">帳號</label>
+                <label htmlFor="login-account"><WorkIcon name="person" /> 帳號</label>
                 <input
                   id="login-account"
                   type="text"
+                  placeholder="請輸入帳號"
                   autoComplete="username"
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
@@ -89,10 +94,11 @@ export function LoginPage() {
                 />
               </div>
               <div className="field">
-                <label htmlFor="login-password">密碼</label>
+                <label htmlFor="login-password"><WorkIcon name="shield" /> 密碼</label>
                 <input
                   id="login-password"
                   type="password"
+                  placeholder="請輸入密碼"
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -123,10 +129,10 @@ export function LoginPage() {
                 >
                   <div>
                     <strong>{accountOption.name}</strong>
-                    <span>{ROLES[accountOption.role].label}</span>
+                    <span>{accountOption.email || "示範帳號"}</span>
                   </div>
                   <span className="badge">
-                    {accountOption.role === 'boss' ? '管理' : '現場'}
+                    {roleLevelNameOf(accountOption)}
                   </span>
                 </button>
               ))}

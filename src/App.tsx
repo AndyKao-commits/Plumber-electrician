@@ -21,6 +21,7 @@ import { MySalaryPage } from '@/pages/MySalaryPage'
 import { AccessPage } from '@/pages/AccessPage'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
 import { ProfilePage } from '@/pages/ProfilePage'
+import { ManageTeamsPage } from '@/pages/ManageTeamsPage'
 import { SalaryAdminPage } from '@/pages/SalaryAdminPage'
 import { ReportsPage } from '@/pages/ReportsPage'
 import { QuoteDetailPage } from '@/pages/QuoteDetailPage'
@@ -119,7 +120,7 @@ export default function App() {
           />
           <Route path="/liff/photos" element={<Protected><LiffPhotosPage /></Protected>} />
           <Route path="/liff/todos" element={<Protected><LiffTodosPage /></Protected>} />
-          <Route element={<AppShell />}>
+          <Route element={<RequireAuth checkRoute={false}><AppShell /></RequireAuth>}>
             <Route path="/" element={<Protected><HomePage /></Protected>} />
             <Route path="/sites" element={<Protected><SitesPage /></Protected>} />
             <Route path="/sites/:siteId" element={<Protected><SiteDetailPage /></Protected>} />
@@ -137,6 +138,7 @@ export default function App() {
             <Route path="/announcements" element={<Protected><AnnouncementAdmin /></Protected>} />
             <Route path="/settings" element={<Protected><SettingsPage /></Protected>} />
             <Route path="/profile" element={<Protected><ProfilePage /></Protected>} />
+            <Route path="/manage-teams" element={<Protected><ManageTeamsPage /></Protected>} />
             <Route path="/access" element={<Protected><AccessPage /></Protected>} />
             <Route path="/my-salary" element={<Protected><MySalaryPage /></Protected>} />
             <Route path="/salary" element={<Protected><SalaryAdminPage /></Protected>} />

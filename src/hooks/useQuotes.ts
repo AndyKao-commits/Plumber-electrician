@@ -17,6 +17,7 @@ import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
 import { permissionRoleOf } from '@/domain/roleGroups'
+import { hasPermission, PERMISSIONS } from '@/domain/permissions'
 
 export const quoteKeys = {
   all: ['quotes'] as const,
@@ -115,6 +116,11 @@ export function useQuotes(userId: string | undefined) {
     changeOrders: changeOrdersQuery.data ?? [],
     billingDocuments: billingQuery.data ?? [],
     isLoading: listQuery.isLoading,
+    listError: listQuery.error,
+    billingLoading: changeOrdersQuery.isLoading || billingQuery.isLoading,
+    billingError: changeOrdersQuery.error || billingQuery.error,
+    refreshing: listQuery.isFetching,
+    billingRefreshing: changeOrdersQuery.isFetching || billingQuery.isFetching,
     createQuote: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     createError: createMutation.error,
@@ -719,7 +725,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryKey: quoteId
       ? quoteKeys.operatingCosts(quoteId)
       : ['operating-costs', 'none'],
-    enabled: Boolean(quoteId),
+    enabled: Boolean(quoteId && user && hasPermission(permissionRoleOf(user), PERMISSIONS.FINANCE_COST_READ)),
     queryFn: async () => {
       if (!quoteId) return []
       try {
@@ -748,7 +754,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
         : localDb.createCaseOperatingCost(
             {
               id: user.id,
-              role: user.role,
+              role: permissionRoleOf(user),
               financeAuthorized: user.financeAuthorized,
             },
             { quotationId: quoteId, ...input },
@@ -770,9 +776,19 @@ export function useQuoteDetail(quoteId: string | undefined) {
     advanceApplications: paymentsQuery.data?.advanceApplications ?? [],
     creditNotes: refundsQuery.data?.creditNotes ?? [],
     refunds: refundsQuery.data?.refunds ?? [],
-    operatingCosts: operatingCostsQuery.data ?? [],
+    operatingCosts: user && hasPermission(permissionRoleOf(user), PERMISSIONS.FINANCE_COST_READ) ? operatingCostsQuery.data ?? [] : [],
     isLoading: quoteQuery.isLoading || itemsQuery.isLoading,
     error: quoteQuery.error || itemsQuery.error,
+    refreshing: quoteQuery.isFetching || itemsQuery.isFetching,
+    versionsLoading: versionsQuery.isLoading,
+    versionsError: versionsQuery.error,
+    versionsRefreshing: versionsQuery.isFetching,
+    billingLoading: changeOrdersQuery.isLoading || milestonesQuery.isLoading || billingDocsQuery.isLoading,
+    billingError: changeOrdersQuery.error || milestonesQuery.error || billingDocsQuery.error,
+    billingRefreshing: changeOrdersQuery.isFetching || milestonesQuery.isFetching || billingDocsQuery.isFetching,
+    financeLoading: paymentsQuery.isLoading || refundsQuery.isLoading || operatingCostsQuery.isLoading,
+    financeError: paymentsQuery.error || refundsQuery.error || (user && hasPermission(permissionRoleOf(user), PERMISSIONS.FINANCE_COST_READ) ? operatingCostsQuery.error : null),
+    financeRefreshing: paymentsQuery.isFetching || refundsQuery.isFetching || operatingCostsQuery.isFetching,
     updateMeta: updateMeta.mutateAsync,
     addItem: addItem.mutateAsync,
     updateItem: updateItem.mutateAsync,

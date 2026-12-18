@@ -1,64 +1,37 @@
+import { WorkIcon, workIconForPath } from '@/components/WorkIcon'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
-import { hasFeature } from '@/domain/featureAccess'
+import { workspaceRouteAllowed } from '@/domain/workspaceRouteAccess'
 import { MORE_MENU } from '@/domain/rules'
 import { useNotices } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
 
 export function MorePage() {
   const { user } = useUser()
-  const { unreadCount, todos } = useNotices(user?.id)
+  const { unreadCount } = useNotices(user?.id)
   const isBoss = isBossLike(user)
 
   const groups = MORE_MENU.map((group) => ({
     ...group,
-    items: group.items.filter((item) => {
-      const bossOnly = 'bossOnly' in item && item.bossOnly
-      if (bossOnly && !isBoss) return false
-      if ('feature' in item && !hasFeature(user, item.feature)) return false
-      return true
-    }),
+    items: group.items.filter(item=>workspaceRouteAllowed(user,item.path)),
   })).filter((group) => group.items.length > 0)
 
-  return (
-    <div className="stack fade-up">
-      <section className="panel stack">
-        <div className="row between">
-          <div>
-            <strong>更多</strong>
-            <p className="muted" style={{ margin: '4px 0 0' }}>
-              待辦 {todos.length} 件
-            </p>
-          </div>
-          <Link to="/notifications" className="badge steel">
-            通知 {unreadCount}
-          </Link>
-        </div>
-      </section>
-
-      {isBoss && (
-        <section className="panel stack more-menu-group">
-          <h2 className="more-menu-heading">語意培訓</h2>
-          <Link className="more-menu-item" to="/nlp-training">
-            <span>語意培訓中心</span><span className="badge steel">管理員</span>
-            <span className="muted" aria-hidden="true">›</span>
-          </Link>
-        </section>
-      )}
-      {groups.map((group) => (
-        <section key={group.id} className="panel stack more-menu-group">
-          <h2 className="more-menu-heading">{group.label}</h2>
-          <div>
-            {group.items.map((item) => (
-              <Link key={item.id} className="more-menu-item" to={item.path}>
-                <span>{item.label}</span>
-                {'bossOnly' in item && item.bossOnly ? <span className="badge steel">管理員</span> : null}
-                <span className="muted" aria-hidden="true">›</span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
-  )
+  const order = ['/todos','/notifications','/photos','/reports','/quotes','/salary','/my-salary','/team','/profile','/access','/settings','/announcements','/audit']
+  const rank = (path: string) => { const index = order.indexOf(path); return index < 0 ? order.length : index }
+  const items = groups.flatMap(group=>[...group.items]).sort((a,b)=>rank(a.path)-rank(b.path))
+  return <div className="stack fade-up workspace-more mock-workspace mock-more">
+    <h1>更多</h1>
+    <section className="panel mock-more-list">
+      {items.map(item=><Link key={item.id} className="more-menu-item" to={item.path}>
+        <span className={`mock-row-icon mock-icon-${item.id}`}><WorkIcon name={workIconForPath(item.path)} /></span>
+        <span className="workspace-menu-label">{item.path==='/todos'?'待辦中心':item.path==='/my-salary'?'我的薪資':item.path==='/quotes'?'報價管理':item.path==='/access'?'帳號與管理':item.path==='/settings'?'團隊設定':item.label}</span>
+        {item.path==='/notifications'&&unreadCount>0?<span className="badge pending">{unreadCount}</span>:null}
+        <WorkIcon name="chevron" />
+      </Link>)}
+      <Link className="more-menu-item" to="/liff"><span className="mock-row-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">LINE 工作選單</span><WorkIcon name="chevron" /></Link>
+      <Link className="more-menu-item" to="/manage-teams"><span className="mock-row-icon"><WorkIcon name="team" /></span><span className="workspace-menu-label">管理我的團隊</span><WorkIcon name="chevron" /></Link>
+      {isBoss && <><Link className="more-menu-item" to="/nlp-training"><span className="mock-row-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">語意培訓中心</span><WorkIcon name="chevron" /></Link>
+      <Link className="more-menu-item" to="/nlp-test"><span className="mock-row-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">語意測試</span><WorkIcon name="chevron" /></Link></>}
+    </section>
+  </div>
 }

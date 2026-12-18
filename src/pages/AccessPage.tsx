@@ -1,3 +1,5 @@
+import { WorkIcon, type WorkIconName } from '@/components/WorkIcon'
+import { RefinedTitle, SectionHeading, RefinedDisclosure } from '@/components/RefinedPage'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -31,23 +33,9 @@ function FeatureChecklist(props: {
   onChange: (next: FeatureMap) => void
   disabledKeys?: FeatureKey[]
 }) {
-  return (
-    <div className="stack" style={{ gap: 8 }}>
-      {FEATURE_KEYS.map((key) => (
-        <label key={key} className="row" style={{ gap: 8 }}>
-          <input
-            type="checkbox"
-            checked={props.value[key]}
-            disabled={props.disabledKeys?.includes(key)}
-            onChange={(e) =>
-              props.onChange({ ...props.value, [key]: e.target.checked })
-            }
-          />
-          <span>{FEATURE_LABELS[key]}</span>
-        </label>
-      ))}
-    </div>
-  )
+  const icons: Record<FeatureKey, WorkIconName> = {sites:'site', attendance:'clock', photos:'camera', todos:'checklist', quotes:'document', expenses:'wallet', approve:'check', account:'team', site_delete:'trash'}
+  return <div className="refined-feature-list">{FEATURE_KEYS.map(key => <label key={key} className="refined-feature-row"><span className="refined-section-icon"><WorkIcon name={icons[key]} /></span><span><strong>{FEATURE_LABELS[key]}</strong></span><input className="refined-toggle-input" type="checkbox" role="switch" checked={props.value[key]} disabled={props.disabledKeys?.includes(key)} onChange={e=>props.onChange({...props.value,[key]:e.target.checked})}/><span className="refined-toggle-track" aria-hidden="true" /></label>)}</div>
+
 }
 
 export function AccessPage() {
@@ -72,6 +60,9 @@ export function AccessPage() {
   )
   const [editGroupId, setEditGroupId] = useState<string | null>(null)
   const [editFeatures, setEditFeatures] = useState<FeatureMap>(emptyFeatures())
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null)
+  const [selectedGroup, setSelectedGroup] = useState('')
+  const [accessMessage, setAccessMessage] = useState('')
   const [overrideUserId, setOverrideUserId] = useState<string | null>(null)
   const [overrideDraft, setOverrideDraft] = useState<FeatureMap>(emptyFeatures())
 
@@ -91,7 +82,7 @@ export function AccessPage() {
     queryFn: async () => {
       if (!user) return []
       if (formal) return supabaseRepos.listOrgProfiles(user)
-      return localDb.getUsers()
+      return localDb.getUsers().filter(m=>m.organizationId===user.organizationId)
     },
   })
 
@@ -226,7 +217,7 @@ export function AccessPage() {
 
   const saveOverrides = useMutation({
     mutationFn: async () => {
-      if (!user || !overrideUserId) throw new Error('尚未選擇成員')
+      if (!user || !isBossLike(user) || !overrideUserId) throw new Error('無權修改或尚未選擇成員')
       const member = (directoryQuery.data ?? []).find((m) => m.id === overrideUserId)
       if (!member) throw new Error('找不到成員')
       const group =
@@ -280,7 +271,7 @@ export function AccessPage() {
   if (!canManageAccounts) {
     return (
       <div className="panel stack">
-        <strong>帳號與管理</strong>
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="shield" /></span><span>帳號與管理</span></strong>
         <p className="muted" style={{ margin: 0 }}>
           僅管理員可開通新帳號；其他帳號管理操作依既有授權。
         </p>
@@ -290,7 +281,7 @@ export function AccessPage() {
   }
 
   const members = (directoryQuery.data ?? []).filter((m) => {
-    if (m.id === user.id) return false
+    if (m.organizationId !== user.organizationId || m.id === user.id) return false
     // Soft-purged shells already filtered in listOrgProfiles; keep belt-and-suspenders.
     if ((m.name ?? '').includes('（已刪除）')) return false
     if (m.accountStatus === 'disabled' && !m.loginId && !m.phone) return false
@@ -314,23 +305,40 @@ export function AccessPage() {
     void deleteMember.mutateAsync().catch(() => undefined)
   }
 
-  return (
-    <div className="stack fade-up">
-      <section className="panel stack">
-        <Link to="/profile" className="muted">
-          ← 個人中心
-        </Link>
-        <strong>帳號與管理</strong>
-        <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-          協助註冊或刪除帳號。預設密碼與帳號相同，首次登入後須更改密碼。
-        </p>
+  const accessReady = directoryQuery.isSuccess && !directoryQuery.isFetching && groupsQuery.isSuccess && !groupsQuery.isFetching
+  const selectedMember = members.find(m => m.id === selectedMemberId)
+  if (isBoss && selectedMember) {
+    const currentGroup = groups.find(g=>g.id===selectedMember.roleGroupId) || groups.find(g=>g.name===selectedMember.roleGroupName) || groups.find(g=>g.template===selectedMember.accessTemplate && g.builtIn)
+    const chosen = groups.find(g=>g.id===selectedGroup)
+    return <div className="stack fade-up workspace-detail mock-workspace refined-access">
+      <div className="refined-title"><button className="refined-back" type="button" aria-label="返回成員清單" disabled={assignAccess.isPending||saveOverrides.isPending} onClick={()=>{setSelectedMemberId(null);setOverrideUserId(null);setSelectedGroup('');setAccessMessage('');assignAccess.reset();saveOverrides.reset()}}><WorkIcon name="back" /></button><h1>權限設定</h1></div>
+      <section className="panel refined-identity"><span className="refined-avatar">{Array.from(selectedMember.name || '師')[0]}</span><div><strong>{selectedMember.name}</strong><small>帳號：{selectedMember.loginId || selectedMember.phone || '未設定'}</small><span className="badge steel">{roleLevelNameOf(selectedMember)}</span></div></section>
+      {accessMessage && <p role="status" className="operation-feedback is-success">{accessMessage}</p>}
+      {groupsQuery.error || directoryQuery.error ? <p role="alert" className="operation-feedback is-error">{toUserMessage(groupsQuery.error || directoryQuery.error)}，請重新整理。</p> : null}
+      <section className="panel stack"><SectionHeading icon="team">角色設定</SectionHeading>
+        <div className="field refined-inline-field"><label htmlFor="selected-member-role">身分組</label><select id="selected-member-role" value={selectedGroup || currentGroup?.id || ''} disabled={!accessReady||assignAccess.isPending||saveOverrides.isPending||overrideUserId!==null||selectedMember.role==='boss'} onChange={e=>setSelectedGroup(e.target.value)}><option value="" disabled>選擇身分組</option>{groups.map(g=><option key={g.id} value={g.id}>{g.builtIn && g.template==='admin' ? '管理員' : g.name}</option>)}</select></div>
+        {selectedGroup && chosen && selectedGroup!==currentGroup?.id && <button className="btn btn-primary" disabled={!accessReady||assignAccess.isPending} type="button" onClick={()=>{setAccessMessage('');if(window.confirm('確認將 '+selectedMember.name+' 的角色改為 '+(chosen.template==='admin'?'管理員':chosen.name)+'？原有個別覆寫權限會重設。'))void assignAccess.mutateAsync({targetUserId:selectedMember.id,group:chosen}).then(()=>{setSelectedGroup('');setAccessMessage('角色已儲存')}).catch(()=>undefined)}}>{assignAccess.isPending?'儲存中…':'儲存角色'}</button>}
+        {assignAccess.error && <p role="alert">{toUserMessage(assignAccess.error)}</p>}
       </section>
+      <section className="panel stack"><SectionHeading icon="settings">權限設定</SectionHeading>
+        {selectedMember.role==='boss' || selectedMember.accessTemplate==='owner' ? <p className="muted">此角色具完整權限，不可由個人覆寫降低。</p> : <>
+        <FeatureChecklist value={overrideUserId===selectedMember.id ? overrideDraft : effectiveFeatures(selectedMember)} disabledKeys={!accessReady||selectedGroup && selectedGroup!==currentGroup?.id||saveOverrides.isPending||assignAccess.isPending ? [...FEATURE_KEYS] : undefined} onChange={next=>{setOverrideUserId(selectedMember.id);setOverrideDraft(next)}}/>
+        <button className="btn btn-primary" type="button" disabled={!accessReady||overrideUserId!==selectedMember.id||saveOverrides.isPending||assignAccess.isPending} onClick={()=>{setAccessMessage('');void saveOverrides.mutateAsync().then(()=>setAccessMessage('權限已儲存')).catch(()=>undefined)}}>{saveOverrides.isPending?'儲存中…':'儲存權限'}</button>
+        {overrideUserId===selectedMember.id && <button className="btn btn-ghost" type="button" disabled={saveOverrides.isPending} onClick={()=>setOverrideUserId(null)}>取消修改</button>}
+        </>}
+        {saveOverrides.error && <p role="alert">{toUserMessage(saveOverrides.error)}</p>}
+      </section>
+    </div>
+  }
 
+  return (
+    <div className="stack fade-up workspace-detail mock-workspace refined-access">
+      <RefinedTitle title="帳號與管理" back="/profile" />
       {isBoss ? <section className="panel stack">
-        <strong>開通新帳號</strong>
-        <form className="stack" onSubmit={onCreateSubmit}>
+        <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="person" /></span><span>開通新帳號</span></strong>
+        <form className="stack refined-create-member" onSubmit={onCreateSubmit}>
           <div className="field">
-            <label htmlFor="member-name">姓名</label>
+            <label htmlFor="member-name">姓名 <span className="required-mark">*</span></label>
             <input
               id="member-name"
               value={newName}
@@ -340,7 +348,7 @@ export function AccessPage() {
             />
           </div>
           <div className="field">
-            <label htmlFor="member-account">帳號（電話或自訂，至少 6 碼）</label>
+            <label htmlFor="member-account">帳號 <span className="required-mark">*</span></label>
             <input
               id="member-account"
               type="text"
@@ -372,8 +380,15 @@ export function AccessPage() {
         ) : null}
       </section> : null}
 
-      <section className="panel stack">
-        <strong>刪除帳號</strong>
+      <section className="panel stack refined-member-list">
+        <SectionHeading icon="team">團隊成員（{directoryQuery.isSuccess && !directoryQuery.error ? members.length+1 : '—'} 人）</SectionHeading>
+        {directoryQuery.isLoading && <p role="status">載入中…</p>}
+        {isBoss && groupsQuery.error && <p role="alert">{toUserMessage(groupsQuery.error)}</p>}
+        {directoryQuery.error && <p role="alert">{toUserMessage(directoryQuery.error)}</p>}
+        {[user,...members].map(m=><button key={m.id} type="button" className="refined-member-row" disabled={!accessReady||!isBoss||m.id===user.id||m.role==='boss'} onClick={()=>{setSelectedMemberId(m.id);setSelectedGroup('');setOverrideUserId(null);setAccessMessage('');setOverrideDraft(effectiveFeatures(m))}}><span className="refined-avatar">{Array.from(m.name || '師')[0]}</span><strong>{m.name}</strong><span className="badge steel">{roleLevelNameOf(m)}</span>{m.id!==user.id && <span className={`badge ${m.accountStatus==='disabled'?'cancel':'ok'}`}>{m.accountStatus==='disabled'?'停用':'啟用'}</span>}<WorkIcon name="chevron" /></button>)}
+      </section>
+
+      <RefinedDisclosure icon="trash" title="刪除帳號" description="須再次確認姓名">
         <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
           刪除前需再次確認，並正確填寫被刪除者姓名。不可刪除主要管理員帳號。
         </p>
@@ -455,19 +470,13 @@ export function AccessPage() {
             {deleteMessage}
           </p>
         ) : null}
-      </section>
+      </RefinedDisclosure>
 
       {isBoss ? (
         <>
+          <RefinedDisclosure icon="shield" title="進階身分組管理" description="管理現有身分組與功能權限">
           <section className="panel stack">
-            <strong>權限／身分組</strong>
-            <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-              主要管理員帳號不可被刪除或降權。職等分為管理員、主管、師傅；管理員具完整管理權限並可自審，主管具營運核准權但不含敏感財務與帳號管理，師傅以現場作業為主。
-            </p>
-          </section>
-
-          <section className="panel stack">
-            <strong>建立身分組</strong>
+            <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="plus" /></span><span>建立身分組</span></strong>
             <div className="field">
               <label htmlFor="rg-name">名稱</label>
               <input
@@ -515,7 +524,7 @@ export function AccessPage() {
           </section>
 
           <section className="panel stack">
-            <strong>既有身分組</strong>
+            <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="team" /></span><span>既有身分組</span></strong>
             {groups.map((g) => (
               <div key={g.id} className="site-link stack">
                 <div className="row between">
@@ -580,112 +589,7 @@ export function AccessPage() {
             ))}
           </section>
 
-          <section className="panel stack">
-            <strong>套用到成員／個人覆寫</strong>
-            {members.length === 0 ? (
-              <p className="muted" style={{ margin: 0 }}>
-                尚無其他成員
-              </p>
-            ) : (
-              members.map((m) => {
-                const eff = effectiveFeatures(m)
-                return (
-                  <div key={m.id} className="site-link stack">
-                    <div className="row between">
-                      <strong style={{ margin: 0 }}>{m.name}</strong>
-                      <span className="badge steel">
-                        {roleLevelNameOf(m)}
-                      </span>
-                    </div>
-                    <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                      有效權限：
-                      {FEATURE_KEYS.filter((k) => eff[k])
-                        .map((k) => FEATURE_LABELS[k])
-                        .join('、') || '無'}
-                    </p>
-                    <div className="field">
-                      <label htmlFor={`assign-${m.id}`}>指定身分組</label>
-                      <select
-                        id={`assign-${m.id}`}
-                        defaultValue=""
-                        disabled={assignAccess.isPending}
-                        onChange={(e) => {
-                          const group = groups.find((g) => g.id === e.target.value)
-                          if (!group) return
-                          void assignAccess
-                            .mutateAsync({ targetUserId: m.id, group })
-                            .catch(() => undefined)
-                          e.target.value = ''
-                        }}
-                      >
-                        <option value="" disabled>
-                          選擇身分組…
-                        </option>
-                        {groups.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name}
-    
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() => {
-                        setOverrideUserId(m.id)
-                        setOverrideDraft(effectiveFeatures(m))
-                      }}
-                    >
-                      調整個人權限覆寫
-                    </button>
-                    {overrideUserId === m.id ? (
-                      <div className="stack">
-                        <p
-                          className="muted"
-                          style={{ margin: 0, fontSize: '0.85rem' }}
-                        >
-                          勾選＝允許。與身分組不同的項目會存成個人覆寫。
-                        </p>
-                        <FeatureChecklist
-                          value={overrideDraft}
-                          onChange={setOverrideDraft}
-                        />
-                        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            disabled={saveOverrides.isPending}
-                            onClick={() =>
-                              void saveOverrides
-                                .mutateAsync()
-                                .catch(() => undefined)
-                            }
-                          >
-                            {saveOverrides.isPending
-                              ? '儲存中…'
-                              : '儲存個人覆寫'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            onClick={() => setOverrideUserId(null)}
-                          >
-                            取消
-                          </button>
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              })
-            )}
-            {assignAccess.error || saveOverrides.error ? (
-              <p style={{ color: 'var(--danger)', margin: 0 }}>
-                {toUserMessage(assignAccess.error || saveOverrides.error)}
-              </p>
-            ) : null}
-          </section>
+          </RefinedDisclosure>
         </>
       ) : null}
     </div>

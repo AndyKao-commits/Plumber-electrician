@@ -1,3 +1,4 @@
+import { WorkIcon } from '@/components/WorkIcon'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   BILLING_DOCUMENT_STATUS_LABELS,
@@ -146,26 +147,53 @@ export function BillingPanel({
   }
 
   return (
-    <section className="panel stack">
-      <strong>分期請款</strong>
+    <section className="panel stack workspace-billing">
+      <h2 className="workspace-section-title">請款管理</h2>
       {quote.workflowStatus === 'accepted' ? (
-        <p style={{ margin: 0 }}>
-          有效合約 NT${rem.contract.toLocaleString()}
-          <br />
-          已開立請款 NT${rem.billed.toLocaleString()}
-          <br />
-          尚未請款 NT${rem.remaining.toLocaleString()}
-        </p>
+        <div className="workspace-finance-metrics">
+          <div><small><WorkIcon name="document" />有效合約</small><strong>NT$ {rem.contract.toLocaleString()}</strong></div>
+          <div><small><WorkIcon name="check" />已開立請款</small><strong>NT$ {rem.billed.toLocaleString()}</strong></div>
+          <div><small><WorkIcon name="clock" />尚未請款</small><strong>NT$ {rem.remaining.toLocaleString()}</strong></div>
+        </div>
       ) : (
         <p className="muted" style={{ margin: 0 }}>
           報價尚未「客戶已接受」，無法建立請款節點。
         </p>
       )}
 
+      <div className="stack">
+        <strong>請款節點（{milestones.length} 項）</strong>
+        {milestones.length === 0 ? (
+          <div className="empty">尚無請款節點</div>
+        ) : (
+          milestones.map((m) => (
+            <div key={m.id} className={`site-link stack workspace-billing-milestone refined-billing-node is-${m.status}`}>
+              <div className="row between">
+                <div className="refined-billing-title"><span className="refined-billing-dot"><WorkIcon name={m.status==='billed'?'check':m.status==='cancelled'?'close':'clock'} /></span><div><strong>{m.title}</strong><p className="muted">{m.code} · NT$ {m.plannedAmount.toLocaleString()}</p></div></div>
+                <span className={`badge ${m.status === 'billed' ? 'ok' : m.status === 'cancelled' ? 'cancel' : 'pending'}`}>{BILLING_MILESTONE_STATUS_LABELS[m.status]}</span>
+              </div>
+              {canManage && m.status === 'planned' && !documents.some(d => d.milestoneId === m.id && d.status !== 'void') ? (
+                <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => { setEditing(m); setEditTitle(m.title); setEditAmount(String(m.plannedAmount)) }}>編輯</button>
+                  <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => setConfirmation({input:{id:m.id, action:'cancel_milestone'},message:'確認取消此請款節點？歷史文件將保留。'})}>取消節點</button>
+                </div>
+              ) : null}
+              <QuoteFinanceDeleteButton kind="milestone" recordId={m.id} disabled={saving || processing} />
+              {editing?.id === m.id && <form className="stack" onSubmit={e => { e.preventDefault(); if (!editTitle.trim() || !editAmount.trim() || !Number.isFinite(Number(editAmount)) || Number(editAmount)<0) { onError('請輸入正確名稱及金額'); return }; void applyAction({id:m.id,action:'edit_milestone',title:editTitle,amount:Number(editAmount)}) }}>
+                <label>節點名稱<input value={editTitle} onChange={e=>setEditTitle(e.target.value)} required /></label>
+                <label>計畫金額<input type="number" min="0" step="0.01" value={editAmount} onChange={e=>setEditAmount(e.target.value)} required /></label>
+                <button className="btn btn-steel" disabled={saving || processing}>儲存</button>
+                <button type="button" className="btn btn-ghost" onClick={()=>setEditing(null)}>返回</button>
+              </form>}
+            </div>
+          ))
+        )}
+      </div>
+
       {canManage && createGate.ok ? (
         <>
-          <form className="stack" onSubmit={(e) => void onCreateMilestone(e)}>
-            <strong>新增請款節點</strong>
+          <details className="workspace-billing-create"><summary>＋ 新增請款節點</summary><form className="stack" onSubmit={(e) => void onCreateMilestone(e)}>
+
             <div className="grid-2">
               <div className="field">
                 <label>代碼</label>
@@ -199,7 +227,7 @@ export function BillingPanel({
             <button className="btn btn-ghost" type="submit" disabled={saving || processing}>
               建立節點
             </button>
-          </form>
+          </form></details>
 
           <div className="stack">
             <strong>開立請款單草稿</strong>
@@ -235,38 +263,6 @@ export function BillingPanel({
       ) : createGate.ok && !canManage ? (
         <p className="muted">請款管理需老闆／管理員權限</p>
       ) : null}
-
-      <div className="stack">
-        <strong>請款節點</strong>
-        {milestones.length === 0 ? (
-          <div className="empty">尚無請款節點</div>
-        ) : (
-          milestones.map((m) => (
-            <div key={m.id} className="site-link stack">
-              <span>
-                {m.sequence}. {m.code} · {m.title} · NT$
-                {m.plannedAmount.toLocaleString()}
-              </span>
-              <span className="badge steel">
-                {BILLING_MILESTONE_STATUS_LABELS[m.status]}
-              </span>
-              {canManage && m.status === 'planned' && !documents.some(d => d.milestoneId === m.id && d.status !== 'void') ? (
-                <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                  <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => { setEditing(m); setEditTitle(m.title); setEditAmount(String(m.plannedAmount)) }}>編輯</button>
-                  <button type="button" className="btn btn-ghost" disabled={saving || processing} onClick={() => setConfirmation({input:{id:m.id, action:'cancel_milestone'},message:'確認取消此請款節點？歷史文件將保留。'})}>取消節點</button>
-                </div>
-              ) : null}
-              <QuoteFinanceDeleteButton kind="milestone" recordId={m.id} disabled={saving || processing} />
-              {editing?.id === m.id && <form className="stack" onSubmit={e => { e.preventDefault(); if (!editTitle.trim() || !editAmount.trim() || !Number.isFinite(Number(editAmount)) || Number(editAmount)<0) { onError('請輸入正確名稱及金額'); return }; void applyAction({id:m.id,action:'edit_milestone',title:editTitle,amount:Number(editAmount)}) }}>
-                <label>節點名稱<input value={editTitle} onChange={e=>setEditTitle(e.target.value)} required /></label>
-                <label>計畫金額<input type="number" min="0" step="0.01" value={editAmount} onChange={e=>setEditAmount(e.target.value)} required /></label>
-                <button className="btn btn-steel" disabled={saving || processing}>儲存</button>
-                <button type="button" className="btn btn-ghost" onClick={()=>setEditing(null)}>返回</button>
-              </form>}
-            </div>
-          ))
-        )}
-      </div>
 
       <div className="stack">
         <strong>請款單據</strong>

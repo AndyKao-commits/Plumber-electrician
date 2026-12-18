@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { SiteProject } from '@/domain/types'
 import type { TemporaryLocation } from '@/hooks/useTemporaryLocations'
 
@@ -19,13 +20,15 @@ export function AccountingLocationPicker({
   disabled?: boolean
 }) {
   const creatingNew = value === 'new'
+  const locationId = useId()
+  const newLocationId = useId()
 
   return (
     <div className="stack" style={{ gap: 8 }}>
       <div className="field">
-        <label htmlFor="accounting-location">工地／地點</label>
+        <label htmlFor={locationId}>工地／地點</label>
         <select
-          id="accounting-location"
+          id={locationId}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
@@ -55,12 +58,13 @@ export function AccountingLocationPicker({
 
       {creatingNew ? (
         <div className="field">
-          <label htmlFor="accounting-new-location">地點名稱</label>
+          <label htmlFor={newLocationId}>地點名稱</label>
           <input
-            id="accounting-new-location"
+            id={newLocationId}
             value={newLocationName}
             onChange={(e) => onNewLocationNameChange(e.target.value)}
             placeholder="例如：板橋文化路林宅"
+            disabled={disabled}
             required
           />
           <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>

@@ -1,3 +1,4 @@
+import { WorkIcon } from '@/components/WorkIcon'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useUser } from '@/hooks/useUser'
@@ -150,10 +151,9 @@ export function LocationCheckinPage() {
   if (!user) return <div className="empty">請先登入</div>
 
   return (
-    <div className="stack fade-up">
-      <section className="panel stack">
-        <strong>紀錄地點</strong>
-      </section>
+    <div className="stack fade-up workspace-detail mock-workspace mock-location">
+      <div className="mock-location-visual"><span><WorkIcon name="pin" /></span><strong>{phase === "done" ? "已紀錄定位" : phase === "error" ? "定位尚未完成" : "GPS 定位中"}</strong></div>
+      <div className="mock-page-title"><h1><WorkIcon name="pin" /> 紀錄地點</h1></div>
 
       <section className="panel stack">
         {phase === 'locating' ? (
@@ -179,10 +179,10 @@ export function LocationCheckinPage() {
             <div className="badge ok">完成</div>
             <h2 style={{ margin: 0 }}>地點紀錄完成</h2>
             <p style={{ margin: 0 }}>
-              時間：{formatTaipei(result.recordedAt, 'yyyy/MM/dd HH:mm')}
+              <WorkIcon name="clock" /> 紀錄時間：{formatTaipei(result.recordedAt, 'yyyy/MM/dd HH:mm')}
             </p>
             <p style={{ margin: 0 }}>
-              地址：{result.address?.trim() || result.label}
+              <WorkIcon name="pin" /> 地址：{result.address?.trim() || result.label}
             </p>
             {!result.address ? (
               <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
