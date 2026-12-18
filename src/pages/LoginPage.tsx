@@ -59,11 +59,13 @@ export function LoginPage() {
   return (
     <div className="login-page">
       <div className="login-card stack fade-up">
-        <section className="panel hero-panel stack">
+        <section className="workspace-login-hero">
+          <img src="/app-icon-v2-192.png" width="72" height="72" alt="" />
           <h1>{PRODUCT.name}</h1>
+          <p>{PRODUCT.tagline}</p>
         </section>
 
-        <section className="panel stack">
+        <section className="panel stack workspace-login-form">
           <strong>{isDemoMode ? '選擇身分開始' : '帳號／密碼登入'}</strong>
           {isDemoMode ? (
             <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>

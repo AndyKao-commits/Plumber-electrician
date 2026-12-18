@@ -1,3 +1,4 @@
+import { WorkIcon, workIconForPath } from '@/components/WorkIcon'
 import { Link } from 'react-router-dom'
 import { isBossLike } from '@/domain/roleGroups'
 import { hasFeature } from '@/domain/featureAccess'
@@ -21,11 +22,11 @@ export function MorePage() {
   })).filter((group) => group.items.length > 0)
 
   return (
-    <div className="stack fade-up">
-      <section className="panel stack">
+    <div className="stack fade-up workspace-more">
+      <section className="workspace-more-title">
         <div className="row between">
           <div>
-            <strong>更多</strong>
+            <h1>更多</h1>
             <p className="muted" style={{ margin: '4px 0 0' }}>
               待辦 {todos.length} 件
             </p>
@@ -40,8 +41,8 @@ export function MorePage() {
         <section className="panel stack more-menu-group">
           <h2 className="more-menu-heading">語意培訓</h2>
           <Link className="more-menu-item" to="/nlp-training">
-            <span>語意培訓中心</span><span className="badge steel">管理員</span>
-            <span className="muted" aria-hidden="true">›</span>
+            <span className="workspace-menu-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">語意培訓中心</span><span className="badge steel">管理員</span>
+            <WorkIcon name="chevron" />
           </Link>
         </section>
       )}
@@ -51,9 +52,10 @@ export function MorePage() {
           <div>
             {group.items.map((item) => (
               <Link key={item.id} className="more-menu-item" to={item.path}>
-                <span>{item.label}</span>
+                <span className="workspace-menu-icon"><WorkIcon name={workIconForPath(item.path)} /></span>
+                <span className="workspace-menu-label">{item.label}</span>
                 {'bossOnly' in item && item.bossOnly ? <span className="badge steel">管理員</span> : null}
-                <span className="muted" aria-hidden="true">›</span>
+                <WorkIcon name="chevron" />
               </Link>
             ))}
           </div>

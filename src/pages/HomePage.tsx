@@ -1,3 +1,4 @@
+import { WorkIcon } from '@/components/WorkIcon'
 import { salarySettlementReminder } from '@/domain/salarySettlementReminder'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -17,7 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 
 export function HomePage() {
   const { user } = useUser()
-  const { sites } = useSites()
+  const { sites, isLoading: sitesLoading, error: sitesError } = useSites()
   const openSites = selectOpenSites(sites)
   const { todos, unreadCount } = useNotices(user?.id)
   const queryClient = useQueryClient()
@@ -70,72 +71,52 @@ export function HomePage() {
     ? sites.find((s) => s.id === openShift.siteId)?.name ?? '未知工地'
     : null
 
+  const hour = Number(formatTaipei(now, 'HH'))
+  const greeting = hour < 12 ? '早安' : hour < 18 ? '午安' : '晚安'
+
   return (
-    <div className="stack fade-up">
-      <section className="panel hero-panel stack">
-        <div className="row between">
-          <div>
-            <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-              目前時間
-            </p>
-            <h2 style={{ margin: '4px 0', fontSize: '2.4rem', letterSpacing: '0.02em' }}>
-              {formatTaipei(now, 'HH:mm')}
-            </h2>
-            <p className="muted" style={{ margin: 0 }}>
-              {formatTaipei(now, 'yyyy 年 M 月 d 日 EEEE')}
-            </p>
+    <div className="stack fade-up workspace-home">
+      <section className="workspace-welcome">
+        <div>
+          <h1>{greeting}，{user?.name ?? '師傅'}</h1>
+          <p>{formatTaipei(now, 'yyyy 年 M 月 d 日 EEEE')}</p>
+        </div>
+        <time className="workspace-time" dateTime={now.toISOString()}>{formatTaipei(now, 'HH:mm')}</time>
+      </section>
+      <section className="panel stack workspace-attendance">
+        <div className="workspace-attendance-row">
+          <div className="workspace-attendance-status">
+            <span className={`workspace-status-icon ${openShift ? 'is-working' : ''}`}><WorkIcon name="clock" /></span>
+            <div><small>目前狀態</small><strong>{openShift ? '上班中' : '未上班'}</strong></div>
           </div>
-          <Link to="/notifications" className="badge steel">
-            通知 {unreadCount}
-          </Link>
-        </div>
-
-        <div className="hero-status">
-          <strong>
-            目前狀態：{openShift ? '上班中' : '未上班'}
-          </strong>
           {openShift ? (
-            <>
-              <p>
-                上班時間：{formatTaipei(openShift.clockInAt, 'HH:mm')}
-              </p>
-              <p className="muted">
-                目前工地：{currentSiteName ?? '尚未指定'}
-              </p>
-            </>
-          ) : null}
+            <button type="button" className="clock-btn out" disabled={busy} onClick={() => void clockOut()}>
+              {isClockingOut ? '下班打卡中…' : '下班打卡'}
+            </button>
+          ) : (
+            <button type="button" className="clock-btn in" disabled={busy} onClick={() => void clockIn()}>
+              {isClockingIn ? '上班打卡中…' : '一鍵上班'}
+            </button>
+          )}
         </div>
-
-        {openShift ? (
-          <button
-            type="button"
-            className="clock-btn out"
-            disabled={busy}
-            onClick={() => void clockOut()}
-          >
-            {isClockingOut ? '下班打卡中…' : '下班打卡'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="clock-btn in"
-            disabled={busy}
-            onClick={() => void clockIn()}
-          >
-            {isClockingIn ? '上班打卡中…' : '一鍵上班'}
-          </button>
-        )}
-        {!isBoss ? <Link to="/attendance">出勤紀錄與補打卡</Link> : null}
+        {openShift ? <div className="workspace-shift-details">
+          <span><WorkIcon name="clock" />{formatTaipei(openShift.clockInAt, 'HH:mm')} 上班</span>
+          <span><WorkIcon name="pin" />{currentSiteName ?? '尚未指定工地'}</span>
+        </div> : null}
+        <div className="workspace-card-footer">
+          {!isBoss ? <Link to="/attendance">出勤紀錄與補打卡 <WorkIcon name="chevron" /></Link> : null}
+          <Link to="/notifications">通知 {unreadCount}</Link>
+        </div>
       </section>
 
       {!isBoss ? (
         <section className="panel stack">
-          <strong>現場快捷操作</strong>
-          <div className="field-action-grid">
-            <Link className="btn btn-primary" to="/expenses?focus=expense">我花錢了</Link>
-            <Link className="btn btn-primary" to="/expenses?focus=receipt">我收錢了</Link>
-            {hasFeature(user, 'photos') ? <Link className="btn btn-ghost" to="/photos">拍照</Link> : null}
-            <Link className="btn btn-ghost" to="/reports">今日回報</Link>
+          <h2 className="workspace-section-title">現場快捷操作</h2>
+          <div className="workspace-shortcuts">
+            <Link to="/expenses?focus=expense"><WorkIcon name="expense" /><span>我花錢了</span></Link>
+            <Link to="/expenses?focus=receipt"><WorkIcon name="income" /><span>我收錢了</span></Link>
+            {hasFeature(user, 'photos') ? <Link to="/photos"><WorkIcon name="camera" /><span>拍照</span></Link> : null}
+            <Link to="/reports"><WorkIcon name="document" /><span>今日回報</span></Link>
           </div>
           <Link to="/sites">我的工地</Link>
         </section>
@@ -164,25 +145,14 @@ export function HomePage() {
 
       {salaryReminder ? <section className="panel stack"><strong>薪資結算提醒</strong><p className="muted">請確認 {salaryReminder.year} 年 {salaryReminder.month} 月薪資明細及發放狀態。</p><Link className="btn btn-steel" to={`/salary?year=${salaryReminder.year}&month=${salaryReminder.month}`}>前往薪資管理</Link></section> : null}
       {isBoss ? (
-        <section className="panel stack">
-          <strong>今天要處理</strong>
-          <div className="grid-2">
-            <Link className="site-link" to="/expenses?view=pending">
-              <p>待審核支出</p>
-              <h3>{pendingExpenses.length}</h3>
-            </Link>
-            <Link className="site-link" to="/expenses?view=pending">
-              <p>待確認收款</p>
-              <h3>{pendingReceipts.length}</h3>
-            </Link>
-            <Link className="site-link" to="/todos">
-              <p>待辦</p>
-              <h3>{todos.length}</h3>
-            </Link>
-            <Link className="site-link" to="/team">
-              <p>今日團隊</p>
-              <h3>查看</h3>
-            </Link>
+        <section className="stack">
+          <h2 className="workspace-section-title">今天要處理</h2>
+          <div className="workspace-metrics">
+            <Link className="workspace-metric" to="/team"><WorkIcon name="team" /><span>今日團隊<strong>查看</strong></span><WorkIcon name="chevron" /></Link>
+            <Link className="workspace-metric" to="/sites"><WorkIcon name="site" /><span>未結案工地<strong>{sitesLoading || sitesError ? '—' : openSites.length}</strong></span><WorkIcon name="chevron" /></Link>
+            <Link className="workspace-metric" to="/todos"><WorkIcon name="checklist" /><span>待辦事項<strong>{todos.length}</strong></span><WorkIcon name="chevron" /></Link>
+            <Link className="workspace-metric is-pending" to="/expenses?view=pending"><WorkIcon name="document" /><span>待審核支出<strong>{pendingExpenses.length}</strong></span><WorkIcon name="chevron" /></Link>
+            <Link className="workspace-metric is-pending" to="/expenses?view=pending"><WorkIcon name="income" /><span>待確認收款<strong>{pendingReceipts.length}</strong></span><WorkIcon name="chevron" /></Link>
           </div>
         </section>
       ) : (
@@ -202,6 +172,16 @@ export function HomePage() {
         </section>
       )}
 
+      {isBoss && !sitesLoading && !sitesError && openSites.length > 0 ? (
+        <section className="panel stack workspace-recent-sites">
+          <div className="row between"><h2 className="workspace-section-title">未結案工地</h2><Link to="/sites">查看全部 <WorkIcon name="chevron" /></Link></div>
+          {openSites.slice(0, 3).map(site => <Link className="workspace-site-row" key={site.id} to={`/sites/${site.id}`}>
+            <span className="workspace-menu-icon"><WorkIcon name="site" /></span>
+            <span><strong>{site.name}</strong><small>{site.kind === 'formal' ? '正式工程' : '臨時維修'}{site.address ? ` · ${site.address}` : ''}</small></span>
+            <WorkIcon name="chevron" />
+          </Link>)}
+        </section>
+      ) : null}
       {isBoss ? <section className="panel stack">
         <div className="row between">
           <strong>今日待辦</strong>

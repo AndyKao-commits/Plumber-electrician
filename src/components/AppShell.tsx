@@ -1,3 +1,4 @@
+import { WorkIcon, workIconForPath } from '@/components/WorkIcon'
 import { AnnouncementPopup } from '@/components/OrgAnnouncements'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -32,28 +33,36 @@ export function AppShell() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <strong>{organizationName}</strong>
-          {user ? <span>{user.name} · {roleLevelNameOf(user)}</span> : null}
+      <header className="topbar workspace-topbar">
+        <div className="workspace-identity">
+          <div className="workspace-mark" aria-hidden="true">{Array.from(organizationName.trim()).slice(0, 2).join('')}</div>
+          <div className="brand">
+            <strong title={organizationName}>{organizationName}</strong>
+            {user ? <span title={`${user.name} · ${roleLevelNameOf(user)}`}>{user.name} · {roleLevelNameOf(user)}</span> : null}
+          </div>
         </div>
         {user ? (
-          <div className="row">
-            <NavLink to="/notifications" className="btn btn-ghost">
-              通知{unreadCount > 0 ? ` ${unreadCount}` : ''}
+          <div className="workspace-header-actions">
+            <NavLink to="/notifications" className="workspace-header-action" aria-label={`通知中心（${unreadCount} 則未讀）`} title="通知中心">
+              <WorkIcon name="bell" />
+              {unreadCount > 0 ? <span className="workspace-unread" aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</span> : null}
+            </NavLink>
+            <NavLink to="/profile" className="workspace-header-action" aria-label="個人中心" title="個人中心">
+              <WorkIcon name="person" />
             </NavLink>
             <button
-              className="btn btn-ghost"
+              className="workspace-header-action"
+              aria-label={isLoggingOut ? '登出中…' : '登出'}
+              title="登出"
               type="button"
               disabled={isLoggingOut}
               onClick={() => void onLogout()}
             >
-              {isLoggingOut ? '登出中…' : '登出'}
+              <WorkIcon name="logout" />
             </button>
           </div>
         ) : null}
       </header>
-
 
       <Outlet />
       <AnnouncementPopup />
@@ -61,7 +70,7 @@ export function AppShell() {
       {user ? (
         <nav className="bottom-nav" aria-label="主要導覽" style={{ gridTemplateColumns: `repeat(${primaryNavigation(user).length}, minmax(0, 1fr))` }}>
           {primaryNavigation(user).map(item => (
-            <NavLink key={item.path} to={item.path} end={item.path === '/'}>{item.label}</NavLink>
+            <NavLink key={item.path} to={item.path} end={item.path === '/'}><WorkIcon name={item.path === '/' && item.label === '打卡' ? 'clock' : workIconForPath(item.path)} /><span>{item.label}</span></NavLink>
           ))}
         </nav>
       ) : null}
