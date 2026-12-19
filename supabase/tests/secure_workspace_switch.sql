@@ -57,6 +57,9 @@ INSERT INTO storage.objects(bucket_id,name,metadata) VALUES
 ('site-photos','aa190000-0000-4000-8000-000000000002/bb190000-0000-4000-8000-000000000011/b.jpg','{"size":200}'),
 ('personal-workspace-covers','bb190000-0000-4000-8000-000000000001/cover.jpg','{"size":50}');
 SET LOCAL ROLE authenticated;
+-- Each immutable actor may clock in without mutating the other team's shift.
+SELECT set_config('request.jwt.claim.sub','bb190000-0000-4000-8000-000000000001',true);
+SELECT set_config('ci.shift_a',(public.clock_in_with_address_atomic(25.03,121.51,'CI A','CI address A')).id::text,true);
 SELECT set_config('request.jwt.claim.sub','bb190000-0000-4000-8000-000000000013',true);
 DO $$ BEGIN
  IF NOT public.current_user_is_boss_like() OR public.workspace_platform_operator() THEN RAISE EXCEPTION 'team owner gained platform privileges'; END IF;
@@ -65,7 +68,10 @@ DO $$ BEGIN
  RAISE EXCEPTION 'new team can create private rules'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 SELECT set_config('request.jwt.claim.sub','bb190000-0000-4000-8000-000000000011',true);
+SELECT set_config('ci.shift_b',(public.clock_in_with_address_atomic(25.04,121.52,'CI B','CI address B')).id::text,true);
 DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM public.attendance WHERE id=current_setting('ci.shift_a')::uuid)
+ OR NOT EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.shift_b')::uuid AND user_id=auth.uid() AND organization_id=public.current_user_org_id()) THEN RAISE EXCEPTION 'cross-team attendance isolation failed'; END IF;
  IF public.current_user_org_id() IS DISTINCT FROM 'aa190000-0000-4000-8000-000000000002'::uuid
  OR public.current_user_is_boss_like()
  OR public.workspace_account_id() IS DISTINCT FROM 'bb190000-0000-4000-8000-000000000001'::uuid THEN RAISE EXCEPTION 'wrong team or privilege carried over'; END IF;
@@ -79,6 +85,7 @@ DO $$ BEGIN
  IF public.current_user_org_id() IS DISTINCT FROM 'aa190000-0000-4000-8000-000000000001'::uuid OR NOT public.current_user_is_boss_like()
  OR public.current_team_storage_usage()->>'used_bytes' IS DISTINCT FROM '100' THEN RAISE EXCEPTION 'original actor changed'; END IF;
  IF EXISTS(SELECT 1 FROM public.organizations WHERE id='aa190000-0000-4000-8000-000000000002') THEN RAISE EXCEPTION 'B visible in A'; END IF;
+ IF EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.shift_b')::uuid) OR NOT EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.shift_a')::uuid AND status='clocked_in') THEN RAISE EXCEPTION 'A shift changed by B'; END IF;
 END $$;
 SELECT set_config('request.jwt.claim.sub','bb190000-0000-4000-8000-000000000002',true);
 DO $$ BEGIN

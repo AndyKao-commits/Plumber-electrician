@@ -257,7 +257,7 @@ BEGIN
   RETURN OLD;
  END IF;
  IF EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=OLD.id)
-  AND (NEW.email IS DISTINCT FROM OLD.email OR NEW.phone IS DISTINCT FROM OLD.phone
+  AND (NEW.email IS DISTINCT FROM OLD.email OR to_jsonb(NEW)->>'phone' IS DISTINCT FROM to_jsonb(OLD)->>'phone'
     OR NEW.encrypted_password IS DISTINCT FROM OLD.encrypted_password) THEN
   RAISE EXCEPTION '請使用原始帳號管理登入密碼' USING ERRCODE='42501';
  END IF;
