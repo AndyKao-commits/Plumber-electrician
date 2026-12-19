@@ -1,3 +1,4 @@
+import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
 import { workspaceRouteAllowed } from '@/domain/workspaceRouteAccess'
 import { workspaceMark } from '@/domain/workspaceIdentity'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
@@ -22,6 +23,8 @@ export function AppShell() {
   const { user, logout, isLoggingOut, isFormalMode } = useUser()
   const { unreadCount, isLoading: noticesLoading, error: noticesError } = useNotices(user?.id)
   const organizationQuery = useWorkspaceOrganization(user, isFormalMode)
+  const memberships = useWorkspaceMemberships(user, isFormalMode)
+  const otherMemberships = memberships.isError ? [] : memberships.data?.filter(team=>team.id!==user?.organizationId) ?? []
   const organizationName = organizationQuery.data?.name || (isFormalMode ? PRODUCT.name : previewOrganizationName(user?.organizationId))
 
   const demoTeams = !isFormalMode && previewTeamsEnabled ? previewTeamOptions(user) : []
@@ -75,6 +78,8 @@ export function AppShell() {
       <dialog ref={teamDialog} className="workspace-team-sheet" aria-labelledby="workspace-team-sheet-title" onClick={e=>{if(e.target===e.currentTarget) teamDialog.current?.close()}}>
         <div className="stack"><span className="mock-sheet-handle" aria-hidden="true"/><h2 id="workspace-team-sheet-title">{hasTeamSwitch ? "切換團隊" : "目前團隊"}</h2>
           {hasTeamSwitch ? <div className="workspace-team-options" aria-label="可切換的示範團隊">{demoTeams.map(team => <button key={team.id} type="button" className={`refined-team-card ${team.id===user?.organizationId?'is-current':''}`} aria-label={`${team.name}，${team.role}${team.id===user?.organizationId?'，目前團隊':''}`} aria-pressed={team.id===user?.organizationId} onClick={()=>selectTeam(team.id)}><span className="workspace-mark">{workspaceMark(team.name)}</span><span><strong>{team.name}</strong><small>{team.role}</small></span><WorkIcon name={team.id===user?.organizationId?'check':'chevron'} /></button>)}</div> : <div className="mock-team-current"><span className="workspace-mark">{workspaceMark(organizationName)}</span><div><strong>{organizationName}</strong><small>{user ? roleLevelNameOf(user) : ''}</small></div><WorkIcon name="check" /></div>}
+          {isFormalMode && memberships.isError && <p role="alert" className="muted">團隊清單讀取失敗 <button type="button" className="btn btn-ghost" onClick={()=>void memberships.refetch()}>重試</button></p>}
+          {isFormalMode && otherMemberships.map(team=><div key={team.id} className="refined-team-card membership-readonly"><span className="workspace-mark">{workspaceMark(team.name ?? '團隊')}</span><span><strong>{team.name ?? '團隊名稱未確認'}</strong><small>{team.role} · 尚未開放切換</small></span><WorkIcon name="lock" /></div>)}
           {hasTeamSwitch && <small className="muted">本機雙團隊示範，資料不會連到正式網站。</small>}
           {organizationQuery.error && <p className="operation-feedback is-error" role="alert">無法讀取團隊名稱</p>}
           {teamSwitchError && <p className="operation-feedback is-error" role="alert">{teamSwitchError}</p>}

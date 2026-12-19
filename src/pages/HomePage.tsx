@@ -1,3 +1,4 @@
+import { TeamStorageUsage } from '@/components/TeamStorageUsage'
 import { attendanceStateLabel, clockInAddressLabel, clockResultMessage } from '@/domain/attendanceDisplay'
 import { useAttendanceAction } from '@/hooks/useAttendanceAction'
 import { WorkIcon } from '@/components/WorkIcon'
@@ -21,7 +22,7 @@ import { runOnlineOperation } from '@/lib/onlineOperation'
 import { useEffect, useRef, useState } from 'react'
 
 export function HomePage() {
-  const { user, isDemoMode } = useUser()
+  const { user, isDemoMode, isFormalMode: formal } = useUser()
   const canSites = hasFeature(user,'sites')
   const canExpenses = hasFeature(user,'expenses')
   const canTodos = hasFeature(user,'todos')
@@ -90,7 +91,7 @@ export function HomePage() {
 
   return (
     <div className="stack fade-up workspace-home mock-home">
-      <WorkspaceCover key={`${user?.organizationId ?? ''}:${user?.id ?? ''}`} account={`${user?.organizationId ?? ''}:${user?.id ?? ''}`} editable={isDemoMode && Boolean(user)}>
+      <WorkspaceCover key={`${user?.organizationId ?? ''}:${user?.id ?? ''}`} account={`${user?.organizationId ?? ''}:${user?.id ?? ''}`} editable={Boolean(user && (isDemoMode || formal))} formalUserId={formal ? user?.id : undefined}>
         <div>
           <h1>{greeting}，{user?.name ?? '師傅'}</h1>
           <p>{formatTaipei(now, 'yyyy 年 M 月 d 日 EEEE')}</p>
@@ -178,6 +179,7 @@ export function HomePage() {
         </section>
       ) : null}
 
+      {isManager && formal && <TeamStorageUsage user={user} formal={formal} />}
       {isManager && canSites && !sitesLoading && !sitesError && openSites.length > 0 ? (
         <section className="panel stack workspace-recent-sites">
           <div className="row between"><h2 className="workspace-section-title">未結案工地</h2><Link to="/sites">查看全部 <WorkIcon name="chevron" /></Link></div>

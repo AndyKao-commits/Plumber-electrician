@@ -85,6 +85,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql
       - name: Account team membership limits
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/organization_membership_limits.sql
+      - name: Team storage totals and private workspace covers
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/workspace_usage_and_personal_cover.sql
 
   isolated-baseline-postgres17:
     runs-on: ubuntu-latest
@@ -198,3 +200,5 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_org_announcements.sql
       - name: Account team membership limits
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/organization_membership_limits.sql
+      - name: Team storage totals and private workspace covers
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/workspace_usage_and_personal_cover.sql
