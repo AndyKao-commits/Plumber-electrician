@@ -10,7 +10,8 @@ export function previewReadOnlyFetch(input: RequestInfo | URL, init?: RequestIni
   const authLogout = url.pathname === '/auth/v1/logout' && method === 'POST'
   const nlpManagementWrite = /^\/rest\/v1\/(nlp_rules|nlp_training_cases|nlp_unknown_phrases)$/.test(url.pathname) &&
     ['POST', 'PATCH', 'DELETE'].includes(method)
-  if (!['GET', 'HEAD'].includes(method) && !authSession && !authLogout && !nlpManagementWrite) {
+  const platformCheck=url.pathname==='/rest/v1/rpc/workspace_platform_operator' && method==='POST'
+  if (!['GET', 'HEAD'].includes(method) && !authSession && !authLogout && !nlpManagementWrite && !platformCheck) {
     return Promise.reject(new Error('預覽模式僅允許語意培訓資料修改，無法寫入正式業務資料'))
   }
   return fetch(input, init)
@@ -23,6 +24,20 @@ const anonKey = resolveSupabaseAnonKey()
 export const supabaseUrl = url
 export const isSupabaseConfigured = Boolean(url && anonKey)
 
+// A switched team has its own immutable Auth subject and tab-local storage
+// key. Never replace the active client token while old queries are running.
+export const WORKSPACE_SESSION_KEY='eg-workspace-session-key'
+const sessionKeyPattern=/^eg-workspace-[0-9a-f-]{36}$/
+function tabKey(): string|null {
+  if (typeof window==='undefined') return null
+  try { const key=sessionStorage.getItem(WORKSPACE_SESSION_KEY); return key && sessionKeyPattern.test(key)?key:null }
+  catch { return null }
+}
+export function createWorkspaceClient(key:string):SupabaseClient {
+  if (!url || !anonKey || !sessionKeyPattern.test(key) || isPreviewReadOnly()) throw new Error('無法建立團隊工作階段')
+  return createClient(url,anonKey,{auth:{storage:sessionStorage,storageKey:key,detectSessionInUrl:false}})
+}
+const activeTabKey=isPreviewReadOnly()?null:tabKey()
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
+  ? activeTabKey ? createWorkspaceClient(activeTabKey) : createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
   : null

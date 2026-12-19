@@ -122,8 +122,8 @@ export function roleLevelNameOf(
     | undefined,
 ): '團隊老闆' | '管理員' | '師傅' {
   if (!user) return '師傅'
-  if (isBossLike(user)) return '團隊老闆'
-  if (user.accessTemplate === 'admin' || user.role === 'admin') return '管理員'
+  if (isPrimaryBoss(user)) return '團隊老闆'
+  if (user.accessTemplate === 'owner' || user.accessTemplate === 'admin' || user.role === 'admin') return '管理員'
   return '師傅'
 }
 

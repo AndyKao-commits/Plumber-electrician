@@ -16,6 +16,7 @@ do $$ begin
     raise exception 'NLP table grants exceed approved scope';
   end if;
 end $$;
+insert into workspace_private.platform_operators(actor_id) values('b2920000-0000-4000-8000-000000000001');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b2920000-0000-4000-8000-000000000001',true);
 insert into public.nlp_rules (id,organization_id,rule_key,kind,intent_id,payload,created_by,updated_by)

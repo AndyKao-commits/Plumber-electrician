@@ -19,11 +19,13 @@ export async function getTeamStorageUsage(user: AppUser) {
   return parseTeamStorageUsage(data,user.organizationId)
 }
 export async function readPersonalCover(userId: string): Promise<string|null> {
-  const path=personalCoverPath(userId)
   const client=await verifyIdentity(userId)
+  const {data:accountId,error:accountError}=await client.rpc('workspace_account_id')
+  if(accountError || typeof accountId!=='string') throw new AppError('無法確認個人背景帳號')
+  const path=personalCoverPath(accountId)
   const bucket=client.storage.from(PERSONAL_COVER_BUCKET)
   // Listing distinguishes absence of our single object from a service error.
-  const {data:files,error:listError}=await bucket.list(userId,{limit:2,search:'cover.jpg'})
+  const {data:files,error:listError}=await bucket.list(accountId,{limit:2,search:'cover.jpg'})
   if(listError) throw new AppError(toUserMessage(listError,'無法讀取背景圖片'))
   if(!files?.some(file=>file.name==='cover.jpg')) return null
   const {data,error}=await bucket.download(path,{}, {cache:'no-store'})
@@ -37,10 +39,12 @@ export async function readPersonalCover(userId: string): Promise<string|null> {
   return result
 }
 export async function savePersonalCover(userId: string, dataUrl: string|null) {
-  const path=personalCoverPath(userId)
   const blob=dataUrl===null?null:coverBlob(dataUrl)
   return runOnlineOperation(async assertConnected=>{
     const client=await verifyIdentity(userId)
+    const {data:accountId,error:accountError}=await client.rpc('workspace_account_id')
+    if(accountError || typeof accountId!=='string') throw new AppError('無法確認個人背景帳號')
+    const path=personalCoverPath(accountId)
     assertConnected()
     const bucket=client.storage.from(PERSONAL_COVER_BUCKET)
     const {error}=blob?await bucket.upload(path,blob,{contentType:'image/jpeg',upsert:true,cacheControl:'0'}):await bucket.remove([path])

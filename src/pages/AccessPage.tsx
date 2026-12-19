@@ -284,7 +284,6 @@ export function AccessPage() {
     if (m.organizationId !== user.organizationId || m.id === user.id) return false
     // Soft-purged shells already filtered in listOrgProfiles; keep belt-and-suspenders.
     if ((m.name ?? '').includes('（已刪除）')) return false
-    if (m.accountStatus === 'disabled' && !m.loginId && !m.phone) return false
     return true
   })
   const deletableMembers = members.filter((m) => m.role !== 'boss')

@@ -11,7 +11,9 @@ select pg_get_functiondef('public.boss_set_member_access(uuid,text,text,boolean,
 if f not like '%finance_authorized = (p_access_template = ''owner'')%' then raise exception 'independent grant remains'; end if;
 if f not like '%organization_id is distinct from v_actor_org%' then raise exception 'cross-org guard missing'; end if;
 select pg_get_functiondef('public.admin_purge_member_profile(uuid,text)'::regprocedure) into f;
-if f not like '%current_user_is_boss_like()%' or f not like '%organization_id is distinct from v_actor.organization_id%' then raise exception 'account manager/org guard missing'; end if;
+if f not like '%current_user_is_boss_like()%' or f not like '%organization_id=public.current_user_org_id()%' then raise exception 'account manager/org guard missing'; end if;
+select pg_get_functiondef('public.admin_purge_unlinked_profile(uuid,text)'::regprocedure) into f;
+if f not like '%organization_id is distinct from v_actor.organization_id%' or has_function_privilege('authenticated','public.admin_purge_unlinked_profile(uuid,text)','execute') then raise exception 'legacy purge guard missing or exposed'; end if;
 if has_function_privilege('anon','public.boss_set_member_access(uuid,text,text,boolean,uuid,jsonb,jsonb)','execute') or has_function_privilege('anon','public.admin_purge_member_profile(uuid,text)','execute') then raise exception 'anonymous RPC access'; end if;
 end $$;
 
