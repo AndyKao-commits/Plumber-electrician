@@ -1,5 +1,5 @@
 /**
- * Sync the authenticated user's LINE per-user Rich Menu based on profile role.
+ * Sync the authenticated user's LINE per-user Rich Menu to the shared work menu.
  * Used after website LINE Login binding and as a manual recovery action.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
@@ -44,19 +44,19 @@ Deno.serve(async (req) => {
 
   const { data: profile, error: profileError } = await admin
     .from('profiles')
-    .select('id, organization_id, name, role, access_template, line_user_id, account_status')
+    .select('id, organization_id, line_user_id, account_status')
     .eq('id', actorAuth.id)
     .maybeSingle()
 
   if (profileError || !profile) return json({ error: '找不到個人資料' }, 404)
-  if (profile.account_status === 'disabled') return json({ error: '此帳號已停用' }, 403)
+  if (profile.account_status !== 'active') return json({ error: '此帳號已停用' }, 403)
 
   const lineUserId = String(profile.line_user_id ?? '').trim()
   if (!lineUserId) return json({ error: '此帳號尚未綁定 LINE' }, 400)
 
   const { data: settings, error: settingsError } = await admin
     .from('org_spend_settings')
-    .select('line_staff_rich_menu_id, line_admin_work_rich_menu_id')
+    .select('line_staff_rich_menu_id')
     .eq('organization_id', profile.organization_id)
     .maybeSingle()
 
@@ -64,24 +64,8 @@ Deno.serve(async (req) => {
     return json({ error: '找不到 LINE 圖文選單設定' }, 500)
   }
 
-  const isAdmin =
-    profile.role === 'boss' ||
-    profile.role === 'owner' ||
-    profile.access_template === 'owner'
-
-  const richMenuId = String(
-    isAdmin
-      ? settings.line_admin_work_rich_menu_id ?? ''
-      : settings.line_staff_rich_menu_id ?? '',
-  ).trim()
-
-  if (!richMenuId) {
-    return json({
-      error: isAdmin
-        ? '管理員工作選單尚未建立'
-        : '師傅／主管共用工作選單尚未建立',
-    }, 400)
-  }
+  const richMenuId = String(settings.line_staff_rich_menu_id ?? '').trim()
+  if (!richMenuId) return json({ error: '共用工作選單尚未建立' }, 400)
 
   const response = await fetch(
     `https://api.line.me/v2/bot/user/${encodeURIComponent(lineUserId)}/richmenu/${encodeURIComponent(richMenuId)}`,
@@ -104,9 +88,7 @@ Deno.serve(async (req) => {
   return json({
     ok: true,
     richMenuId,
-    roleMenu: isAdmin ? '管理員工作頁' : '師傅／主管工作選單',
-    message: isAdmin
-      ? '已同步管理員工作頁'
-      : '已同步師傅／主管共用工作選單',
+    roleMenu: '共用工作選單',
+    message: '已同步共用工作選單',
   })
 })

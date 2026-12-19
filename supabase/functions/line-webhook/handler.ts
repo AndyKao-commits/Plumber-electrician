@@ -266,7 +266,11 @@ async function handleEvent(
   if (event.type === 'postback') {
     const postbackData = String(event.postback?.data ?? '')
     if (isVisitorPrefillPostback(postbackData)) return []
-    if (isRichMenuSwitchPostback(postbackData)) return []
+    if (isRichMenuSwitchPostback(postbackData)) {
+      const profile = await findProfile(admin, lineUserId)
+      if (admin && profile) await syncRichMenuForProfile(admin, lineToken, profile, lineUserId)
+      return []
+    }
     return handlePostback(admin, lineToken, lineUserId, postbackData)
   }
 
@@ -2330,22 +2334,7 @@ async function handleBind(
   return `綁定成功${name}！帳號已連結；圖文選單尚未完成設定，稍後會自動套用。`
 }
 
-type OrgRichMenuConfig = {
-  line_visitor_rich_menu_id: string | null
-  line_staff_rich_menu_id: string | null
-  line_admin_work_rich_menu_id: string | null
-  line_admin_manage_rich_menu_id: string | null
-  line_admin_work_alias_id: string | null
-  line_admin_manage_alias_id: string | null
-}
-
-function isAdminProfile(profile: Profile): boolean {
-  return (
-    profile.role === 'boss' ||
-    profile.role === 'owner' ||
-    profile.access_template === 'owner'
-  )
-}
+type OrgRichMenuConfig = { line_staff_rich_menu_id: string | null }
 
 async function getOrgRichMenuConfig(
   admin: Sb,
@@ -2354,7 +2343,7 @@ async function getOrgRichMenuConfig(
   const { data, error } = await admin
     .from('org_spend_settings')
     .select(
-      'line_visitor_rich_menu_id, line_staff_rich_menu_id, line_admin_work_rich_menu_id, line_admin_manage_rich_menu_id, line_admin_work_alias_id, line_admin_manage_alias_id',
+      'line_staff_rich_menu_id',
     )
     .eq('organization_id', organizationId)
     .maybeSingle()
@@ -2392,21 +2381,10 @@ async function syncRichMenuForProfile(
   lineUserId: string,
 ): Promise<{ linked: boolean; label: string; reason?: string }> {
   const config = await getOrgRichMenuConfig(admin, profile.organization_id)
-  const adminProfile = isAdminProfile(profile)
-  const richMenuId = adminProfile
-    ? config?.line_admin_work_rich_menu_id
-    : config?.line_staff_rich_menu_id
-  const label = adminProfile ? '管理員' : '工作'
+  const richMenuId = config?.line_staff_rich_menu_id
+  const label = '工作'
 
-  if (!richMenuId) {
-    return {
-      linked: false,
-      label,
-      reason: adminProfile
-        ? 'admin work rich menu not configured'
-        : 'staff rich menu not configured',
-    }
-  }
+  if (!richMenuId) return { linked: false, label, reason: 'shared work rich menu not configured' }
 
   const linked = await linkRichMenuToUser(lineToken, lineUserId, richMenuId)
   return {

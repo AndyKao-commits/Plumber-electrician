@@ -2,9 +2,10 @@
  * Mobile admin helper for creating LINE Rich Menus.
  * Authenticated boss-like users only. Uses LINE_CHANNEL_ACCESS_TOKEN from Edge secrets.
  */
+import { syncAndRetireLegacyMenus } from './unify.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 
-type MenuKind = 'visitor' | 'staff' | 'admin_work' | 'admin_manage'
+type MenuKind = 'visitor' | 'staff'
 
 type LineAction = Record<string, unknown>
 type LineMenu = {
@@ -48,15 +49,6 @@ function uriAction(label: string, uri: string): LineAction {
   return { type: 'uri', label, uri }
 }
 
-function switchAction(label: string, alias: string, data: string): LineAction {
-  return {
-    type: 'richmenuswitch',
-    label,
-    richMenuAliasId: alias,
-    data,
-  }
-}
-
 function fullGridAreas(actions: LineAction[]) {
   const xs = [0, 833, 1667]
   const widths = [833, 834, 833]
@@ -71,29 +63,6 @@ function fullGridAreas(actions: LineAction[]) {
     },
     action,
   }))
-}
-
-function adminGridAreas(actions: LineAction[], switchTo: 'admin_work' | 'admin_manage') {
-  const xs = [0, 833, 1667]
-  const widths = [833, 834, 833]
-  const ys = [0, 750]
-  const areas = actions.map((action, index) => ({
-    bounds: {
-      x: xs[index % 3],
-      y: ys[Math.floor(index / 3)],
-      width: widths[index % 3],
-      height: 750,
-    },
-    action,
-  }))
-  areas.push({
-    bounds: { x: 1667, y: 1500, width: 833, height: 186 },
-    action:
-      switchTo === 'admin_manage'
-        ? switchAction('管理頁', 'admin_manage', 'richmenu=admin_manage')
-        : switchAction('工作頁', 'admin_work', 'richmenu=admin_work'),
-  })
-  return areas
 }
 
 function menuSpec(kind: MenuKind): LineMenu {
@@ -147,40 +116,12 @@ function menuSpec(kind: MenuKind): LineMenu {
     uriAction('進入網站', appUrl('/')),
   ]
 
-  if (kind === 'staff') {
-    return {
-      size: { width: 2500, height: 1686 },
-      selected: true,
-      name: '工作選單（師傅／主管）',
-      chatBarText: '工作選單',
-      areas: fullGridAreas(workActions),
-    }
-  }
-
-  if (kind === 'admin_work') {
-    return {
-      size: { width: 2500, height: 1686 },
-      selected: true,
-      name: '管理員・工作頁',
-      chatBarText: '管理員選單',
-      areas: adminGridAreas(workActions, 'admin_manage'),
-    }
-  }
-
-  const manageActions = [
-    uriAction('申請審核', appUrl('/notifications')),
-    uriAction('團隊出勤', appUrl('/team')),
-    uriAction('工地管理', appUrl('/sites')),
-    uriAction('工程收支', appUrl('/expenses')),
-    uriAction('報價管理', appUrl('/quotes')),
-    uriAction('管理後台', appUrl('/more')),
-  ]
   return {
     size: { width: 2500, height: 1686 },
     selected: true,
-    name: '管理員・管理頁',
-    chatBarText: '管理員選單',
-    areas: adminGridAreas(manageActions, 'admin_work'),
+    name: '共用工作選單',
+    chatBarText: '工作選單',
+    areas: fullGridAreas(workActions),
   }
 }
 
@@ -206,46 +147,6 @@ async function lineRequest(token: string, url: string, init: RequestInit = {}) {
   })
 }
 
-async function upsertAlias(
-  token: string,
-  richMenuAliasId: string,
-  richMenuId: string,
-): Promise<{ ok: boolean; detail?: string }> {
-  const check = await lineRequest(
-    token,
-    `https://api.line.me/v2/bot/richmenu/alias/${richMenuAliasId}`,
-  )
-
-  const body = JSON.stringify({ richMenuId })
-  if (check.ok) {
-    const updated = await lineRequest(
-      token,
-      `https://api.line.me/v2/bot/richmenu/alias/${richMenuAliasId}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-      },
-    )
-    return updated.ok
-      ? { ok: true }
-      : { ok: false, detail: (await updated.text()).slice(0, 300) }
-  }
-
-  if (check.status !== 404) {
-    return { ok: false, detail: (await check.text()).slice(0, 300) }
-  }
-
-  const created = await lineRequest(token, 'https://api.line.me/v2/bot/richmenu/alias', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ richMenuAliasId, richMenuId }),
-  })
-  return created.ok
-    ? { ok: true }
-    : { ok: false, detail: (await created.text()).slice(0, 300) }
-}
-
 async function linkExistingUsers(
   admin: ReturnType<typeof createClient>,
   token: string,
@@ -253,23 +154,16 @@ async function linkExistingUsers(
   kind: MenuKind,
   richMenuId: string,
 ): Promise<{ attempted: number; linked: number }> {
-  if (kind !== 'staff' && kind !== 'admin_work') return { attempted: 0, linked: 0 }
+  if (kind !== 'staff') return { attempted: 0, linked: 0 }
 
-  const { data } = await admin
+  const { data, error } = await admin
     .from('profiles')
-    .select('id, role, access_template, line_user_id, account_status')
+    .select('line_user_id, account_status')
     .eq('organization_id', organizationId)
     .not('line_user_id', 'is', null)
 
-  const rows = Array.isArray(data) ? data : []
-  const targets = rows.filter((row) => {
-    if (!row.line_user_id || row.account_status === 'disabled') return false
-    const isAdmin =
-      row.role === 'boss' ||
-      row.role === 'owner' ||
-      row.access_template === 'owner'
-    return kind === 'admin_work' ? isAdmin : !isAdmin
-  })
+  if (error) throw new Error('無法讀取已綁定成員')
+  const targets = (data ?? []).filter(row => row.line_user_id && row.account_status === 'active')
 
   let linked = 0
   for (const row of targets) {
@@ -331,13 +225,19 @@ Deno.serve(async (req) => {
     return json({ error: '請選擇圖文選單圖片' }, 400)
   }
 
-  const kindRaw = String(form.get('kind') ?? 'visitor')
-  const kind: MenuKind =
-    kindRaw === 'staff' ||
-    kindRaw === 'admin_work' ||
-    kindRaw === 'admin_manage'
-      ? kindRaw
-      : 'visitor'
+  if (form.get('action') === 'sync_existing') {
+    const {data:platformOperator,error:platformError}=await userClient.rpc('workspace_platform_operator')
+    if(platformError || platformOperator!==true) return json({error:'僅平台管理者可移除舊 LINE 選單'},403)
+    try {
+      const result = await syncAndRetireLegacyMenus(admin, lineToken, String(actor.organization_id), String(actor.id))
+      return json({ok:true,...result,message:'全體成員已同步共用工作選單，舊管理員選單已移除。'})
+    } catch (error) {
+      return json({error:error instanceof Error ? error.message : '同步結果尚未確認，請重新操作'}, 400)
+    }
+  }
+  const kindRaw = String(form.get('kind') ?? '')
+  if (kindRaw !== 'staff' && kindRaw !== 'visitor') return json({error:'只支援訪客與共用工作選單'},400)
+  const kind: MenuKind = kindRaw
 
   const image = form.get('image')
   if (!(image instanceof File)) return json({ error: '請選擇圖文選單圖片' }, 400)
@@ -399,14 +299,7 @@ Deno.serve(async (req) => {
     return json({ error: '圖片上傳失敗，未完成選單已清除', detail }, 400)
   }
 
-  const column =
-    kind === 'visitor'
-      ? 'line_visitor_rich_menu_id'
-      : kind === 'staff'
-        ? 'line_staff_rich_menu_id'
-        : kind === 'admin_work'
-          ? 'line_admin_work_rich_menu_id'
-          : 'line_admin_manage_rich_menu_id'
+  const column = kind === 'visitor' ? 'line_visitor_rich_menu_id' : 'line_staff_rich_menu_id'
 
   const updatePayload: Record<string, unknown> = {
     organization_id: actor.organization_id,
@@ -414,9 +307,6 @@ Deno.serve(async (req) => {
     line_rich_menu_updated_at: new Date().toISOString(),
     updated_by: actor.id,
   }
-
-  if (kind === 'admin_work') updatePayload.line_admin_work_alias_id = 'admin_work'
-  if (kind === 'admin_manage') updatePayload.line_admin_manage_alias_id = 'admin_manage'
 
   const { error: settingsError } = await admin
     .from('org_spend_settings')
@@ -430,27 +320,9 @@ Deno.serve(async (req) => {
     }, 500)
   }
 
-  let alias: string | null = null
-  if (kind === 'admin_work' || kind === 'admin_manage') {
-    alias = kind === 'admin_work' ? 'admin_work' : 'admin_manage'
-    const aliasResult = await upsertAlias(lineToken, alias, richMenuId)
-    if (!aliasResult.ok) {
-      return json({
-        error: 'Rich Menu 已建立，但 Alias 設定失敗',
-        richMenuId,
-        alias,
-        detail: aliasResult.detail,
-      }, 500)
-    }
-  }
-
-  const userLinks = await linkExistingUsers(
-    admin,
-    lineToken,
-    String(actor.organization_id),
-    kind,
-    richMenuId,
-  )
+  let userLinks: {attempted:number;linked:number}
+  try { userLinks = await linkExistingUsers(admin,lineToken,String(actor.organization_id),kind,richMenuId) }
+  catch { return json({error:'工作選單已建立，但成員同步尚未確認；請使用同步全體工作選單',richMenuId},500) }
 
   let isDefault = false
   if (kind === 'visitor') {
@@ -480,7 +352,6 @@ Deno.serve(async (req) => {
     after_json: JSON.stringify({
       kind,
       name: spec.name,
-      alias,
       linked_users: userLinks,
       default: isDefault,
     }),
@@ -490,13 +361,12 @@ Deno.serve(async (req) => {
     ok: true,
     kind,
     richMenuId,
-    alias,
     linkedUsers: userLinks,
     name: spec.name,
     isDefault,
     message:
-      kind === 'visitor'
+      userLinks.attempted!==userLinks.linked ? '工作選單已建立，但仍有成員尚未同步，請使用同步全體工作選單。' : kind === 'visitor'
         ? '訪客圖文選單已建立、上傳圖片，並已設為全體預設；已綁定內部人員仍維持各自的 per-user 選單。'
-        : `${spec.name}已建立；已同步目前已綁定的對應內部人員。`,
+        : `${spec.name}已建立；已同步目前已綁定的全體內部人員。`,
   })
 })
