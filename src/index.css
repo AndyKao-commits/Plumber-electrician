@@ -2573,3 +2573,7 @@ button {
 .auth-state-panel h1 { font-size:1.15rem; margin:0; line-height:1.4; }
 .auth-state-panel p { margin:0; color:var(--ink-muted); line-height:1.6; }
 .auth-state-panel .btn { min-height:44px; }
+
+/* Real team storage usage: keep the established workspace palette. */
+.team-storage-usage .refined-storage-track.storage-warning > span { background: var(--warning, #b7791f); }
+.team-storage-usage .btn { min-height: 36px; padding: 5px 9px; font-size: .82rem; }

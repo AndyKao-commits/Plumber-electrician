@@ -1,3 +1,4 @@
+import { TeamStorageUsage } from '@/components/TeamStorageUsage'
 import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
 import { useState } from 'react'
 import { workspaceMark } from '@/domain/workspaceIdentity'
@@ -56,7 +57,7 @@ export function ManageTeamsPage() {
     {canViewDirectory && <section className="panel stack"><Link className="btn btn-primary" to="/access"><WorkIcon name="team" /> 管理成員／開通帳號</Link><small className="muted">正式邀請功能尚未接入。</small></section>}
     <div className="grid-2">
       {canViewDirectory && <Link className="panel refined-team-metric" to="/access"><span><WorkIcon name="team" /> 團隊成員</span><strong>{members.isLoading||members.error?'—':members.data?.filter(m=>!m.name.includes('（已刪除）')).length??'—'} <small>人</small><WorkIcon name="chevron" /></strong></Link>}
-      <section className="panel refined-team-metric"><span><WorkIcon name="cloud" /> 團隊儲存空間</span>{formal?<><strong>—</strong><small className="muted">尚未接入用量統計</small></>:<><strong>{user.organizationId === 'org-demo-hc' ? '0.36' : '1.24'} <small>GB / 2 GB</small></strong><div className="refined-storage-track"><span style={{width:user.organizationId === 'org-demo-hc' ? '18%' : '62%'}} /></div><small className="muted">{user.organizationId === 'org-demo-hc' ? '18%' : '62%'} · 示意用量</small></>}</section>
+      <TeamStorageUsage user={user} formal={formal} />
     </div>
   </div>
 }

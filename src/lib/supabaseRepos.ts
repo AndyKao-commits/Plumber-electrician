@@ -879,11 +879,9 @@ export const supabaseRepos = {
   async listOwnWorkspaceMemberships(actor: AppUser): Promise<OwnWorkspaceMembership[]> {
     const me = await this.getCurrentUser()
     if (!me || me.id !== actor.id || me.organizationId !== actor.organizationId) throw new AppError('無法確認目前帳號')
-    // Existing membership table only grants SELECT on the authenticated user's own rows.
-    const { data, error } = await sb().from('organization_memberships')
-      .select('user_id, organization_id, relationship, role, organizations(name)')
-      .eq('user_id', me.id)
-      .order('created_at', { ascending:true })
+    // Read only the authenticated account's memberships, including names of joined teams.
+    // This does not alter the active organization or grant access to its business records.
+    const { data, error } = await sb().rpc('list_my_workspaces')
     if (error) throw new AppError(toUserMessage(error,'無法讀取團隊清單'))
     return parseOwnMemberships(data, me.id)
   },
