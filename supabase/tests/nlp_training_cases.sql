@@ -6,6 +6,7 @@ insert into public.profiles(id,organization_id,name,role,access_template,account
 ('b2930000-0000-4000-8000-000000000001','a2930000-0000-4000-8000-000000000001','CI manager','boss','owner','active'),
 ('b2930000-0000-4000-8000-000000000002','a2930000-0000-4000-8000-000000000001','CI worker','employee','member','active'),
 ('b2930000-0000-4000-8000-000000000003','a2930000-0000-4000-8000-000000000002','CI other manager','boss','owner','active');
+insert into workspace_private.platform_operators(actor_id) values('b2930000-0000-4000-8000-000000000001');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b2930000-0000-4000-8000-000000000001',true);
 insert into public.nlp_training_cases

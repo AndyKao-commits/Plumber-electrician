@@ -551,7 +551,6 @@ const PROFILE_SELECT = `${PROFILE_SELECT_CORE}, role_group_name, role_group_id, 
 /** Soft-purged shells: keep for history FKs but never show in live member UIs. */
 function isPurgedDirectoryMember(m: AppUser): boolean {
   if ((m.name ?? '').includes('（已刪除）')) return true
-  if (m.accountStatus === 'disabled' && !m.loginId && !m.phone) return true
   return false
 }
 
@@ -935,8 +934,17 @@ export const supabaseRepos = {
     )
     if (profileError) throw new AppError(toUserMessage(profileError, '無法讀取個人資料'))
     if (!profile || profile.account_status === 'disabled') {
-      await client.auth.signOut()
-      throw new AppError('帳號未啟用或無法存取，請聯絡管理員')
+      // A disabled original-team role must not disable another active team.
+      // The trusted resolver can only select a verified active membership.
+      try {
+        const { switchFormalWorkspace }=await import('./workspaceSession')
+        await switchFormalWorkspace(null)
+        // A successful switch replaces this document and its entire query cache.
+        return await new Promise<AppUser>(()=>{})
+      } catch {
+        await client.auth.signOut({scope:'local'})
+        throw new AppError('帳號未啟用或無法存取，請聯絡管理員')
+      }
     }
     return mapUser({ ...profile, email: profile.email ?? data.user.email ?? null })
   },

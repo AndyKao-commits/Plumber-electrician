@@ -1,6 +1,6 @@
 import { WorkIcon, workIconForPath } from '@/components/WorkIcon'
 import { Link } from 'react-router-dom'
-import { isBossLike } from '@/domain/roleGroups'
+import { usePlatformOperator } from '@/hooks/usePlatformOperator'
 import { workspaceRouteAllowed } from '@/domain/workspaceRouteAccess'
 import { MORE_MENU } from '@/domain/rules'
 import { useNotices } from '@/hooks/useNotices'
@@ -9,7 +9,7 @@ import { useUser } from '@/hooks/useUser'
 export function MorePage() {
   const { user } = useUser()
   const { unreadCount } = useNotices(user?.id)
-  const isBoss = isBossLike(user)
+  const isBoss = usePlatformOperator(user).allowed
 
   const groups = MORE_MENU.map((group) => ({
     ...group,

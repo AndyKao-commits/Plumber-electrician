@@ -2,7 +2,7 @@ import { WorkIcon } from '@/components/WorkIcon'
 import { RefinedTitle, PlatformBanner } from '@/components/RefinedPage'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { isBossLike } from '@/domain/roleGroups'
+import { usePlatformOperator } from '@/hooks/usePlatformOperator'
 import { listBuiltInTerms, type IntentId } from '@/domain/nlpEngine'
 import { NlpCasePanel } from '@/components/NlpCasePanel'
 import { checkRuleActivation, type TrainingCase } from '@/domain/nlpEvaluation'
@@ -39,7 +39,8 @@ export function NlpTrainingPage() {
   const [ruleNotice, setRuleNotice] = useState<{ id: string; text: string } | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
-  const manager = isBossLike(user)
+  const platform=usePlatformOperator(user)
+  const manager = platform.allowed
   const builtIn = listBuiltInTerms()
 
   const load = useCallback(async (): Promise<boolean> => {
@@ -164,6 +165,7 @@ export function NlpTrainingPage() {
   }
 
   if (userLoading) return <section className="panel stack"><p>載入帳號中…</p></section>
+  if (platform.loading) return <div className="empty">正在確認平台權限…</div>
   if (!manager) return <section className="panel stack" role="alert"><h1>權限不足</h1><Link to="/more">返回更多</Link></section>
   return (
     <div className="stack fade-up nlp-management mock-workspace mock-nlp">

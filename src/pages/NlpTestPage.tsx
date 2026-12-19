@@ -2,7 +2,7 @@ import { WorkIcon, type WorkIconName } from '@/components/WorkIcon'
 import { RefinedTitle, PlatformBanner } from '@/components/RefinedPage'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { isBossLike } from '@/domain/roleGroups'
+import { usePlatformOperator } from '@/hooks/usePlatformOperator'
 import { understandWorkText, type ManagedSemanticRule, type SemanticResult } from '@/domain/nlpEngine'
 import { beginSemanticDraft, continueSemanticDraft, type SemanticDraft } from '@/domain/nlpConversation'
 import { useUser } from '@/hooks/useUser'
@@ -45,9 +45,10 @@ function CasePreview({ hint, sites, loading, error }: {
 
 export function NlpTestPage() {
   const { user } = useUser()
+  const platform=usePlatformOperator(user)
   const [input, setInput] = useState('')
   const [result, setResult] = useState<SemanticResult | null>(null)
-  const needsSites = isBossLike(user) && Boolean(result?.actions.some(action => action.slots.siteHint))
+  const needsSites = platform.allowed && Boolean(result?.actions.some(action => action.slots.siteHint))
   const { sites, isLoading: sitesLoading, error: sitesError } = useSites({ enabled: needsSites })
   const [draft, setDraft] = useState<SemanticDraft | null>(null)
   const [followup, setFollowup] = useState('')
@@ -56,7 +57,7 @@ export function NlpTestPage() {
   const [ruleError, setRuleError] = useState(false)
   const [rulesLoading, setRulesLoading] = useState(true)
   useEffect(() => {
-    if (!user || !isBossLike(user) || !supabase) { setRulesLoading(false); return }
+    if (!user || !platform.allowed || !supabase) { setRulesLoading(false); return }
     let active = true
     void (async () => {
       try {
@@ -75,7 +76,7 @@ export function NlpTestPage() {
       }
     })()
     return () => { active = false }
-  }, [user])
+  }, [user,platform.allowed])
   function runTest(text: string) {
     const now = new Date()
     const next = understandWorkText(text, now, rules)
@@ -84,7 +85,8 @@ export function NlpTestPage() {
     setDraft(next.actions.length === 1 && next.actions[0].missing.length ? beginSemanticDraft(next.actions[0], now) : null)
     setDraftNotice('')
   }
-  if (!isBossLike(user)) {
+  if (platform.loading) return <div className="empty">正在確認平台權限…</div>
+  if (!platform.allowed) {
     return <section className="panel stack" role="alert"><h1>權限不足</h1><p>此功能僅供管理者使用。</p><Link to="/more">返回更多</Link></section>
   }
   return (

@@ -1,0 +1,75 @@
+import { supabase, createWorkspaceClient, WORKSPACE_SESSION_KEY } from './supabase'
+import { runOnlineOperation } from './onlineOperation'
+import { stopPhoneNotificationsOnLogout } from './phoneNotifications'
+import { isPreviewReadOnly } from './supabaseConfig'
+
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+async function requestWorkspace(body:Record<string,unknown>) {
+  if (!supabase || isPreviewReadOnly()) throw new Error('正式團隊服務尚未開放')
+  const {data,error}=await supabase.functions.invoke('workspace-session',{body})
+  if (error) {
+    const response=(error as {context?:Response}).context
+    const details=await response?.json().catch(()=>null)
+    throw new Error(typeof details?.error==='string'?details.error:'團隊操作尚未確認，請重新讀取')
+  }
+  if (!data || typeof data!=='object' || data.error) throw new Error(data?.error || '無法確認團隊操作')
+  return data
+}
+export async function createWorkspaceInvite(role:'admin'|'member') {
+  if (!supabase || isPreviewReadOnly()) throw new Error('正式團隊服務尚未開放')
+  return runOnlineOperation(async check=>{
+    const {data,error}=await supabase!.rpc('workspace_create_invite',{p_role:role})
+    check()
+    if(error || !uuid.test(data?.code??'') || typeof data?.expires_at!=='string') throw new Error(error?.message || '無法建立邀請碼')
+    return {code:String(data.code),expiresAt:String(data.expires_at)}
+  })
+}
+export async function provisionWorkspace(action:'create'|'join',value:string):Promise<string> {
+  return runOnlineOperation(async check=>{
+    const data=await requestWorkspace(action==='create'?{action,name:value}:{action,code:value})
+    check()
+    if (!uuid.test(data.organization_id??'')) throw new Error('無法確認團隊資訊，請重新讀取')
+    return data.organization_id
+  })
+}
+
+/** Execute switch using a fresh tab-local session and full document reload.
+ * No query cache, previous actor token or pending UI mutation is re-scoped.
+ */
+export async function switchFormalWorkspace(organizationId:string|null):Promise<void> {
+  if (!supabase || (organizationId!==null && !uuid.test(organizationId))) throw new Error('無法確認團隊')
+  await runOnlineOperation(async check=>{
+    const source=supabase!
+    const data=await requestWorkspace({action:'switch',organizationId})
+    check()
+    if (!uuid.test(data.actor_id??'') || !uuid.test(data.organization_id??'') ||
+      (organizationId!==null && data.organization_id!==organizationId) || typeof data.token_hash!=='string' || !data.token_hash) throw new Error('團隊身分資料異常')
+    const key='eg-workspace-'+crypto.randomUUID()
+    const next=createWorkspaceClient(key)
+    let committed=false
+    try {
+      const {data:otp,error}=await next.auth.verifyOtp({type:'magiclink',token_hash:data.token_hash})
+      check()
+      if(error || !otp.session || otp.user?.id!==data.actor_id) throw new Error('團隊登入驗證失敗')
+      const {data:profile,error:profileError}=await next.from('profiles').select('id,organization_id,account_status').eq('id',data.actor_id).single()
+      check()
+      if(profileError || profile?.id!==data.actor_id || profile.organization_id!==data.organization_id || profile.account_status!=='active') throw new Error('團隊身分已停用或無法確認')
+      // Browser push subscriptions belong to one actor. Clear the old device
+      // subscription rather than carrying its notifications into the new team.
+      await stopPhoneNotificationsOnLogout()
+      check()
+      sessionStorage.setItem(WORKSPACE_SESSION_KEY,key)
+      committed=true
+      // Revoke only the previous session, not unrelated devices. Regardless
+      // of transport failure, the prior actor will never be reused by this tab.
+      await source.auth.signOut({scope:'local'}).catch(()=>undefined)
+      window.location.replace('/')
+    } finally {
+      if(!committed) {
+        await next.auth.signOut({scope:'local'}).catch(()=>undefined)
+        sessionStorage.removeItem(key)
+      }
+      next.auth.stopAutoRefresh()
+    }
+  })
+}

@@ -17,6 +17,7 @@ beforeEach(()=>{
   events=new EventTarget()
   vi.stubGlobal('window',events)
   f.getCurrentUser.mockResolvedValue(user)
+  f.rpc.mockResolvedValue({data:own,error:null})
   f.from.mockReturnValue({list:f.list,download:f.download,upload:f.upload,remove:f.remove})
 })
 afterEach(()=>vi.unstubAllGlobals())

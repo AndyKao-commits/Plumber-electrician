@@ -18,3 +18,7 @@ verify_jwt = false
 
 [functions.web-push-events]
 verify_jwt = false
+
+# Handler validates the caller with Auth getUser before every privileged action.
+[functions.workspace-session]
+verify_jwt = false
