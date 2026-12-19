@@ -204,3 +204,5 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/workspace_usage_and_personal_cover.sql
       - name: Secure cross-team actor and invitation isolation
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/secure_workspace_switch.sql
+      - name: Single account immutable session scope and revocation
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/single_account_workspace_session.sql

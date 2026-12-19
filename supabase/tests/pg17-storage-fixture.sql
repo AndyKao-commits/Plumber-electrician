@@ -12,6 +12,16 @@ BEGIN
  OR to_regprocedure('storage.foldername(text)') IS NOT NULL
  THEN RAISE EXCEPTION 'Only the empty PG17 CI Storage fixture may be initialized'; END IF;
 END $guard$;
+-- Some PG-only images omit GoTrue's session catalog. This tiny CI-only
+-- table supports SQL authorization tests; it does not mint or verify JWTs.
+DO $session_fixture$
+BEGIN
+ IF to_regclass('auth.sessions') IS NULL THEN
+  CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES auth.users(id),created_at timestamptz,not_after timestamptz);
+  ALTER TABLE auth.sessions OWNER TO supabase_auth_admin;
+  GRANT SELECT,INSERT,UPDATE,DELETE ON auth.sessions TO postgres;
+ END IF;
+END $session_fixture$;
 CREATE TYPE storage.buckettype AS ENUM ('STANDARD','ANALYTICS','VECTOR');
 CREATE TABLE storage.buckets (
  id text PRIMARY KEY, name text NOT NULL, owner uuid,
