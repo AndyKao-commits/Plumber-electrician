@@ -7,11 +7,12 @@ function fixture(failLink=false,other=false){
  const calls:string[]=[];let updated=false
  const settings=[own,...(other?[{...own,organization_id:'other'}]:[])]
  const q:any={select:()=>q,eq:()=>q,not:()=>q,update:()=>{updated=true;return q},maybeSingle:async()=>({data:{organization_id:'org'}})}
- const admin={from:(table:string)=>table==='profiles'?{...q,not:async()=>({data:[{line_user_id:'owner'},{line_user_id:'staff'},{line_user_id:'admin'}],count:3})}:{
+ const profiles={select:()=>profiles,eq:()=>profiles,not:async()=>({data:[{line_user_id:'owner'},{line_user_id:'staff'},{line_user_id:'admin'}],count:3})}
+ const admin={from:(table:string)=>table==='profiles'?profiles:{
   select:async()=>({data:settings,count:settings.length}),update:q.update
  }}
- const request=async(url:string,init?:RequestInit)=>{
-  const p=url.replace('https://api.line.me/v2/bot/',''),m=init?.method??'GET';calls.push(m+' '+p)
+ const request:typeof fetch=async(input,init)=>{
+  const p=String(input).replace('https://api.line.me/v2/bot/',''),m=init?.method??'GET';calls.push(m+' '+p)
   if(p==='user/all/richmenu')return Response.json({richMenuId:visitor})
   if(p==='richmenu/alias/admin_work'&&m==='GET')return Response.json({richMenuId:legacy})
   if(p==='richmenu/alias/admin_manage'&&m==='GET')return Response.json({richMenuId:manage})
