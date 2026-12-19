@@ -54,18 +54,11 @@ def card(d, box, label, kind):
     d.rounded_rectangle((x-54,y1-94,x+54,y1-82), radius=6, fill=ACCENT)
 
 work=[('上傳照片','photo'),('出勤打卡','attendance'),('紀錄地點','location'),('記帳','expense'),('待辦事項','todo'),('進入網站','website')]
-manage=[('申請審核','approval'),('團隊出勤','team'),('工地管理','site'),('工程收支','finance'),('報價管理','quote'),('管理後台','settings')]
-for name,items,admin in [('staff',work,False),('admin_work',work,True),('admin_manage',manage,True)]:
-    im=Image.new('RGB',(2500,1686),BG); d=ImageDraw.Draw(im)
-    height=750 if admin else 843
-    for i,item in enumerate(items):
-        row,col=divmod(i,3); x=(0,833,1667)[col]; width=(833,834,833)[col]
-        card(d,(x,row*height,x+width,(row+1)*height),*item)
-    if admin:
-        d.line((0,1500,2500,1500),fill=LINE,width=4)
-        d.rounded_rectangle((1690,1526,2472,1660),radius=27,fill=PRIMARY)
-        txt(d,(2081,1593),'管理頁  ›' if name=='admin_work' else '‹  工作頁',76,WHITE)
-    im.save(OUT / (name+'.png'),optimize=True)
+im=Image.new('RGB',(2500,1686),BG); d=ImageDraw.Draw(im)
+for i,item in enumerate(work):
+    row,col=divmod(i,3); x=(0,833,1667)[col]; width=(833,834,833)[col]
+    card(d,(x,row*843,x+width,(row+1)*843),*item)
+im.save(OUT / 'staff.png',optimize=True)
 im=Image.new('RGB',(2500,843),BG); d=ImageDraw.Draw(im)
 for i,item in enumerate([('我要報修','repair'),('我要詢價','quote'),('其他詢問','chat')]):
     x=(0,833,1667)[i]; card(d,(x,0,x+(833,834,833)[i],843),*item)

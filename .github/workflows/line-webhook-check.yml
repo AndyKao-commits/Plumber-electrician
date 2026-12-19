@@ -22,8 +22,10 @@ jobs:
         run: deno test supabase/functions/admin-create-member/authorization_test.ts
       - name: Workspace session allowlisted protocol
         run: deno test supabase/functions/workspace-session/protocol_test.ts
+      - name: Unified LINE menu and safe retirement
+        run: deno test supabase/functions/line-rich-menu-admin/unify_test.ts
       - name: Check production entrypoint syntax
-        run: deno cache --no-check supabase/functions/line-webhook/index.ts supabase/functions/admin-create-member/index.ts supabase/functions/line-push/index.ts supabase/functions/workspace-session/index.ts
+        run: deno cache --no-check supabase/functions/line-webhook/index.ts supabase/functions/admin-create-member/index.ts supabase/functions/line-push/index.ts supabase/functions/workspace-session/index.ts supabase/functions/line-rich-menu-admin/index.ts supabase/functions/line-sync-rich-menu/index.ts
       - name: Production webhook HTTP smoke test
         run: |
           deno run --no-check --allow-env --allow-net=0.0.0.0:8000 supabase/functions/line-webhook/index.ts > /tmp/line-webhook-smoke.log 2>&1 &

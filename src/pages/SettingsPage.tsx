@@ -1,3 +1,4 @@
+import { usePlatformOperator } from '@/hooks/usePlatformOperator'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
 import { previewOrganizationName, previewTeamsEnabled, renamePreviewOrganization } from '@/lib/workspacePreviewTeams'
 import { WorkIcon } from '@/components/WorkIcon'
@@ -30,6 +31,7 @@ export function SettingsPage() {
     updateError,
   } = useOrgSpendSettings(user)
   const isBoss = isBossLike(user)
+  const platformOperator = usePlatformOperator(user)
   const { sites } = useSites()
   const openSites = selectAccountingSites(sites)
   const {
@@ -73,7 +75,7 @@ export function SettingsPage() {
   const [newCategoryName, setNewCategoryName] = useState('')
   const [newCategoryIcon, setNewCategoryIcon] = useState('')
   const [temporaryMergeTargets, setTemporaryMergeTargets] = useState<Record<string, string>>({})
-  const [lineRichMenuKind, setLineRichMenuKind] = useState<'visitor' | 'staff' | 'admin_work' | 'admin_manage'>('visitor')
+  const [lineRichMenuKind, setLineRichMenuKind] = useState<'visitor' | 'staff'>('staff')
   const [lineRichMenuImage, setLineRichMenuImage] = useState<File | null>(null)
   const [lineRichMenuBusy, setLineRichMenuBusy] = useState(false)
   const lineRichMenuLock = useRef(false)
@@ -241,7 +243,6 @@ export function SettingsPage() {
 
       const result = data as {
         richMenuId?: string
-        alias?: string | null
         message?: string
         linkedUsers?: { attempted?: number; linked?: number }
       } | null
@@ -251,7 +252,6 @@ export function SettingsPage() {
         result.message || 'LINE 圖文選單已建立',
         `Rich Menu ID：${result.richMenuId}`,
       ]
-      if (result.alias) lines.push(`Alias：${result.alias}`)
       if (result.linkedUsers?.attempted) {
         lines.push(
           `已綁定人員同步：${result.linkedUsers.linked ?? 0}/${result.linkedUsers.attempted}`,
@@ -265,6 +265,35 @@ export function SettingsPage() {
     }
     } catch (error) {
       setLineRichMenuError(error instanceof Error ? error.message : '目前無法完成操作')
+    } finally {
+      connection.dispose()
+      lineRichMenuLock.current = false
+      setLineRichMenuBusy(false)
+    }
+  }
+
+  async function synchronizeLineWorkMenu() {
+    if (!supabase || lineRichMenuLock.current) return
+    if (!window.confirm('將所有已綁定且有效的團隊成員同步到現有工作選單，並移除舊管理員選單。確定？')) return
+    const connection = beginOnlineOperation()
+    lineRichMenuLock.current = true
+    setLineRichMenuBusy(true)
+    setLineRichMenuError(null)
+    setLineRichMenuResult(null)
+    try {
+      const form = new FormData()
+      form.append('action', 'sync_existing')
+      connection.assertConnected()
+      const {data,error} = await supabase.functions.invoke('line-rich-menu-admin',{body:form})
+      connection.assertConnected()
+      if (error) {
+        const details = await (error as {context?:Response}).context?.json().catch(()=>null)
+        throw new Error(details?.error || error.message || '同步失敗')
+      }
+      if (!data?.ok || !data?.richMenuId) throw new Error('同步結果尚未確認')
+      setLineRichMenuResult(`全體成員同步：${data.linkedUsers.linked}/${data.linkedUsers.attempted}；已移除 ${data.retired} 張舊管理員選單。`)
+    } catch (error) {
+      setLineRichMenuError(error instanceof Error ? error.message : '同步結果尚未確認')
     } finally {
       connection.dispose()
       lineRichMenuLock.current = false
@@ -645,11 +674,13 @@ export function SettingsPage() {
       <RefinedDisclosure icon="chat" title="LINE 圖文選單管理" description="設定 LINE 功能選單">
         <div>
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            手機即可建立訪客、師傅／主管共用選單，以及管理員雙頁選單。
+            團隊老闆、管理員及師傅使用同一套工作選單。
             系統會自動儲存 Rich Menu ID；內部選單建立後會同步目前已綁定的人員。
             訪客選單建立成功後會自動設為 LINE 全體預設，已綁定內部人員不受影響。
           </p>
         </div>
+
+        {platformOperator.allowed && <button className="btn btn-primary" type="button" disabled={lineRichMenuBusy} onClick={()=>void synchronizeLineWorkMenu()}>同步全體工作選單</button>}
 
         <div className="field">
           <label htmlFor="line-rich-menu-kind">選單類型</label>
@@ -659,7 +690,7 @@ export function SettingsPage() {
             value={lineRichMenuKind}
             onChange={(event) => {
               setLineRichMenuKind(
-                event.target.value as 'visitor' | 'staff' | 'admin_work' | 'admin_manage',
+                event.target.value as 'visitor' | 'staff',
               )
               setLineRichMenuImage(null)
               setLineRichMenuResult(null)
@@ -667,9 +698,7 @@ export function SettingsPage() {
             }}
           >
             <option value="visitor">訪客（三格）</option>
-            <option value="staff">師傅／主管共用工作選單</option>
-            <option value="admin_work">管理員・工作頁</option>
-            <option value="admin_manage">管理員・管理頁</option>
+            <option value="staff">全體成員共用工作選單</option>
           </select>
         </div>
 
