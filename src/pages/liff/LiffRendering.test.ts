@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUser, AttendanceRecord } from '@/domain/types'
 import { LiffHubPage } from './LiffHubPage'
 import { LiffAttendancePage } from './LiffAttendancePage'
+import { LiffExpensePage } from './LiffExpensePage'
 import { LiffFrame } from '@/components/LiffFrame'
 
 const fake = vi.hoisted(() => ({
@@ -20,6 +21,10 @@ vi.mock('@/hooks/useAttendance', () => ({
     clockIn:vi.fn(),clockOut:vi.fn(),assignSite:vi.fn(),isClockingIn:false,isClockingOut:false,isAssigningSite:false,
   }),
 }))
+vi.mock('@/hooks/useExpenseCategories',()=>({useExpenseCategories:()=>({categories:[{id:'material',name:'材料費'}],isLoading:false})}))
+vi.mock('@/hooks/useTemporaryLocations',()=>({useTemporaryLocations:()=>({temporaryLocations:[{id:'temp',name:'臨時工地'}]})}))
+vi.mock('@/hooks/useQuotes',()=>({useQuotes:()=>({quotes:[]})}))
+vi.mock('@/hooks/useFieldFinance',()=>({useFieldFinance:()=>({createExpense:vi.fn(),createAdvance:vi.fn(),createReceipt:vi.fn()})}))
 vi.mock('@/hooks/useSites', () => ({useSites:()=>({sites:[]})}))
 vi.mock('@/lib/liffApp',()=>({
   isLiffConfigured:()=>false,isLikelyLineWebView:()=>false,ensureLiffReady:async()=>false,closeLiffWindow:async()=>({ok:false}),
@@ -56,15 +61,44 @@ describe('LINE workspace initial markup',()=>{
     expect(protectedMarkup).toContain('權限不足')
     expect(protectedMarkup).not.toContain('不應顯示的模組')
   })
-  it('makes missing attendance address explicit and disables both commands on a failed status query',()=>{
+  it('shows only the next valid clock action and disables it on a failed status query',()=>{
     const html=render('/liff/attendance',h(LiffAttendancePage))
     expect(html).toContain('未上班')
     expect(html).toContain('打卡時自動取得地址')
-    expect(html).toMatch(/class="clock-btn out liff-large-action" disabled=""/)
+    expect(html).toContain('上班打卡')
+    expect(html).not.toContain('下班打卡')
+    expect(html).toContain('重新定位')
+    expect(html).toContain('今日尚無打卡紀錄')
     fake.error=new Error('無法讀取出勤狀態')
     const failed=render('/liff/attendance',h(LiffAttendancePage))
     expect(failed).toContain('無法讀取出勤狀態')
     expect(failed).toMatch(/class="clock-btn in liff-large-action" disabled=""/)
-    expect(failed).toMatch(/class="clock-btn out liff-large-action" disabled=""/)
+    expect(failed).not.toContain('下班打卡')
+  })
+  it('preserves optional site selection, receipt entry, and both payment choices in the amount-first form',()=>{
+    const html=render('/liff/expense',h(LiffExpensePage))
+    expect(html).toContain('新增支出')
+    expect(html).toContain('收款')
+    expect(html).toContain('公司支付')
+    expect(html).toContain('個人代墊')
+    expect(html).toContain('可不選工地')
+    expect(html).toContain('未指定地點')
+    expect(html).toContain('臨時工地')
+    expect(html).toContain('材料費')
+    expect(html).toContain('拍攝／上傳收據')
+    expect(html.indexOf('id="liff-exp-amt"')).toBeLessThan(html.indexOf('id="liff-category"'))
+    expect(html).toMatch(/type="submit" class="clock-btn in liff-large-action" disabled=""/)
+    expect(html).not.toContain('bottom-nav')
+  })
+  it('shows the verified clock-in address and only the clock-out action while working',()=>{
+    fake.openShift={id:'shift',organizationId:'test-org',userId:'test-user',status:'clocked_in',clockInAt:'2026-12-19T00:00:00Z',locationAddress:'台北市中山區錦州街'}
+    const html=render('/liff/attendance',h(LiffAttendancePage))
+    expect(html).toContain('上班中')
+    expect(html).toContain('台北市中山區錦州街')
+    expect(html).toContain('下班打卡')
+    expect(html).not.toContain('上班打卡')
+    expect(html).toContain('href="/liff/location"')
+    expect(html).toContain('查看或切換團隊')
+    expect(html).not.toContain('bottom-nav')
   })
 })

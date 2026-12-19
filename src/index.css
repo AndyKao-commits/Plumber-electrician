@@ -2577,3 +2577,82 @@ button {
 /* Real team storage usage: keep the established workspace palette. */
 .team-storage-usage .refined-storage-track.storage-warning > span { background: var(--warning, #b7791f); }
 .team-storage-usage .btn { min-height: 36px; padding: 5px 9px; font-size: .82rem; }
+
+/* LINE LIFF task pages: preserve the shared palette and focus on one action. */
+.liff-task-shell .liff-top{gap:8px;padding-inline:12px;min-height:70px}
+.liff-product{display:flex;gap:5px;align-items:center;flex:none;color:white;white-space:nowrap}
+.liff-product>.work-icon{width:25px;height:25px}
+.liff-product>strong{font-size:1.1rem;letter-spacing:.02em}
+.liff-task-team{min-height:46px;text-align:left;background:transparent;border:0;border-left:1px solid #ffffff40;color:white;padding:2px 0 2px 10px;justify-content:space-between;gap:6px}
+.liff-task-team>span{display:grid;min-width:0;gap:3px}
+.liff-task-team>.work-icon{width:18px;height:18px;flex:none}
+.liff-task-shell .liff-header-action{width:34px;flex-basis:34px}
+.liff-task-shell .liff-page-title{min-height:54px;gap:6px}
+.liff-task-shell .liff-page-title h1{display:flex;align-items:center;gap:6px;font-size:1.2rem;flex:1}
+.liff-task-shell .liff-page-title h1>.work-icon{width:24px;height:24px;color:var(--color-primary);flex:none}
+.liff-title-aside{font-size:.77rem;white-space:nowrap;color:var(--ink-muted)}
+.liff-task-shell .refined-back{width:32px;min-width:32px;padding:0}
+.liff-task-shell .liff-main{gap:10px}
+.liff-task-shell .panel{padding:12px}
+.liff-time-card{display:grid;justify-items:center;gap:8px;text-align:center;min-height:160px;align-content:center}
+.liff-live-time{font-family:var(--font-display);font-weight:800;font-size:clamp(3.8rem,16vw,5rem);line-height:1;letter-spacing:-.045em;font-variant-numeric:tabular-nums;color:var(--ink)}
+.liff-attendance-status{display:inline-flex;align-items:center;gap:9px;border-radius:999px;padding:5px 17px;background:var(--status-cancel-bg);color:var(--status-cancel-ink);font-weight:800}
+.liff-attendance-status.is-on{background:var(--status-ok-bg);color:var(--status-ok-ink)}
+.liff-attendance-status>i{width:9px;height:9px;border-radius:50%;background:currentColor}
+.liff-time-card>small{font-size:.94rem;color:var(--ink-muted)}
+.liff-gps-card{display:grid;grid-template-columns:28px minmax(0,1fr) 44px;align-items:start;gap:8px}
+.liff-gps-card>.work-icon{width:26px;height:26px;color:var(--color-link)}
+.liff-gps-card>div{display:grid;gap:4px;min-width:0}
+.liff-gps-card p{overflow-wrap:anywhere;font-size:.9rem}
+.liff-gps-card small{display:flex;align-items:center;gap:4px;color:var(--ink-muted);font-size:.77rem}
+.liff-gps-card small>.work-icon{width:15px;height:15px}
+.liff-gps-card small.is-success{color:var(--status-ok-ink)}
+.liff-gps-card small.is-error{color:var(--danger)}
+.liff-icon-button{border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--color-link);width:44px;height:44px;display:grid;place-items:center;align-self:center}
+.liff-icon-button>.work-icon{width:24px;height:24px}
+.liff-icon-button:disabled{opacity:.5}
+.liff-site-picker>label{font-size:.96rem!important}
+.liff-clock-actions{display:grid;gap:9px}
+.liff-task-shell .clock-btn:not(:disabled){background:var(--color-link);color:white}
+.liff-task-shell .liff-location-link{min-height:46px;color:var(--color-link);border:1px solid var(--color-link);font-weight:800;background:transparent}
+.liff-today-card{display:grid;gap:9px}
+.liff-today-card>div{display:grid;grid-template-columns:19px auto minmax(0,1fr);gap:7px;align-items:start;font-size:.84rem;border-top:1px solid var(--line);padding-top:8px}
+.liff-today-card>div>.work-icon{width:18px;height:18px;color:var(--ink-muted)}
+.liff-today-card>div>strong{text-align:right;overflow-wrap:anywhere}
+.liff-today-card>small{color:var(--ink-muted)}
+.liff-task-expense{gap:9px}
+.liff-task-expense .liff-finance-tabs{background:var(--color-surface);border:1px solid var(--line);padding:3px}
+.liff-task-expense .liff-finance-tabs button{min-height:39px;flex-direction:row;font-size:.92rem}
+.liff-task-expense .liff-finance-tabs button .work-icon{width:19px!important;height:19px!important}
+.liff-task-expense .liff-amount-card{gap:6px}
+.liff-amount-input{display:flex;align-items:center;gap:9px;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:4px 12px;min-height:58px}
+.liff-amount-input>span{font-size:1.6rem;font-weight:800;flex:none}
+.liff-task-shell .liff-amount-input input[type=number]{background:transparent;border:0;padding:0;font-size:2.2rem;font-weight:800;line-height:1.2;color:var(--ink);width:100%;min-width:0;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+.liff-amount-input input::-webkit-inner-spin-button,.liff-amount-input input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.liff-expense-details{gap:11px}
+.liff-expense-details .field{gap:5px}
+.liff-expense-details .field label,.liff-payment-field legend{font-weight:800;font-size:.9rem}
+.liff-optional-location small{margin-left:auto;font-weight:400;font-size:.72rem;color:var(--ink-muted)}
+.liff-payment-field{border:0;padding:0;margin:0;min-width:0;display:grid;gap:5px}
+.liff-payment-field legend{display:flex;align-items:center;gap:6px;padding:0 0 5px}
+.liff-payment-field legend>.work-icon{width:19px;height:19px;color:var(--color-link)}
+.liff-payment-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.liff-payment-options label{display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;border:1px solid var(--line);border-radius:8px;font-size:.9rem;font-weight:700;cursor:pointer}
+.liff-payment-options label.is-selected{color:var(--color-link);border-color:var(--color-link);background:color-mix(in srgb,var(--color-link) 8%,white)}
+.liff-payment-options input[type=radio]{accent-color:var(--color-link);width:18px;height:18px;margin:0}
+.liff-upload-target{min-height:68px;padding:12px;display:flex;align-items:center;justify-content:center;gap:8px;border:1px dashed var(--ink-muted);background:var(--bg);color:var(--color-link);border-radius:9px;cursor:pointer;text-align:center}
+.liff-upload-target>.work-icon{width:27px;height:27px;flex:none}
+.liff-task-shell .liff-file-input{position:absolute;width:1px!important;height:1px!important;min-height:0!important;opacity:0;padding:0!important;border:0!important;overflow:hidden}
+.liff-upload-target:has(+.liff-file-input:focus-visible){outline:2px solid var(--color-link);outline-offset:3px}
+.liff-upload-target:has(+.liff-file-input:disabled){opacity:.5;cursor:not-allowed}
+.liff-task-expense .liff-remove-files{min-height:35px;font-size:.8rem}
+.liff-submit-bar{position:sticky;bottom:0;z-index:2;padding:9px 0 max(7px,env(safe-area-inset-bottom,0px));background:var(--bg)}
+.liff-task-shell .liff-team-sheet{max-width:480px}
+@media(max-width:360px){
+ .liff-task-shell .liff-top{gap:5px;padding-inline:9px}
+ .liff-product>strong{font-size:.91rem}.liff-product>.work-icon{width:21px;height:21px}
+ .liff-task-team{padding-left:7px}
+ .liff-task-team strong{font-size:.9rem}.liff-task-team small{font-size:.65rem}
+ .liff-task-shell .liff-page-title h1{font-size:1.03rem}.liff-title-aside{font-size:.67rem}
+ .liff-task-shell .liff-page-title h1>.work-icon{width:20px;height:20px}
+}

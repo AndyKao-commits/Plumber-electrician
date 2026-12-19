@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { WorkIcon } from '@/components/WorkIcon'
 import type { SiteProject } from '@/domain/types'
 import type { TemporaryLocation } from '@/hooks/useTemporaryLocations'
 
@@ -10,6 +11,7 @@ export function AccountingLocationPicker({
   newLocationName,
   onNewLocationNameChange,
   disabled = false,
+  taskStyle = false,
 }: {
   sites: SiteProject[]
   temporaryLocations: TemporaryLocation[]
@@ -18,6 +20,7 @@ export function AccountingLocationPicker({
   newLocationName: string
   onNewLocationNameChange: (value: string) => void
   disabled?: boolean
+  taskStyle?: boolean
 }) {
   const creatingNew = value === 'new'
   const locationId = useId()
@@ -26,7 +29,7 @@ export function AccountingLocationPicker({
   return (
     <div className="stack" style={{ gap: 8 }}>
       <div className="field">
-        <label htmlFor={locationId}>工地／地點</label>
+        <label htmlFor={locationId} className={taskStyle ? "liff-field-label liff-optional-location" : undefined}>{taskStyle && <WorkIcon name="site" />}工地／地點{taskStyle && <small>可不選工地</small>}</label>
         <select
           id={locationId}
           value={value}

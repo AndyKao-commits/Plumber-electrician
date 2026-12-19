@@ -36,7 +36,7 @@ export async function provisionWorkspace(action:'create'|'join',value:string):Pr
 /** Execute switch using a fresh tab-local session and full document reload.
  * No query cache, previous actor token or pending UI mutation is re-scoped.
  */
-export async function switchFormalWorkspace(organizationId:string|null):Promise<void> {
+export async function switchFormalWorkspace(organizationId:string|null, returnPath:'/'|'/liff/attendance'|'/liff/expense'='/'):Promise<void> {
   if (!supabase || (organizationId!==null && !uuid.test(organizationId))) throw new Error('無法確認團隊')
   await runOnlineOperation(async check=>{
     const source=supabase!
@@ -63,7 +63,7 @@ export async function switchFormalWorkspace(organizationId:string|null):Promise<
       // Revoke only the previous session, not unrelated devices. Regardless
       // of transport failure, the prior actor will never be reused by this tab.
       await source.auth.signOut({scope:'local'}).catch(()=>undefined)
-      window.location.replace('/')
+      window.location.replace(returnPath === '/liff/attendance' || returnPath === '/liff/expense' ? returnPath : '/')
     } finally {
       if(!committed) {
         await next.auth.signOut({scope:'local'}).catch(()=>undefined)
