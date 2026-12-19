@@ -68,6 +68,7 @@ function flowTypeFromPostbackAction(action: string): FlowType | null {
     return 'attendance'
   }
   if (
+    action === 'photo_start' ||
     action === 'photo_page' ||
     action === 'photo_site' ||
     action === 'photo_type' ||
@@ -479,7 +480,7 @@ function isManagerProfile(profile: Profile): boolean {
     ['owner', 'admin'].includes(profile.access_template || '')
 }
 
-function liffSharedUri(path: 'todos' | 'photos'): string {
+function liffSharedUri(path: 'todos'): string {
   const shared = (Deno.env.get('LIFF_ID') ?? '').trim()
   return shared ? `https://liff.line.me/${shared}/${path}` : `${appBaseUrl()}/liff/${path}`
 }
@@ -511,7 +512,7 @@ export async function handleSemanticText(admin: Sb, profile: Profile, text: stri
   const result = understandWorkText(text, new Date(), rules)
   if (!result.actions.length) {
     if (/(?:上傳|傳送|傳|拍).{0,6}照片/.test(text) && !/(?:不要|不用|取消|別|嗎|[?？])/.test(text)) {
-      return [flexMenu({ altText: '上傳照片', eyebrow: '施工照片', title: '上傳照片', body: '請在表單選擇案件、照片與類型，確認後上傳。', buttons: [{ label: '開啟上傳', uri: liffSharedUri('photos'), style: 'primary' }] })]
+      return promptNativePhotoUpload()
     }
     if (/^(?:紀錄|記錄)(?:施工)?地點$/.test(text)) return handoffLocationToLiff()
     return null
@@ -544,8 +545,8 @@ async function semanticActionMessage(admin: Sb, profile: Profile, action: Semant
     return [textMsg(`可查詢的工程案件：\n${matched.slice(0, 10).map(site => '・' + site.name).join('\n')}\n詳細資料請在工程管家查看。`)]
   }
   if (action.intent === 'quote.query') return buildQuotesLineMessages(admin, profile)
+  if (action.intent === 'photo.upload') return promptNativePhotoUpload()
   const uri = action.intent.startsWith('attendance.') ? attendanceLiffUri()
-    : action.intent === 'photo.upload' ? liffSharedUri('photos')
     : action.intent === 'location.record' ? locationLiffUri()
     : action.intent === 'todo.create' ? withSafePrefill(liffSharedUri('todos'), { task: action.slots.task })
     : withSafePrefill(expenseLiffUri(), {
@@ -770,6 +771,11 @@ async function handlePostback(
     return [textMsg('採購申請已改為「記帳」。請從圖文選單重新開始。')]
   }
 
+  if (action === 'photo_start') {
+    if (gate.draft?.flow_type === 'photo_upload') return resumeDraft(admin, profile, gate.draft)
+    return startFlow(admin, profile, 'photo_upload')
+  }
+
   if (action === 'photo_page') {
     if (!gate.draft || gate.draft.flow_type !== 'photo_upload' || gate.draft.current_step !== 'select_site') return [textMsg('請先開始選擇工地。')]
     return promptSelectSite(admin, profile, gate.draft, Number(params.p || 0))
@@ -885,7 +891,7 @@ async function handleImageEvent(
   ]
 }
 
-async function startFlow(
+export async function startFlow(
   admin: Sb,
   profile: Profile,
   flowType: FlowType,
@@ -909,7 +915,8 @@ async function startFlow(
     return handoffLocationToLiff()
   }
 
-  return handoffPhotoToLiff()
+  const draft = await createDraft(admin, profile, 'photo_upload', 'select_site', {})
+  return promptSelectSite(admin, profile, draft)
 }
 
 async function resumeDraft(
@@ -2040,7 +2047,7 @@ function parseMenuIntent(
   if (/^(取消操作|取消流程|取消)$/.test(t)) return 'cancel'
   if (/^(繼續操作|繼續)$/.test(t)) return 'resume'
   if (/進入工地|工程系統|工程管家主頁|^主頁$/.test(t)) return 'open_app'
-  if (/上傳照片|傳送照片|傳照片|施工照片/.test(t)) return 'photo_upload'
+  if (/^(上傳照片|傳送照片|傳照片|施工照片|上傳施工照片|施工照片上傳)$/.test(t)) return 'photo_upload'
   if (/待辦事項|我的待辦|^待辦$/.test(t)) return 'todos'
   if (/出勤打卡|上下班|上班打卡|下班打卡|切換工地/.test(t)) return 'attendance'
   if (/紀錄地點|記錄地點|到點打卡|足跡/.test(t)) return 'location'
@@ -2424,14 +2431,13 @@ function expenseLiffUri(): string {
   return `${appBaseUrl()}/liff/expense`
 }
 
-/** Prefer LIFF page over multi-step chat for attendance. */
-function handoffPhotoToLiff(): LineMessage[] {
+function promptNativePhotoUpload(): LineMessage[] {
   return [flexMenu({
     altText: '上傳施工照片',
     eyebrow: '施工照片',
     title: '上傳照片',
-    body: '開啟表單選擇工地、照片及類型，檢查後上傳。',
-    buttons: [{ label: '開啟上傳', uri: liffSharedUri('photos'), style: 'primary' }],
+    body: '選擇工地及照片類型後，直接在 LINE 聊天室傳送照片。',
+    buttons: [{ label: '開始上傳', data: 'a=photo_start', style: 'primary' }],
   })]
 }
 
