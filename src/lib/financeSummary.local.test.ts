@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computeCaseFinanceSummary } from '@/domain/financeSummary'
-import { localDb } from './localDb'
+import { localDb } from '../testFixtures/localDb'
 
 function boss() {
   const u = localDb.getUsers().find((x) => x.role === 'boss')

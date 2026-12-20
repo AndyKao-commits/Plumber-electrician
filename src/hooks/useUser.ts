@@ -4,7 +4,6 @@ import { clearPostLoginRedirect } from '@/components/RequireAuth'
 import type { AppUser } from '@/domain/types'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export const userKeys = {
@@ -14,10 +13,8 @@ export const userKeys = {
 }
 
 async function fetchCurrentUser(): Promise<AppUser | null> {
-  if (isFormalMode()) return supabaseRepos.getCurrentUser()
-  const sessionId = localDb.getSessionUserId()
-  if (!sessionId) return null
-  return localDb.getUser(sessionId)
+  if (!isFormalMode()) throw new Error('系統連線設定異常')
+  return supabaseRepos.getCurrentUser()
 }
 
 export function useUser() {
@@ -29,30 +26,9 @@ export function useUser() {
     queryFn: fetchCurrentUser,
   })
 
-  const directoryQuery = useQuery({
-    queryKey: userKeys.directory(),
-    enabled: !formal,
-    queryFn: async () => localDb.getUsers(),
-  })
-
-  const loginLocal = useMutation({
-    mutationFn: async (userId: string) => {
-      if (formal) throw new Error('正式模式請使用 Email／密碼登入')
-      const user = localDb.getUser(userId)
-      if (!user) throw new Error('找不到此使用者')
-      localDb.setSessionUserId(user.id)
-      return user
-    },
-    onSuccess: async (user) => {
-      await queryClient.cancelQueries()
-      queryClient.removeQueries({predicate:q=>!(q.queryKey[0]==='user' && q.queryKey[1]==='me')})
-      queryClient.setQueryData(userKeys.me(), user)
-    },
-  })
-
   const loginPassword = useMutation({
     mutationFn: async (input: { account: string; password: string }) => {
-      if (!formal) throw new Error('本機示範模式不支援密碼登入')
+      if (!formal) throw new Error('系統連線設定異常')
       return supabaseRepos.signIn(input.account, input.password)
     },
     onSuccess: async (user) => {
@@ -69,7 +45,7 @@ export function useUser() {
       password: string
       organizationName?: string | null
     }) => {
-      if (!formal) throw new Error('本機示範模式請直接選擇示範身分')
+      if (!formal) throw new Error('系統連線設定異常')
       return supabaseRepos.signUp(input)
     },
     onSuccess: async (user) => {
@@ -86,7 +62,6 @@ export function useUser() {
         await stopPhoneNotificationsOnLogout()
         await supabaseRepos.signOut()
       }
-      localDb.setSessionUserId(null)
     },
     onSuccess: () => {
       queryClient.clear()
@@ -96,7 +71,7 @@ export function useUser() {
 
   const bindLineMutation = useMutation({
     mutationFn: async (lineUserId: string | null) => {
-      if (!formal) throw new Error('本機示範模式不支援 LINE 綁定寫入正式庫')
+      if (!formal) throw new Error('系統連線設定異常')
       return supabaseRepos.bindLineUserId(lineUserId)
     },
     onSuccess: (user) => queryClient.setQueryData(userKeys.me(), user),
@@ -104,7 +79,7 @@ export function useUser() {
 
   const createLineBindCodeMutation = useMutation({
     mutationFn: async () => {
-      if (!formal) throw new Error('本機示範模式不支援 LINE 綁定碼')
+      if (!formal) throw new Error('系統連線設定異常')
       return supabaseRepos.createLineBindCode()
     },
   })
@@ -115,8 +90,6 @@ export function useUser() {
     isError: userQuery.isError,
     error: userQuery.error,
     refetch: userQuery.refetch,
-    directory: directoryQuery.data ?? [],
-    loginAs: loginLocal.mutateAsync,
     loginWithPassword: loginPassword.mutateAsync,
     passwordLoginError: loginPassword.error
       ? new Error(toUserMessage(loginPassword.error))
@@ -126,7 +99,7 @@ export function useUser() {
       ? new Error(toUserMessage(signUpMutation.error))
       : null,
     isSigningUp: signUpMutation.isPending,
-    isLoggingIn: loginLocal.isPending || loginPassword.isPending,
+    isLoggingIn: loginPassword.isPending,
     logout: logoutMutation.mutateAsync,
     isLoggingOut: logoutMutation.isPending,
     bindLineUserId: bindLineMutation.mutateAsync,
@@ -139,7 +112,6 @@ export function useUser() {
     createLineBindCodeError: createLineBindCodeMutation.error
       ? new Error(toUserMessage(createLineBindCodeMutation.error))
       : null,
-    isDemoMode: !formal,
     isFormalMode: formal,
   }
 }

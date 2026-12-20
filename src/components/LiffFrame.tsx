@@ -1,6 +1,5 @@
 import { workspaceMark } from '@/domain/workspaceIdentity'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
-import { previewOrganizationName } from '@/lib/workspacePreviewTeams'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { WorkIcon } from '@/components/WorkIcon'
@@ -31,7 +30,7 @@ export function LiffFrame({
   const hub = pathname === '/liff'
   const { user, isFormalMode } = useUser()
   const organizationQuery = useWorkspaceOrganization(user, isFormalMode)
-  const organizationName = organizationQuery.data?.name || (isFormalMode ? PRODUCT.name : previewOrganizationName(user?.organizationId))
+  const organizationName = organizationQuery.data?.name || PRODUCT.name
   const mark = workspaceMark(organizationName)
   const [liffReady, setLiffReady] = useState(false)
   const [closing, setClosing] = useState(false)

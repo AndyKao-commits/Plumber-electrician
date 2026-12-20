@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ProjectKind, ProjectStatus, SiteProject } from '@/domain/types'
+import type { ProjectKind, ProjectStatus } from '@/domain/types'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
 
@@ -10,29 +9,6 @@ export const siteKeys = {
   all: ['sites'] as const,
   list: () => [...siteKeys.all, 'list'] as const,
   detail: (id: string) => [...siteKeys.all, 'detail', id] as const,
-}
-
-function createLocalSite(input: {
-  name: string
-  kind: ProjectKind
-  address?: string
-  customerName?: string
-}): SiteProject {
-  const now = new Date().toISOString()
-  const site: SiteProject = {
-    id: `site-${crypto.randomUUID()}`,
-    organizationId: localDb.orgId,
-    name: input.name.trim(),
-    kind: input.kind,
-    status: 'active',
-    address: input.address?.trim() || undefined,
-    customerName: input.customerName?.trim() || undefined,
-    createdAt: now,
-    updatedAt: now,
-    version: 1,
-  }
-  localDb.upsertSite(site)
-  return site
 }
 
 export function useSites(options: { enabled?: boolean } = {}) {
@@ -45,9 +21,7 @@ export function useSites(options: { enabled?: boolean } = {}) {
     enabled: options.enabled ?? true,
     queryFn: async () => {
       try {
-        return formal
-          ? await supabaseRepos.listSites(user ?? undefined)
-          : localDb.getSites(user ?? null)
+        return await supabaseRepos.listSites(user ?? undefined)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入工地列表'))
       }
@@ -62,11 +36,9 @@ export function useSites(options: { enabled?: boolean } = {}) {
       customerName?: string
       warrantyUntil?: string | null
     }) => {
-      if (formal && !user) throw new Error('尚未登入')
+      if (!user) throw new Error('尚未登入')
       try {
-        return formal
-          ? await supabaseRepos.createSite(user!, input)
-          : createLocalSite(input)
+        return await supabaseRepos.createSite(user!, input)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法建立工地'))
       }
@@ -101,9 +73,7 @@ export function useSites(options: { enabled?: boolean } = {}) {
     mutationFn: async (input: { siteId: string; status: ProjectStatus }) => {
       if (!user) throw new Error('尚未登入')
       try {
-        return formal
-          ? await supabaseRepos.updateSiteStatus(user, input.siteId, input.status)
-          : localDb.updateSiteStatus(user, input.siteId, input.status)
+        return await supabaseRepos.updateSiteStatus(user, input.siteId, input.status)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法更新工地狀態'))
       }
@@ -117,8 +87,7 @@ export function useSites(options: { enabled?: boolean } = {}) {
     mutationFn: async (siteId: string) => {
       if (!user) throw new Error('尚未登入')
       try {
-        if (formal) await supabaseRepos.deleteSite(user, siteId)
-        else localDb.deleteSite(user, siteId)
+        await supabaseRepos.deleteSite(user, siteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法刪除工地'))
       }
@@ -130,9 +99,7 @@ export function useSites(options: { enabled?: boolean } = {}) {
 
   async function getSiteDeleteImpact(siteId: string) {
     if (!user) throw new Error('尚未登入')
-    return formal
-      ? supabaseRepos.getSiteDeleteImpact(user, siteId)
-      : localDb.getSiteDeleteImpact(siteId)
+    return supabaseRepos.getSiteDeleteImpact(user, siteId)
   }
 
   return {
@@ -157,7 +124,6 @@ export function useSites(options: { enabled?: boolean } = {}) {
 }
 
 export function useSite(id: string | undefined) {
-  const formal = isFormalMode()
   const { user } = useUser()
   return useQuery({
     queryKey: siteKeys.detail(id ?? 'missing'),
@@ -165,13 +131,7 @@ export function useSite(id: string | undefined) {
     queryFn: async () => {
       if (!id) return null
       try {
-        if (formal) {
-          return await supabaseRepos.getSite(id, user ?? undefined)
-        }
-        const site = localDb.getSite(id)
-        if (!site || !user) return site
-        const visible = localDb.getSites(user).some((s) => s.id === id)
-        return visible ? site : null
+        return await supabaseRepos.getSite(id, user ?? undefined)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入工地'))
       }
