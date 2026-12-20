@@ -30,3 +30,7 @@ verify_jwt = false
 # Staged endpoint validates the caller itself; writes remain disabled by default.
 [functions.r2-media-upload]
 verify_jwt = false
+
+# The handler validates Auth and the existing deletion intent before R2 DELETE.
+[functions.r2-media-delete]
+verify_jwt = false

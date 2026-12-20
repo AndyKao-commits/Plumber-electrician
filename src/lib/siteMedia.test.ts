@@ -1,9 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { signSiteMedia, downloadSiteMedia } from './siteMedia'
+import { signSiteMedia, downloadSiteMedia, removeSiteMedia } from './siteMedia'
 const r2='org/user/r2/id'
 const legacy='org/user/old.jpg'
 describe('mixed site media providers',()=>{
+  it('deletes R2 through verified endpoint and legacy only through Storage',async()=>{
+    const remove=vi.fn(async()=>({error:null}))
+    const invoke=vi.fn(async()=>({data:{path:r2,deleted:true}}))
+    const client={storage:{from:()=>({remove})},functions:{invoke}} as unknown as SupabaseClient
+    await removeSiteMedia(client,[legacy,r2,r2])
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('r2-media-delete',{body:{path:r2}})
+    expect(remove).toHaveBeenCalledExactlyOnceWith([legacy])
+  })
+  it('does not fall back or continue on uncertain R2 removal',async()=>{
+    const from=vi.fn()
+    const invoke=vi.fn(async()=>({data:{path:r2,deleted:false}}))
+    const client={storage:{from},functions:{invoke}} as unknown as SupabaseClient
+    await expect(removeSiteMedia(client,[r2,legacy])).rejects.toThrow()
+    expect(from).not.toHaveBeenCalled()
+  })
   it('routes only the R2 namespace through the authenticated signer and preserves legacy',async()=>{
     const createSignedUrls=vi.fn(async()=>({data:[{path:legacy,signedUrl:'legacy-url'}]}))
     const invoke=vi.fn(async()=>({data:{files:[{path:r2,signedUrl:'r2-url'},{path:'unexpected',signedUrl:'bad'}]}}))

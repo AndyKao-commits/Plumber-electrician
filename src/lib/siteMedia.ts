@@ -33,3 +33,18 @@ export async function uploadWebMedia(client: SupabaseClient,file:File,purpose:'s
   if(error||!data?.photo?.id||!isR2Path(data.photo.storage_path||''))throw new Error('檔案上傳未確認，請人工確認後再操作')
   return data.photo
 }
+
+export async function removeSiteMedia(client:SupabaseClient,paths:string[],assertConnected?:()=>void) {
+  const unique=[...new Set(paths)]
+  const legacy=unique.filter(path=>!isR2Path(path))
+  for(const path of unique.filter(isR2Path)){
+    assertConnected?.()
+    const {data,error}=await client.functions.invoke('r2-media-delete',{body:{path}})
+    if(error||data?.deleted!==true||data.path!==path)throw new Error('R2 附件刪除未確認')
+  }
+  if(legacy.length){
+    assertConnected?.()
+    const {error}=await client.storage.from('site-photos').remove(legacy)
+    if(error)throw error
+  }
+}
