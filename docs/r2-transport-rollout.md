@@ -1,62 +1,27 @@
-# R2 media transport rollout
+# R2 正式傳輸與維護規範
 
-This change adds actual private cloud transport for web photos, receipts, and LINE
-photos. It does not migrate the remaining source objects or enable new writes.
+## 現行正式設定
 
-Keep these flags unset until the corresponding delete/cleanup flows are verified:
+- 團隊附件已正式切換 R2；資料庫 `r2_media_mode()` 應回傳 `r2`。
+- Vercel production `VITE_R2_MEDIA_WRITE_ENABLED=true`，啟用資料庫統一模式查詢；舊的 `R2_MEDIA_WRITE_ENABLED`、`R2_LINE_WRITE_ENABLED` Edge 開關不再控制正式寫入，勿以其狀態判斷是否啟用。
+- Web 與 LINE 的新附件皆走 R2，歷史邏輯路徑透過已驗證別名讀取／刪除；不得因 R2 讀取、寫入或權限失敗而回退至 Supabase。
+- `site-photos` 的舊客戶端寫入／更新／刪除已受限制性 RLS 阻擋；不刪除 bucket 或歷史業務路徑。個人背景是獨立的 Supabase 私有 bucket。
+- R2 憑證僅存後端 secrets。使用者必須通過登入、團隊／成員及附件權限驗證；短效簽名 URL 由後端產生（五分鐘）。
 
-- Supabase Edge secret `R2_MEDIA_WRITE_ENABLED`: web upload endpoint.
-- Vercel build environment `VITE_R2_MEDIA_WRITE_ENABLED`: web upload routing.
-- Supabase Edge secret `R2_LINE_WRITE_ENABLED`: LINE image routing.
+## 配額與檔案生命週期
 
-They are intentionally disabled by default. Do not enable independently on a
-live team: current legacy deletion and quota handling are not a complete R2
-cutover. Existing Storage objects remain readable using the original provider.
-New namespace readers select R2 only and never fall back on authorization failure.
-Existing verified legacy copies are not active aliases yet.
+- 每團隊固定 2,000,000,000 bytes（2 GB）；統計包含有效及待刪檔案、保留／在途容量，不重複計算遷移檔案。個人背景不計入。
+- Web 與 LINE 共用原子配額預留。先保留容量、唯一 claim、conditional PUT、HEAD 核對資料、GET 驗證 SHA-256，再確認儲存及建立業務關聯。
+- 讀取以後端受權的 locator 解析實體 key；不能以路徑字串、前端角色或檔案存在本身代替授權。
+- 刪除須先通過既有業務刪除意圖及關聯限制；後端標記 `delete_pending`，刪除實體物件且 HEAD 確認 404 後才釋放配額。遷移別名遵守同一規則。
+- 不能確認寫入或刪除結果時保持保留／待刪狀態，禁止自動重試、假報成功、提早釋放、繞過權限或任意清除 ledger。由授權維護人員核對確切物件及業務關聯再行處理。
 
-Required before enabling:
-- Authenticated deletion intent for both web and LINE, including site purge.
-- Provider absence verification before releasing ledger quota.
-- Cleanup/reconciliation of uncertain metadata commits and legacy copies.
-- End-to-end authenticated cross-team and authorization verification.
-- Stop legacy writes before enforcing the 2,000,000,000-byte hard team quota.
-- Validate existing source bytes and activate migrated aliases; only remove source
-  objects after verified successful reads and deletion path support.
+## 正式維護與健康檢查
 
-No automatic retries or fallback writes. Failed/uncertain uploads retain their
-ledger reservations; server-side manual reconciliation is required.
+1. 查詢 `r2_media_mode()`、有效物件、待處理 ledger 及團隊用量，核對來源區無新增資料。
+2. 核對 Vercel 正式部署、R2 Edge Functions 及 LINE Webhook 健康度；用授權帳號測試受影響的上傳、下載及刪除功能。
+3. 確認無未授權讀取／刪除、跨團隊資料混用或超額寫入。
+4. 不透過 SQL 直接修改 `storage.objects` 或清除 R2 實體檔案；正式刪除走受驗證的服務流程。
+5. 歷史切換狀態依序為 legacy → frozen → migrating → r2；此狀態機已完成，並非日常操作開關。遷移工具只保留禁用的歷史程式，勿因一般維護重啟。
 
-## Verified deletion (new R2 namespace)
-The browser and LINE now route prepared new R2 keys to a private deletion
-coordinator. It locks the existing business intent, changes the ledger to
-`delete_pending`, performs DELETE and HEAD 404, then releases capacity.
-Construction-photo, site purge, finance purge and LINE draft confirmation
-continue to use the original business RPCs. Direct deletion of attached
-evidence, unregistered uploads, or uncertain writes is not authorized.
-Legacy source/copy reconciliation and activation are still required before
-enabling the global write switches. Do not activate legacy aliases until
-alias-specific delete and read routing is supported.
-
-## Final provider cutover
-
-The database mode is authoritative: legacy → frozen → migrating → r2.
-Only the DB operator can advance mode. The Vercel production build switch
-`VITE_R2_MEDIA_WRITE_ENABLED=true` opts the browser into runtime mode lookup.
-The former independent Edge secrets are no longer used. In final mode all
-logical paths (including historical paths) read/delete through R2, while
-new uploads use R2 UUID keys. Legacy browser mutations are refused by
-restrictive Storage RLS; LINE uses the same database mode.
-
-1. Deploy verified code and migration while still in legacy mode.
-2. Freeze photo mutations and verify all exact source snapshots and hashes.
-   Abort to legacy before activation if any source/copy differs.
-3. Activate aliases and route reads to R2 while original objects still exist.
-4. Verify the R2 contents again immediately before removing source objects via
-   the Supabase Storage API. Never delete storage.objects directly.
-5. Confirm zero original objects and advance to r2. Disable the temporary
-   token-protected migration function. Verify health and quota.
-
-The temporary maintenance function is disabled in source control. A short-lived
-random token digest may be substituted only during this operation. There is no
-automatic retry or source removal if any check is uncertain.
+遷移證據與仍需實機驗收項目見 [R2 團隊附件遷移紀錄](r2-migration.md)。R2 是正式儲存來源，並不等同獨立備份或災難復原服務。
