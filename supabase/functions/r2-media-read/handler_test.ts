@@ -47,3 +47,18 @@ Deno.test('sign failure has redacted response and cannot return partial links',a
  const r=await handleR2MediaRead(request([path]),f.deps)
  assert(r.status===503&&!(await r.text()).includes('secret-error-text'))
 })
+
+Deno.test('download requires a single authorized logical path and returns binary',async()=>{
+ const path='a0000000-0000-4000-8000-000000000001/b0000000-0000-4000-8000-000000000001/r2/c0000000-0000-4000-8000-000000000001'
+ let reads=0
+ const deps={
+  authenticate:async()=>({locate:async(p:string)=>p===path?{path:p,object_key:p}:null}),
+  sign:async()=>{throw Error('download cannot sign')},
+  read:async()=>{reads++;return new Response(new Uint8Array([1,2,3]),{headers:{'content-length':'3'}})}
+ }
+ const req=(paths:string[])=>new Request('https://example.invalid',{method:'POST',headers:{authorization:'Bearer valid'},body:JSON.stringify({paths,action:'download'})})
+ const good=await handleR2MediaRead(req([path]),deps)
+ if(good.status!==200||good.headers.get('content-type')!=='application/octet-stream'||(await good.arrayBuffer()).byteLength!==3)throw Error('binary response invalid')
+ const denied=await handleR2MediaRead(req([path.replace(/1$/,'2')]),deps)
+ if(denied.status!==404||reads!==1)throw Error('unauthorized read')
+})

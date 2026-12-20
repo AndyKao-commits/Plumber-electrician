@@ -1983,6 +1983,32 @@ export async function storeLineImage(
       return { ok: false, error: '收圖失敗：檔案超過 15MB。' }
     }
 
+    // Staged independently of web writes. Keep disabled until R2 draft
+    // cancellation and expiry cleanup are available.
+    if (Deno.env.get('R2_LINE_WRITE_ENABLED') === 'true') {
+      const { uploadVerifiedR2Media } = await import('../_shared/r2_upload.ts')
+      const { createR2 } = await import('../_shared/r2.ts')
+      const { validImage } = await import('../r2-media-upload/handler.ts')
+      if (!validImage(bytes, contentType)) return { ok: false, error: '收圖失敗：照片格式無效。' }
+      const result = await uploadVerifiedR2Media({
+        id: crypto.randomUUID(), organizationId: profile.organization_id, actorId: profile.id,
+        siteId: meta.siteId, purpose: 'line_photo', contentType, bytes,
+      }, (name, args) => admin.rpc(name, args), createR2())
+      const { error: insertError } = await admin.from('photo_uploads').insert({
+        organization_id: profile.organization_id, uploaded_by: profile.id, site_id: meta.siteId,
+        storage_path: result.objectKey, content_type: contentType, byte_size: result.byteSize,
+        line_message_id: messageId, source: 'line', status: 'pending', batch_id: meta.batchId, photo_type: meta.photoType,
+      })
+      if (insertError) {
+        // A committed row may exist even if the response failed. Leave the
+        // verified object and reservation for manual reconciliation.
+        const existing = await lookup()
+        if (existing?.batch_id === meta.batchId && existing.storage_path === result.objectKey) return { ok: true, path: result.objectKey }
+        return { ok: false, error: '收圖未確認，請管理員人工查核，不會自動補送。' }
+      }
+      return { ok: true, path: result.objectKey }
+    }
+
     const ext = contentType.includes('png')
       ? 'png'
       : contentType.includes('webp')
