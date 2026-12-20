@@ -2,6 +2,10 @@
 
 This branch is a storage transport foundation only. It does not redirect live uploads or expose any API surface. Existing site-photos and personal-workspace-covers remain on Supabase.
 
+## Connection verification (2026-12-20 Taiwan time)
+- Production Edge Function verified synthetic write, read contents, HEAD size, short-lived signed GET, DELETE and subsequent HEAD 404. No real photo moved; temporary diagnostic disabled.
+- R2 credentials stay only in backend secrets. Prior 403 was resolved after the credential refresh.
+
 ## Production preconditions
 - Verify credentials with a synthetic object: write, read contents, verify size, delete, confirm 404; don't log credentials or signed links.
 - Keep R2 private. Use server-side identity/authorization; retain the current org/profile/site/feature/receipt restrictions.
