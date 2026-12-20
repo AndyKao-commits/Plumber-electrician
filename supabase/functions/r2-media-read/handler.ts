@@ -44,6 +44,7 @@ type Caller={locate(path:string):Promise<unknown>}
 type Deps={
  authenticate(token:string):Promise<Caller|null>
  sign(key:string,seconds:number):Promise<string>
+ read?(key:string):Promise<Response>
 }
 export async function handleR2MediaRead(req:Request,deps:Deps):Promise<Response>{
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers})
@@ -58,11 +59,20 @@ export async function handleR2MediaRead(req:Request,deps:Deps):Promise<Response>
   const paths=body&&typeof body==='object'?(body as Record<string,unknown>).paths:undefined
   if(!Array.isArray(paths)||paths.length<1||paths.length>MAX_PATHS||!paths.every(validPath)||new Set(paths).size!==paths.length)
     return json(400,{error:'無效的檔案請求'})
+  const action=(body as Record<string,unknown>).action
+  if(action!==undefined&&(action!=='download'||paths.length!==1||!deps.read))return json(400,{error:'無效的下載請求'})
   const allowed:{path:string;key:string}[]=[]
   for(const path of paths){
    const locator=await caller.locate(path)
    if(locator===null)continue // indistinguishable missing/legacy/unauthorized
    allowed.push({path,key:validateLocator(locator,path)})
+  }
+  if(action==='download'){
+   if(allowed.length!==1)return json(404,{error:'無法取得檔案'})
+   const response=await deps.read!(allowed[0].key)
+   const size=Number(response.headers.get('content-length'))
+   if(!response.ok||!response.body||!Number.isInteger(size)||size<1||size>15*1024*1024)return json(503,{error:'無法取得檔案'})
+   return new Response(response.body,{headers:{...headers,'Content-Type':'application/octet-stream','Content-Length':String(size)}})
   }
   const files=[]
   for(const {path,key} of allowed)files.push({path,signedUrl:await deps.sign(key,EXPIRES)})

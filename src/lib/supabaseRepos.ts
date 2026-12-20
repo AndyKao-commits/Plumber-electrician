@@ -1,3 +1,4 @@
+import { signSiteMedia, downloadSiteMedia, uploadWebMedia } from './siteMedia'
 import { parseOwnMemberships, type OwnWorkspaceMembership } from '@/domain/workspaceIdentity'
 import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import {
@@ -4494,17 +4495,7 @@ export const supabaseRepos = {
     }
 
     const paths = rows.map((r) => String(r.storage_path))
-    const previewByPath = new Map<string, string>()
-    if (paths.length > 0) {
-      const { data: signed } = await sb()
-        .storage.from('site-photos')
-        .createSignedUrls(paths, 3600)
-      for (const item of signed ?? []) {
-        if (item.path && item.signedUrl) {
-          previewByPath.set(item.path, item.signedUrl)
-        }
-      }
-    }
+    const previewByPath = await signSiteMedia(sb(), paths)
 
     return rows.map((row) => ({
       id: String(row.id),
@@ -4621,15 +4612,13 @@ export const supabaseRepos = {
   ): Promise<Array<{ id: string; blob: Blob; filename: string }>> {
     const out: Array<{ id: string; blob: Blob; filename: string }> = []
     for (const photo of photos) {
-      const { data, error } = await sb()
-        .storage.from('site-photos')
-        .download(photo.storagePath)
+      const { data, error } = await downloadSiteMedia(sb(), photo.storagePath)
       if (error || !data) {
         throw new AppError(toUserMessage(error, '無法下載照片'))
       }
       const ext = photo.storagePath.includes('.')
         ? photo.storagePath.split('.').pop() || 'jpg'
-        : 'jpg'
+        : photo.contentType === 'image/png' ? 'png' : photo.contentType === 'image/webp' ? 'webp' : 'jpg'
       out.push({
         id: photo.id,
         blob: data,
@@ -4659,6 +4648,17 @@ export const supabaseRepos = {
     }
     const allowedSites = await this.listSites(me)
     if (!allowedSites.some(site => site.id === siteId)) throw new AppError('無權存取此工地')
+    if (import.meta.env.VITE_R2_MEDIA_WRITE_ENABLED === 'true') {
+      input.assertConnected?.()
+      const data = await uploadWebMedia(sb(), input.file, 'site_photo', siteId, photoType)
+      input.assertConnected?.()
+      return {
+        id: String(data.id), organizationId: String(data.organization_id), uploadedBy: String(data.uploaded_by),
+        siteId: data.site_id ? String(data.site_id) : null, photoType,
+        storagePath: String(data.storage_path), contentType: String(data.content_type), byteSize: Number(data.byte_size),
+        source: String(data.source), status: data.status as PhotoUpload['status'], createdAt: String(data.created_at),
+      }
+    }
     const mime = input.file.type || 'image/jpeg'
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/${crypto.randomUUID()}.${ext}`
@@ -4760,16 +4760,7 @@ export const supabaseRepos = {
       }
     }
 
-    const previewByPath = new Map<string, string>()
-    const paths = [...photoPathById.values()]
-    if (paths.length > 0) {
-      const { data: signed } = await sb()
-        .storage.from('site-photos')
-        .createSignedUrls(paths, 3600)
-      for (const item of signed ?? []) {
-        if (item.path && item.signedUrl) previewByPath.set(item.path, item.signedUrl)
-      }
-    }
+    const previewByPath = await signSiteMedia(sb(), [...photoPathById.values()])
 
     return rows.map((row) => {
       const photoId = row.photo_upload_id ? String(row.photo_upload_id) : null
@@ -5057,6 +5048,12 @@ export const supabaseRepos = {
     const me = await this.getCurrentUser()
     if (!me) throw new AppError('尚未登入')
     const siteId = input.siteId ? requireUuid(input.siteId, '工地') : null
+    if (import.meta.env.VITE_R2_MEDIA_WRITE_ENABLED === 'true') {
+      input.assertConnected?.()
+      const data = await uploadWebMedia(sb(), input.file, 'receipt', siteId, 'unclassified')
+      input.assertConnected?.()
+      return String(data.storage_path)
+    }
     const mime = input.file.type || 'image/jpeg'
     const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
     const path = `${me.organizationId}/${me.id}/receipt-${crypto.randomUUID()}.${ext}`

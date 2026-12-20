@@ -18,6 +18,7 @@ Deno.serve(req=>handleR2MediaRead(req,{
    return data
   }}
  },
+ async read(key){return createR2().get(key)},
  async sign(key,seconds){
   const r2=createR2()
   const response=await r2.head(key)

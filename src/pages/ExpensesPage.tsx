@@ -1,3 +1,4 @@
+import { signSiteMedia, isR2Path } from '@/lib/siteMedia'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { FieldFinanceDeleteButton } from '@/components/FieldFinanceDeleteButton'
@@ -383,6 +384,14 @@ export function ExpensesPage({ siteScope }: { siteScope?: SiteProject }) {
     }
     setLoadingSignatureId(receipt.id)
     try {
+      if (isR2Path(receipt.proofPhotoPath)) {
+        const signed = await signSiteMedia(supabase, [receipt.proofPhotoPath], 300)
+        const url = signed.get(receipt.proofPhotoPath)
+        if (!url) throw new Error('無法取得簽收圖片')
+        setViewingSignatureUrl(url)
+        setViewingSignatureName(receipt.reportedByName || '收款人')
+        return
+      }
       const { data, error } = await supabase.storage
         .from('site-photos')
         .createSignedUrl(receipt.proofPhotoPath, 300)

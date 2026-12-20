@@ -1,5 +1,5 @@
-// Internal server-only coordinator. It must be called only after the web JWT
-// or LINE binding is verified; no HTTP handler imports it in this phase.
+// Internal server-only coordinator; callers must first authenticate the actor.
+// Do not use it as a public, untrusted transport.
 type UploadPurpose = 'site_photo' | 'line_photo' | 'receipt'
 type UploadInput = {
   id: string
