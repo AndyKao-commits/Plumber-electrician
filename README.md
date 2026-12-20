@@ -34,11 +34,11 @@
 
 系統採手機優先的響應式設計，支援手機、平板及桌面瀏覽器。內部成員透過網站登入，並可綁定既有帳號使用 LINE 功能。
 
-- **老闆與管理員：** 管理工程、成員、帳務、薪資及審核。
-- **主管與師傅：** 依授權範圍處理施工、出勤、收支回報及個人工作。
+- **團隊老闆：** 管理團隊、成員及授權。
+- **管理員與師傅：** 依團隊老闆指派的權限處理工程、出勤、收支及其他工作。
 - **LINE 訪客：** 透過官方帳號提出報修、詢價或其他需求，由人工回覆。
 
-新帳號僅由網站管理員建立，不開放公開註冊。系統僅支援連線操作，不離線寫入或自動補送；LINE 維持 Reply-only。
+新帳號由具權限的管理者建立，不開放公開註冊；既有帳號可依團隊規則建立或受邀加入團隊。系統僅支援連線操作，不離線寫入或自動補送；LINE 維持 Reply-only。
 
 ## 技術架構
 
@@ -46,7 +46,8 @@
 | --- | --- |
 | React / TypeScript / Vite | 網站介面及應用程式 |
 | Vercel | 網站及 API 部署 |
-| Supabase | PostgreSQL、Auth、Storage、RLS 及 Edge Functions |
+| Supabase | PostgreSQL、Auth、個人背景 Storage、RLS 及 Edge Functions |
+| Cloudflare R2 | 工地照片、收據及簽收附件（每團隊 2 GB） |
 | LINE Messaging API / LIFF | 官方帳號及行動操作入口 |
 | GitHub Actions | 建置、資料庫及 Webhook 驗證 |
 
@@ -55,6 +56,8 @@
 - [系統與維護規範](docs/system-maintenance.md)
 - [網站視覺規範](docs/brand-visual-system.md)
 - [LINE 官方帳號與圖文選單](docs/line-rich-menu-v1.md)
+- [團隊工作區與對外開放驗收](docs/workspace-capabilities-release.md)
+- [R2 正式遷移紀錄](docs/r2-migration.md) / [傳輸及維護規範](docs/r2-transport-rollout.md)
 - [資料庫結構與 Migration](supabase/schema/README.md)
 
 本機維護使用 Node.js 22，依 `.env.example` 設定授權環境：
