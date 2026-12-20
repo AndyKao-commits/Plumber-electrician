@@ -13,6 +13,17 @@ describe('real team storage usage',()=>{
     expect(()=>parseTeamStorageUsage(data,'other')).toThrow()
     for(const bad of [{...data,unknown_size_count:6},{...data,used_bytes:-1},{...data,used_bytes:'Infinity'},{...data,quota_bytes:420},{...data,used_bytes:'9007199254740992'}]) expect(()=>parseTeamStorageUsage(bad,own)).toThrow()
   })
+  it('counts reserved bytes at 80%, 90% and 100% without treating them as stored files',()=>{
+    expect(parseTeamStorageUsage(data,own)).toMatchObject({reservedBytes:0,reservationCount:0,unresolvedUploadCount:0,pendingDeleteCount:0})
+    for(const [reserved,near,critical,over] of [[400000000,true,false,false],[600000000,true,true,false],[800000000,true,true,true]] as const){
+      const usage=parseTeamStorageUsage({...data,used_bytes:1200000000,reserved_bytes:reserved,reservation_count:1,unresolved_upload_count:1,pending_delete_count:1},own)
+      expect(usage.objectCount).toBe(5)
+      expect(storageUsageState(usage)).toMatchObject({occupiedBytes:1200000000+reserved,nearQuota:near,criticalQuota:critical,overQuota:over})
+    }
+  })
+  it('rejects malformed reservation and cleanup counts',()=>{
+    for(const extra of [{reserved_bytes:null},{reserved_bytes:5},{reservation_count:1},{reserved_bytes:1,reservation_count:2},{unresolved_upload_count:1},{pending_delete_count:6},{reserved_bytes:Number.MAX_SAFE_INTEGER,reservation_count:1}]) expect(()=>parseTeamStorageUsage({...data,...extra},own)).toThrow()
+  })
   it('distinguishes unknown sizes and clamps the bar without hiding over-quota totals',()=>{
     const unknown=parseTeamStorageUsage({...data,unknown_size_count:1},own)
     expect(storageUsageState(unknown).complete).toBe(false)

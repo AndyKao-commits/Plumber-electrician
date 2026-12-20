@@ -16,3 +16,11 @@ This branch is a storage transport foundation only. It does not redirect live up
 - Verify direct web upload, LINE upload, receipt attachments, multi-team isolation, quota races, compensation, purge and cleanup before production cutover.
 
 No live application change is authorized by merging this foundation alone.
+
+## Phase 2: quota ledger and internal upload coordinator
+
+- Private ledger counts legacy files, confirmed R2 objects, pending deletions and reserved/in-flight bytes. Exactly 2 GB means 2,000,000,000 bytes. Unknown legacy sizes block new reservations. Per-team database locking prevents concurrent R2 reservations from exceeding the checked capacity.
+- The service-only coordinator reserves first, claims once, uses a conditional PUT, verifies HEAD metadata and reads back the exact SHA-256 before marking stored. Uncertain writes remain charged; there is no automatic timeout release or retry. A trusted future cleanup worker must verify no business references and actual object absence before releasing deletion capacity.
+- The existing authenticated usage RPC remains scoped to its current team and returns additive metrics. The UI distinguishes reserved bytes and warns at 80%, 90% and 100%.
+- No live upload endpoints call this coordinator yet. Legacy direct uploads are not gated by this reservation lock; the combined hard quota cannot be guaranteed until legacy writers are retired or brought under the same gate. No source file deletion, provider pointer change or migration of real files in this phase.
+- Next gates: durable provider-aware business references, authenticated web/LINE and receipt routes, authorization of private downloads, reconciliation and safe cleanup (including site/organization purge), concurrent legacy writer cutoff, then verified migration. R2 ledger tombstones must not be removed prematurely.
