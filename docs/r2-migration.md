@@ -24,3 +24,10 @@ No live application change is authorized by merging this foundation alone.
 - The existing authenticated usage RPC remains scoped to its current team and returns additive metrics. The UI distinguishes reserved bytes and warns at 80%, 90% and 100%.
 - No live upload endpoints call this coordinator yet. Legacy direct uploads are not gated by this reservation lock; the combined hard quota cannot be guaranteed until legacy writers are retired or brought under the same gate. No source file deletion, provider pointer change or migration of real files in this phase.
 - Next gates: durable provider-aware business references, authenticated web/LINE and receipt routes, authorization of private downloads, reconciliation and safe cleanup (including site/organization purge), concurrent legacy writer cutoff, then verified migration. R2 ledger tombstones must not be removed prematurely.
+
+## Phase 3: real copy verification
+
+- A restricted, temporary operator transfer copies each inventoried source from private Supabase Storage using the server-side credentials, not the browser. Keys use the validated team/actor prefix and original object identity plus SHA-256. It cannot overwrite a different object.
+- Each copy requires exact size/type, a destination HEAD, a complete independent R2 GET and hash comparison, and another source read. A source catalog version/timestamp check is required before storing operator-only evidence.
+- On 2026-12-20, five existing team objects (469,699 bytes) were copied and independently verified. The temporary endpoint was retired immediately. Personal account covers are outside this transfer. No real path or credentials are committed.
+- The evidence table is private and does not affect the logical team quota until the corresponding source is replaced. Copy evidence is not a read authorization; a subsequent cutover must route all existing read/write/delete guards, detect changed or deleted sources, and reconcile provisional copies before retiring the legacy bucket.
