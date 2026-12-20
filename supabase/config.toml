@@ -22,3 +22,7 @@ verify_jwt = false
 # Handler validates the caller with Auth getUser before every privileged action.
 [functions.workspace-session]
 verify_jwt = false
+
+# This function validates the caller's JWT via Auth getUser and uses caller RLS.
+[functions.r2-media-read]
+verify_jwt = false

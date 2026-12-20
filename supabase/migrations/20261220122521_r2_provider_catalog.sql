@@ -6,7 +6,7 @@ BEGIN;
 -- cutover changes this state. No operator activation endpoint is added here.
 ALTER TABLE r2_private.legacy_copies ADD COLUMN state text NOT NULL DEFAULT 'verified_copy'
  CHECK(state IN ('verified_copy','active','delete_pending','released'));
-CREATE INDEX r2_legacy_active_source_idx ON r2_private.legacy_copies(source_name)
+CREATE UNIQUE INDEX r2_legacy_active_source_idx ON r2_private.legacy_copies(source_name)
  WHERE state IN ('active','delete_pending');
 
 -- Keep the old catalog snapshot byte-for-byte equivalent for legacy objects.
@@ -66,8 +66,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
      count(*) FILTER (WHERE state='delete_pending') AS pending_delete
    FROM r2_private.media_objects WHERE organization_id=p_org AND state<>'released'
  ), migrated AS (
-   SELECT coalesce(sum(c.byte_size),0) AS used,count(*) AS objects,
-     count(*) FILTER (WHERE c.state='delete_pending') AS pending_delete
+   SELECT coalesce(sum(c.byte_size),0) AS used,count(*) AS objects
    FROM r2_private.legacy_copies c WHERE c.state IN ('active','delete_pending')
      AND c.source_name LIKE p_org::text || '/%'
      AND NOT EXISTS(SELECT 1 FROM storage.objects o WHERE o.bucket_id='site-photos' AND o.id=c.source_id
@@ -78,7 +77,8 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
    'unknown_size_count',legacy.unknown,'quota_bytes','2000000000',
    'legacy_bytes',legacy.used::text,'r2_bytes',(r2.used+migrated.used)::text,
    'reserved_bytes',r2.reserved::text,'reservation_count',r2.reservations,
-   'unresolved_upload_count',r2.unresolved,'pending_delete_count',r2.pending_delete+migrated.pending_delete)
+   'unresolved_upload_count',r2.unresolved,'pending_delete_count',r2.pending_delete+(
+     SELECT count(*) FROM r2_private.legacy_copies c WHERE c.state='delete_pending' AND c.source_name LIKE p_org::text || '/%'))
  FROM legacy CROSS JOIN r2 CROSS JOIN migrated;
 $$;
 
