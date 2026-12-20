@@ -7,6 +7,10 @@ export interface TeamStorageUsage {
   quotaBytes: number
   objectCount: number
   unknownSizeCount: number
+  reservedBytes: number
+  reservationCount: number
+  unresolvedUploadCount: number
+  pendingDeleteCount: number
 }
 function nonnegativeInteger(raw: unknown): number {
   if (typeof raw !== 'number' && (typeof raw !== 'string' || !/^\d+$/.test(raw))) throw new Error('儲存用量資料異常')
@@ -21,7 +25,11 @@ export function parseTeamStorageUsage(raw: unknown, orgId: string): TeamStorageU
   const usedBytes=nonnegativeInteger(row.used_bytes), quotaBytes=nonnegativeInteger(row.quota_bytes)
   const objectCount=nonnegativeInteger(row.object_count), unknownSizeCount=nonnegativeInteger(row.unknown_size_count)
   if (quotaBytes!==TEAM_STORAGE_QUOTA_BYTES || unknownSizeCount>objectCount || (!objectCount && usedBytes)) throw new Error('儲存用量資料異常')
-  return {organizationId:orgId,usedBytes,quotaBytes,objectCount,unknownSizeCount}
+  const optional=(key:string)=>row[key]===undefined?0:nonnegativeInteger(row[key])
+  const reservedBytes=optional('reserved_bytes'), reservationCount=optional('reservation_count')
+  const unresolvedUploadCount=optional('unresolved_upload_count'), pendingDeleteCount=optional('pending_delete_count')
+  if (reservedBytes<reservationCount || Boolean(reservedBytes)!==Boolean(reservationCount) || unresolvedUploadCount>reservationCount || pendingDeleteCount>objectCount || !Number.isSafeInteger(usedBytes+reservedBytes)) throw new Error('儲存用量資料異常')
+  return {organizationId:orgId,usedBytes,quotaBytes,objectCount,unknownSizeCount,reservedBytes,reservationCount,unresolvedUploadCount,pendingDeleteCount}
 }
 export function formatStorageBytes(bytes: number): string {
   if (bytes>=1_000_000_000) return (bytes/1_000_000_000).toFixed(2)+' GB'
@@ -30,8 +38,9 @@ export function formatStorageBytes(bytes: number): string {
   return bytes+' B'
 }
 export function storageUsageState(usage: TeamStorageUsage) {
-  const percentage=usage.usedBytes/usage.quotaBytes*100
-  return {percentage,barPercentage:Math.min(100,percentage),overQuota:usage.usedBytes>=usage.quotaBytes,nearQuota:usage.usedBytes>=usage.quotaBytes*.8,complete:usage.unknownSizeCount===0}
+  const occupiedBytes=usage.usedBytes+usage.reservedBytes
+  const percentage=occupiedBytes/usage.quotaBytes*100
+  return {occupiedBytes,percentage,barPercentage:Math.min(100,percentage),overQuota:occupiedBytes>=usage.quotaBytes,criticalQuota:occupiedBytes>=usage.quotaBytes*.9,nearQuota:occupiedBytes>=usage.quotaBytes*.8,complete:usage.unknownSizeCount===0}
 }
 export function personalCoverPath(userId: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) throw new Error('無法確認背景帳號')
