@@ -26,7 +26,7 @@ export function LineBindCallbackPage() {
       try {
         if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後重新綁定')
         if (!isFormalMode) {
-          throw new Error('本機示範模式不支援 LINE Login 綁定')
+          throw new Error('系統連線設定異常，無法綁定 LINE')
         }
 
         const errParam = params.get('error')

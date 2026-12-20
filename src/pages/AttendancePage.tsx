@@ -27,8 +27,6 @@ import { LocationDeleteButton } from '@/components/LocationDeleteButton'
 import { useAttendance } from '@/hooks/useAttendance'
 import { useSites } from '@/hooks/useSites'
 import { useUser } from '@/hooks/useUser'
-import { isFormalMode } from '@/lib/dataMode'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { formatTaipei, taipeiDateString } from '@/lib/time'
 
@@ -128,13 +126,10 @@ export function AttendancePage() {
     enabled: Boolean(user?.id && selectedDay && dayTimelineOpen),
     queryFn: async () => {
       if (!user || !selectedDay) return []
-      if (isFormalMode()) {
-        return supabaseRepos.listLocationCheckins({
+      return supabaseRepos.listLocationCheckins({
           userId: user.id,
           day: selectedDay,
         })
-      }
-      return localDb.listLocationCheckinsForDay(user.id, selectedDay)
     },
   })
 
@@ -461,7 +456,7 @@ export function AttendancePage() {
                         {locOnly.map((ev) => (
                           <div key={ev.id}>
                             <p style={{ margin: 0 }}>
-                              <strong>{formatTaipei(ev.at, 'HH:mm')}</strong>　
+                              <strong>{formatTaipei(ev.at, 'HH:mm')}</strong>
                               {ev.title}
                             </p>
                             {ev.placeLabel ? (

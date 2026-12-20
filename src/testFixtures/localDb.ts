@@ -119,7 +119,6 @@ import {
   assertCanReviewExpense,
   assertExpenseItem,
   assertPositiveMoney,
-  computeCaseFinance,
   nextSiteReceiptSequence,
   resolveFieldCashTarget,
 } from '@/domain/fieldFinance'
@@ -165,7 +164,6 @@ const KEYS = {
   attendanceCorrections: 'eg.attendanceCorrections.v1',
   locationCheckins: 'eg.locationCheckins.v1',
   notices: 'eg.notices.v1',
-  shortcuts: 'eg.shortcuts.v2',
   quotations: 'eg.quotations.v2',
   quotationItems: 'eg.quotationItems.v1',
   quotationVersions: 'eg.quotationVersions.v1',
@@ -433,19 +431,6 @@ function seedIfNeeded() {
       createdAt: now,
     },
   ] satisfies SiteMemberRow[])
-  write(KEYS.shortcuts, [
-    'sites',
-    'cash',
-    'clock',
-    'photos',
-    'quotes',
-    'todos',
-    'team',
-    'audit',
-    'settings',
-    'profile',
-    'notices',
-  ])
 }
 
 seedIfNeeded()
@@ -3077,26 +3062,6 @@ export const localDb = {
     })
   },
 
-  getOrgCaseFinanceSummary(acceptedContractTotal = 0) {
-    const expenses = this.listExpenseReports()
-    const receipts = this.listCashReceipts()
-    return computeCaseFinance({
-      acceptedContractAmount: acceptedContractTotal,
-      confirmedExpenseTotal: expenses
-        .filter((e) => e.status === 'confirmed')
-        .reduce((s, e) => s + e.amount, 0),
-      pendingExpenseTotal: expenses
-        .filter((e) => e.status === 'pending_review')
-        .reduce((s, e) => s + e.amount, 0),
-      confirmedReceiptTotal: receipts
-        .filter((e) => e.status === 'confirmed')
-        .reduce((s, e) => s + e.amount, 0),
-      pendingReceiptTotal: receipts
-        .filter((e) => e.status === 'pending_confirm')
-        .reduce((s, e) => s + e.amount, 0),
-    })
-  },
-
   getNotices(userId: string): AppNotice[] {
     return read(KEYS.notices, emptyNotices)
       .filter((n) => n.userId === userId)
@@ -3362,33 +3327,6 @@ getOrgSpendSettings(): OrgSpendSettings {
     return updated
   },
 
-  getShortcutIds(): string[] {
-    // V1.0: home no longer hosts a shortcut grid; More page owns secondary links.
-    const defaults = ['photos', 'quotes', 'todos', 'team', 'profile']
-    const stored = read(KEYS.shortcuts, defaults)
-    const blocked = new Set([
-      'sites',
-      'cash',
-      'clock',
-      'purchase',
-      'inventory',
-      'petty',
-      'suppliers',
-      'complaints',
-      'analytics',
-      'customers',
-      'repairs',
-      'reports',
-      'audit',
-      'settings',
-      'notices',
-    ])
-    const filtered = stored.filter((id) => !blocked.has(id))
-    return [...new Set([...filtered, ...defaults])].filter(
-      (id) => !blocked.has(id),
-    )
-  },
-
   createAssignedTodo(
     actor: { id: string; name: string },
     input: {
@@ -3428,7 +3366,4 @@ getOrgSpendSettings(): OrgSpendSettings {
     return row
   },
 
-  setShortcutIds(ids: string[]) {
-    write(KEYS.shortcuts, ids)
-  },
 }

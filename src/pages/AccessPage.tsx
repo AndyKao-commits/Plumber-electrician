@@ -25,7 +25,6 @@ import {
 import { useUser, userKeys } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 function FeatureChecklist(props: {
@@ -71,8 +70,7 @@ export function AccessPage() {
     enabled: Boolean(user && isBoss),
     queryFn: async () => {
       if (!user) return BUILTIN_ROLE_GROUPS
-      if (formal) return supabaseRepos.listRoleGroups(user)
-      return localDb.listRoleGroups()
+      return supabaseRepos.listRoleGroups(user)
     },
   })
 
@@ -81,8 +79,7 @@ export function AccessPage() {
     enabled: Boolean(user && canManageAccounts),
     queryFn: async () => {
       if (!user) return []
-      if (formal) return supabaseRepos.listOrgProfiles(user)
-      return localDb.getUsers().filter(m=>m.organizationId===user.organizationId)
+      return supabaseRepos.listOrgProfiles(user)
     },
   })
 
@@ -102,7 +99,7 @@ export function AccessPage() {
       if (!name) throw new Error('請填寫姓名')
       const { loginId } = assertAccountForProvisioning(newAccount)
       if (!formal) {
-        throw new Error('示範模式請直接選擇示範身分；正式開帳需連線資料庫')
+        throw new Error('系統連線設定異常，無法開通帳號')
       }
       return supabaseRepos.createMemberAccount(user, { name, account: loginId })
     },
@@ -127,7 +124,7 @@ export function AccessPage() {
         throw new Error('姓名不符，請輸入被刪除者正確姓名')
       }
       if (!formal) {
-        throw new Error('示範模式不支援刪除帳號')
+        throw new Error('系統連線設定異常，無法刪除帳號')
       }
       return supabaseRepos.deleteMemberAccount(user, {
         targetUserId: target.id,
@@ -158,9 +155,7 @@ export function AccessPage() {
         financeAuthorized: fields.financeAuthorized,
         features: draftFeatures,
       }
-      return formal
-        ? supabaseRepos.createRoleGroup(user, input)
-        : localDb.createRoleGroup(input)
+      return supabaseRepos.createRoleGroup(user, input)
     },
     onSuccess: () => {
       setCustomName('')
@@ -171,9 +166,7 @@ export function AccessPage() {
   const saveGroupFeatures = useMutation({
     mutationFn: async () => {
       if (!user || !editGroupId) throw new Error('尚未選擇身分組')
-      return formal
-        ? supabaseRepos.updateRoleGroupFeatures(user, editGroupId, editFeatures)
-        : localDb.updateRoleGroupFeatures(editGroupId, editFeatures)
+      return supabaseRepos.updateRoleGroupFeatures(user, editGroupId, editFeatures)
     },
     onSuccess: () => {
       setEditGroupId(null)
@@ -191,17 +184,8 @@ export function AccessPage() {
         throw new Error('僅管理員可指派職等／身分組')
       }
       const fields = templateToAccessFields(input.group.template)
-      return formal
-        ? supabaseRepos.setMemberAccess(user, input.targetUserId, {
+      return supabaseRepos.setMemberAccess(user, input.targetUserId, {
             roleGroupId: input.group.builtIn ? null : input.group.id,
-            roleGroupName: input.group.name,
-            accessTemplate: fields.accessTemplate,
-            financeAuthorized: fields.financeAuthorized,
-            features: input.group.features,
-            permissionOverrides: null,
-          })
-        : localDb.setMemberAccess(user, input.targetUserId, {
-            roleGroupId: input.group.id,
             roleGroupName: input.group.name,
             accessTemplate: fields.accessTemplate,
             financeAuthorized: fields.financeAuthorized,
@@ -242,17 +226,8 @@ export function AccessPage() {
       for (const key of FEATURE_KEYS) {
         if (overrideDraft[key] !== base[key]) overrides[key] = overrideDraft[key]
       }
-      return formal
-        ? supabaseRepos.setMemberAccess(user, overrideUserId, {
+      return supabaseRepos.setMemberAccess(user, overrideUserId, {
             roleGroupId: group.builtIn ? null : group.id,
-            roleGroupName: group.name,
-            accessTemplate: fields.accessTemplate,
-            financeAuthorized: Boolean(member.financeAuthorized),
-            features: group.features,
-            permissionOverrides: overrides,
-          })
-        : localDb.setMemberAccess(user, overrideUserId, {
-            roleGroupId: group.id,
             roleGroupName: group.name,
             accessTemplate: fields.accessTemplate,
             financeAuthorized: Boolean(member.financeAuthorized),

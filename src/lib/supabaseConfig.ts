@@ -5,14 +5,11 @@ export function validateBackendConfig(input: {
   url?: string
   anonKey?: string
   deployment?: string
-  dev?: boolean
-  demo?: boolean
   previewReadOnly?: boolean
-}): 'configured' | 'demo' | 'blocked' {
+}): 'configured' | 'blocked' {
   const deployment = input.deployment?.trim().toLowerCase()
   const url = input.url?.trim()
   const key = input.anonKey?.trim()
-  if (input.dev && input.demo && !deployment && !url && !key) return 'demo'
   if (!url || !key) return 'blocked'
   try {
     const parsed = new URL(url)
@@ -41,8 +38,6 @@ export function backendConfigState() {
     url: configuredUrl() || (deployment === 'production' ? DEFAULT_SUPABASE_URL : undefined),
     anonKey: configuredKey(),
     deployment,
-    dev: import.meta.env.DEV,
-    demo: import.meta.env.VITE_ENABLE_DEMO === 'true',
     previewReadOnly: isPreviewReadOnly(),
   })
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { localDb } from './localDb'
+import { localDb } from '../testFixtures/localDb'
 
 describe('site close local', () => {
   it('boss can close and reopen; employee cannot', () => {

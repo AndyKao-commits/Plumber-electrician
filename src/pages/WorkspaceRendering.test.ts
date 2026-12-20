@@ -18,7 +18,7 @@ const fake = vi.hoisted(() => ({
   historyError: null as Error | null,
   loadingHistory: false,
 }))
-vi.mock('@/hooks/useUser', () => ({ useUser: () => ({user:fake.user,isFormalMode:false,isDemoMode:false}) }))
+vi.mock('@/hooks/useUser', () => ({ useUser: () => ({user:fake.user,isFormalMode:false}) }))
 vi.mock('@/hooks/useAttendance', () => ({
   useAttendance: () => ({
     openShift:fake.openShift, isLoading:fake.loading,isRefreshing:fake.refreshing,error:fake.error,

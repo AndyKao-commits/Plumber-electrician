@@ -22,7 +22,7 @@ import { runOnlineOperation } from '@/lib/onlineOperation'
 import { useEffect, useRef, useState } from 'react'
 
 export function HomePage() {
-  const { user, isDemoMode, isFormalMode: formal } = useUser()
+  const { user, isFormalMode: formal } = useUser()
   const canSites = hasFeature(user,'sites')
   const canExpenses = hasFeature(user,'expenses')
   const canTodos = hasFeature(user,'todos')
@@ -91,7 +91,7 @@ export function HomePage() {
 
   return (
     <div className="stack fade-up workspace-home mock-home">
-      <WorkspaceCover key={`${user?.organizationId ?? ''}:${user?.id ?? ''}`} account={`${user?.organizationId ?? ''}:${user?.id ?? ''}`} editable={Boolean(user && (isDemoMode || formal))} formalUserId={formal ? user?.id : undefined}>
+      <WorkspaceCover key={`${user?.organizationId ?? ''}:${user?.id ?? ''}`} editable={Boolean(user && formal)} formalUserId={formal ? user?.id : undefined}>
         <div>
           <h1>{greeting}，{user?.name ?? '師傅'}</h1>
           <p>{formatTaipei(now, 'yyyy 年 M 月 d 日 EEEE')}</p>
