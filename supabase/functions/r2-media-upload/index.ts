@@ -3,7 +3,11 @@ import {createR2} from '../_shared/r2.ts'
 import {handleR2MediaUpload,storeWebMedia} from './handler.ts'
 const auth={persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
 Deno.serve(req=>handleR2MediaUpload(req,{
- enabled:()=>Deno.env.get('R2_MEDIA_WRITE_ENABLED')==='true',
+ async enabled(){
+  const admin=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth})
+  const {data,error}=await admin.rpc('r2_media_mode')
+  return !error&&data==='r2'
+ },
  async authenticate(token){
   const url=Deno.env.get('SUPABASE_URL')!,anon=Deno.env.get('SUPABASE_ANON_KEY')!
   const caller=createClient(url,anon,{auth,global:{headers:{Authorization:'Bearer '+token}}})

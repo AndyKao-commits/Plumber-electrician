@@ -1,9 +1,21 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { signSiteMedia, downloadSiteMedia, removeSiteMedia } from './siteMedia'
 const r2='org/user/r2/id'
 const legacy='org/user/old.jpg'
 describe('mixed site media providers',()=>{
+  afterEach(()=>vi.unstubAllEnvs())
+  it('activated alias is never read or deleted through legacy Storage',async()=>{
+    vi.stubEnv('VITE_R2_MEDIA_WRITE_ENABLED','true')
+    const from=vi.fn()
+    const rpc=vi.fn(async()=>({data:'r2',error:null}))
+    const invoke=vi.fn(async(name:string)=>({data:name==='r2-media-delete'?{path:legacy,deleted:true}:{files:[{path:legacy,signedUrl:'r2-url'}]}}))
+    const client={storage:{from},rpc,functions:{invoke}} as unknown as SupabaseClient
+    expect(await signSiteMedia(client,[legacy])).toEqual(new Map([[legacy,'r2-url']]))
+    await removeSiteMedia(client,[legacy])
+    expect(from).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenLastCalledWith('r2-media-delete',{body:{path:legacy}})
+  })
   it('deletes R2 through verified endpoint and legacy only through Storage',async()=>{
     const remove=vi.fn(async()=>({error:null}))
     const invoke=vi.fn(async()=>({data:{path:r2,deleted:true}}))

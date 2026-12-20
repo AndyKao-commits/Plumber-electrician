@@ -214,3 +214,5 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_provider_catalog.sql
       - name: R2 authorized deletion and verified quota release
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_verified_media_deletion.sql
+      - name: R2 final provider switch and legacy alias lifecycle
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_final_provider_cutover.sql
