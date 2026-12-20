@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
 const retiredPaths = ["/inventory","/petty-cash","/suppliers","/analytics","/customers","/repairs","/complaints","/purchases"]
 const deletedFiles = ["src/pages/AnalyticsPage.tsx","src/pages/ComplaintsPage.tsx","src/pages/CustomersPage.tsx","src/pages/RepairsPage.tsx","src/pages/InventoryPage.tsx","src/pages/PurchasesPage.tsx","src/pages/PettyCashPage.tsx","src/pages/SuppliersPage.tsx","src/components/AdvancedErpGate.tsx"]
@@ -11,7 +11,10 @@ assert.ok(!/AdvancedErpGate|showAdvancedErp|ADVANCED_ERP_PATHS/.test(app + rules
 for (const path of ['/sites','/expenses','/attendance','/quotes','/salary','/todos','/liff/expense']) assert.ok(app.includes('path="' + path + '"'), 'Missing core route: ' + path)
 console.log('V1.1 route retirement and retained core entry points verified')
 
-const repo = readFileSync('src/lib/supabaseRepos.ts', 'utf8')
+const repo = [
+  readFileSync('src/lib/supabaseRepos.ts', 'utf8'),
+  ...readdirSync('src/lib/repositories').filter(file => file.endsWith('.ts')).map(file => readFileSync('src/lib/repositories/' + file, 'utf8')),
+].join('\n')
 for (const method of ["listPurchases","listPendingPurchases","emergencyUsedToday","createPurchase","approvePurchase","rejectPurchase","cancelEmergencyPurchase","listCustomers","createCustomer","listCustomerContacts","addCustomerContact","listCustomerSiteLinks","linkCustomerToSite","listMaterials","listMaterialUnits","listMaterialSerials","addMaterialUnit","registerMaterialSerial","convertMaterialQty","listStockLocations","listStockBalances","listStockMovements","listStockReservations","ensureDefaultWarehouse","upsertStockBalanceDelta","appendStockMovement","transferStock","reserveStock","releaseReservation","listMaterialUsages","postMaterialUsage","createQuoteFromRepairUsages","inboundMaterial","listSuppliers","createSupplier","linkPurchaseSupplier","markPurchasePaid","listPettyCashAccounts","listPettyCashRequests","listPettyCashLedger","requestPettyCashTopUp","approvePettyCashTopUp","rejectPettyCashTopUp","disbursePettyCashTopUp","createMaterial","purchaseInbound","listRepairAssignments","assignRepair","listRepairVisits","recordRepairVisit","setRepairCaseStatus","listWarranties","createWarranty","listWarrantyAssessments","createWarrantyAssessment","listComplaints","createComplaint","setComplaintStatus","listRelatedRepairCases","linkRelatedRepairCases"]) assert.ok(!new RegExp('^  (?:async )?' + method + '\\(', 'm').test(repo), 'Retired ERP repository method: ' + method)
 
 const local = readFileSync('src/testFixtures/localDb.ts', 'utf8')
