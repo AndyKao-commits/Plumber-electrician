@@ -42,7 +42,7 @@ export function ChangePasswordPage() {
       return
     }
     if (!isFormalMode()) {
-      setError('示範模式不支援更改密碼')
+      setError('系統連線設定異常，無法更改密碼')
       return
     }
     setBusy(true)

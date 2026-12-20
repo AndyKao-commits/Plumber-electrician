@@ -4,7 +4,6 @@ import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
 import { useState } from 'react'
 import { workspaceMark } from '@/domain/workspaceIdentity'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
-import { previewOrganizationName, previewTeamsEnabled, previewTeamOptions, switchPreviewTeam } from '@/lib/workspacePreviewTeams'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { RefinedTitle, SectionHeading } from '@/components/RefinedPage'
@@ -13,7 +12,6 @@ import { useUser, userKeys } from '@/hooks/useUser'
 import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
 import { hasFeature } from '@/domain/featureAccess'
 import { supabaseRepos } from '@/lib/supabaseRepos'
-import { localDb } from '@/lib/localDb'
 
 export function ManageTeamsPage() {
   const { user, isFormalMode: formal } = useUser()
@@ -33,16 +31,15 @@ export function ManageTeamsPage() {
   const members = useQuery({
     queryKey: [...userKeys.directory(), 'teams-overview', user?.organizationId],
     enabled: Boolean(user && canViewDirectory),
-    queryFn: async () => user ? formal ? supabaseRepos.listOrgProfiles(user) : localDb.getUsers().filter(m=>m.organizationId===user.organizationId) : [],
+    queryFn: async () => user ? supabaseRepos.listOrgProfiles(user) : [],
   })
   if (!user) return <div className="empty">請先登入</div>
-  const name = org.data?.name || (formal ? '目前團隊' : previewOrganizationName(user?.organizationId))
+  const name = org.data?.name || '目前團隊'
   const mark = workspaceMark(name)
-  const demoTeams = !formal && previewTeamsEnabled ? previewTeamOptions(user) : []
   const selectTeam = async (id: string) => {
     if(switching || busy) return
     if (!window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
-    try { setSwitching(true); setSwitchError(''); if(formal) await switchFormalWorkspace(id); else switchPreviewTeam(user,id) }
+    try { setSwitching(true); setSwitchError(''); await switchFormalWorkspace(id) }
     catch (error) { setSwitchError(error instanceof Error ? error.message : '無法切換團隊'); setSwitching(false) }
   }
   const actualOwner=formal && user.role==='boss'
@@ -67,17 +64,14 @@ export function ManageTeamsPage() {
   }
   return <div className="stack workspace-detail mock-workspace refined-manage-teams">
     <RefinedTitle title="管理我的團隊" />
-    {demoTeams.length > 0 ? ([true,false] as const).filter(owned=>demoTeams.some(team=>team.owned===owned)).map(owned=><section key={String(owned)} className="panel stack">
-      <SectionHeading icon="team">{owned ? '我的團隊' : '加入的團隊'}</SectionHeading>
-      {demoTeams.filter(team=>team.owned===owned).map(team=>team.id===user.organizationId?<div key={team.id} className="refined-team-card is-current" aria-current="true"><span className="workspace-mark">{workspaceMark(team.name)}</span><span><strong>{team.name}</strong><small>{team.role} · 使用中</small></span><WorkIcon name="check" /></div>:<button key={team.id} type="button" className="refined-team-card" onClick={()=>void selectTeam(team.id)}><span className="workspace-mark">{workspaceMark(team.name)}</span><span><strong>{team.name}</strong><small>{team.role}</small></span><WorkIcon name="chevron" /></button>)}
-    </section>) : <section className="panel stack">
-      <SectionHeading icon="team">{membershipQuery.data?.some(t=>t.id===user.organizationId&&t.owned) || !formal && user.role==='boss' ? '我的團隊' : '目前團隊'}</SectionHeading>
+    <section className="panel stack">
+      <SectionHeading icon="team">{membershipQuery.data?.some(t=>t.id===user.organizationId&&t.owned) ? '我的團隊' : '目前團隊'}</SectionHeading>
       <Link className="refined-team-card is-current" to={owner?'/settings':'/profile'}><span className="workspace-mark">{mark}</span><span><strong>{name}</strong><small>{roleLevelNameOf(user)}</small></span><WorkIcon name="chevron" /></Link>
       {org.error && <small role="alert">無法讀取團隊名稱</small>}
-    </section>}
+    </section>
     {switching && <p role="status">正在安全切換團隊…</p>}
     {switchError && <p role="alert" className="operation-feedback is-error">{switchError}</p>}
-    {demoTeams.length > 1 && <small className="muted">本機示範：擁有一個團隊、加入一個團隊。</small>}
+
     {formal && <section className="panel stack"><SectionHeading icon="team">團隊成員資格</SectionHeading>
       {membershipQuery.isLoading ? <p role="status">讀取團隊清單中…</p> : membershipQuery.error ? <div className="stack"><p role="alert" className="operation-feedback is-error">無法確認團隊清單，請重新讀取。</p><button type="button" className="btn btn-ghost" onClick={()=>void membershipQuery.refetch()}>重新讀取</button></div> : <>
         {membershipQuery.data?.filter(t=>t.id!==user.organizationId).map(t=><button type="button" key={t.id} className="refined-team-card" disabled={switching||busy||!t.switchable} onClick={()=>void selectTeam(t.id)}><span className="workspace-mark">{t.name?workspaceMark(t.name):'工'}</span><span><strong>{t.name || (t.owned?'我的另一個團隊':'加入的另一個團隊')}</strong><small>{t.role}{!t.switchable?' · 尚未啟用':''}</small></span><WorkIcon name={t.switchable?"chevron":"lock"} /></button>)}

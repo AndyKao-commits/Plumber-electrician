@@ -25,7 +25,6 @@ import { useSalaryPeriod } from '@/hooks/useSalary'
 import { useUser, userKeys } from '@/hooks/useUser'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFormalMode } from '@/lib/dataMode'
-import { localDb } from '@/lib/localDb'
 import {
   downloadSalarySlipExcel,
   downloadSalarySlipPdf,
@@ -57,11 +56,7 @@ export function SalaryAdminPage() {
     enabled: Boolean(user && isBossLike(user)),
     queryFn: async () => {
       if (!user) return []
-      return formal
-        ? supabaseRepos.listOrgProfiles(user)
-        : localDb
-            .getUsers()
-            .filter((u) => u.organizationId === user.organizationId)
+      return supabaseRepos.listOrgProfiles(user)
     },
   })
 

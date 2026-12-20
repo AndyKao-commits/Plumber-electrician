@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { canSelfApprove, hasPermission, PERMISSIONS } from '@/domain/permissions'
+import { hasPermission, PERMISSIONS } from '@/domain/permissions'
 import { permissionRoleOf } from '@/domain/roleGroups'
 import type { AttendanceCorrection, AttendanceRecord, JobType } from '@/domain/types'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/connectivity'
 import { runOnlineOperation } from '@/lib/onlineOperation'
 import { reverseGeocode } from '@/lib/reverseGeocode'
@@ -71,7 +70,7 @@ export function useAttendance(userId: string | undefined) {
     queryFn: async (): Promise<AttendanceRecord | null> => {
       if (!userId) return null
       try {
-        if (!formal) return localDb.getOpenAttendance(userId)
+
         requireConnection()
         return await runOnlineOperation(assertConnected => supabaseRepos.getOpenAttendance(userId, assertConnected))
       } catch (e) {
@@ -97,12 +96,7 @@ export function useAttendance(userId: string | undefined) {
     queryFn: async (): Promise<AttendanceRecord[]> => {
       if (!userId) return []
       try {
-        if (!formal) {
-          return localDb
-            .getAttendance()
-            .filter((a) => a.userId === userId)
-            .sort((a, b) => b.clockInAt.localeCompare(a.clockInAt))
-        }
+
         requireConnection()
         return await supabaseRepos.listAttendance(userId)
       } catch (e) {
@@ -124,14 +118,7 @@ export function useAttendance(userId: string | undefined) {
     queryFn: async (): Promise<AttendanceCorrection[]> => {
       if (!user) return []
       try {
-        if (formal) return await supabaseRepos.listAttendanceCorrections(user)
-        const all = localDb.getAttendanceCorrections()
-        if (canApproveCorrections) {
-          return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        }
-        return all
-          .filter((c) => c.userId === user.id)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        return await supabaseRepos.listAttendanceCorrections(user)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入補打卡申請'))
       }
@@ -144,18 +131,7 @@ export function useAttendance(userId: string | undefined) {
     queryFn: async (): Promise<AttendanceCorrection[]> => {
       if (!user) return []
       try {
-        if (formal) {
-          return await supabaseRepos.listPendingAttendanceCorrections(user)
-        }
-        return localDb
-          .getAttendanceCorrections()
-          .filter(
-            (c) =>
-              c.status === 'pending' &&
-              (c.userId !== user.id ||
-                canSelfApprove(permissionRoleOf(user))),
-          )
-          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        return await supabaseRepos.listPendingAttendanceCorrections(user)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入待核准補打卡'))
       }
@@ -178,8 +154,7 @@ export function useAttendance(userId: string | undefined) {
       const position = await getAddressPosition()
       try {
         assertConnected()
-        if (formal) {
-          return await supabaseRepos.clockIn({
+        return await supabaseRepos.clockIn({
             userId,
             latitude: position.latitude,
             longitude: position.longitude,
@@ -187,32 +162,6 @@ export function useAttendance(userId: string | undefined) {
             locationAddress: position.address,
             assertConnected,
           })
-        }
-        const localUser = localDb.getUser(userId)
-        const record: AttendanceRecord = {
-          id: `att-${crypto.randomUUID()}`,
-          organizationId: localUser?.organizationId ?? localDb.orgId,
-          userId,
-          status: 'clocked_in',
-          clockInAt: new Date().toISOString(),
-          latitude: position.latitude,
-          longitude: position.longitude,
-          locationAddress: position.address,
-        }
-        localDb.saveAttendance(record)
-        localDb.saveLocationCheckin({
-          id: `loc-${crypto.randomUUID()}`,
-          organizationId: record.organizationId,
-          userId,
-          recordedAt: record.clockInAt,
-          source: 'web_gps',
-          label: position.label,
-          address: position.address,
-          latitude: position.latitude,
-          longitude: position.longitude,
-          attendanceId: record.id,
-        })
-        return record
       } catch (e) {
         throw new Error(toUserMessage(e, '上班打卡失敗'))
       }
@@ -228,8 +177,7 @@ export function useAttendance(userId: string | undefined) {
         const position = await getAddressPosition()
         try {
           assertConnected()
-          if (formal) {
-            return await supabaseRepos.clockOut({
+          return await supabaseRepos.clockOut({
               userId,
               latitude: position.latitude,
               longitude: position.longitude,
@@ -237,29 +185,6 @@ export function useAttendance(userId: string | undefined) {
               locationAddress: position.address,
               assertConnected,
             })
-          }
-          const open = localDb.getOpenAttendance(userId)
-          if (!open) throw new Error('目前沒有進行中的班次')
-          const closed = {
-            ...open,
-            status: 'clocked_out' as const,
-            clockOutAt: new Date().toISOString(),
-            locationAddress: position.address,
-          }
-          localDb.saveLocationCheckin({
-            id: `loc-${crypto.randomUUID()}`,
-            organizationId: open.organizationId,
-            userId,
-            recordedAt: closed.clockOutAt,
-            source: 'web_gps',
-            label: position.label,
-            address: position.address,
-            latitude: position.latitude,
-            longitude: position.longitude,
-            attendanceId: open.id,
-          })
-          localDb.saveAttendance(closed)
-          return closed
         } catch (e) {
           throw new Error(toUserMessage(e, '下班打卡失敗'))
         }
@@ -272,28 +197,9 @@ export function useAttendance(userId: string | undefined) {
     mutationFn: async (input: { siteId: string; jobType?: JobType | string }) => {
       if (!userId) throw new Error('尚未登入')
       const siteId = input.siteId
-      const jobType = (input.jobType as JobType | undefined) ?? 'project'
       try {
         requireConnection()
-        if (formal) return await supabaseRepos.assignSite(userId, siteId)
-        const open = localDb.getOpenAttendance(userId)
-        if (!open) throw new Error('請先上班再選擇工地')
-        const updated = { ...open, siteId, jobType }
-        localDb.saveAttendance(updated)
-        const siteName =
-          localDb.getSites().find((s) => s.id === siteId)?.name ?? null
-        localDb.saveLocationCheckin({
-          id: `loc-${crypto.randomUUID()}`,
-          organizationId: open.organizationId,
-          userId,
-          recordedAt: new Date().toISOString(),
-          source: 'attendance_site',
-          siteId,
-          siteName,
-          label: siteName,
-          attendanceId: open.id,
-        })
-        return updated
+        return await supabaseRepos.assignSite(userId, siteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法更新目前工地'))
       }
@@ -313,13 +219,7 @@ export function useAttendance(userId: string | undefined) {
       if (!userId || !user) throw new Error('尚未登入')
       try {
         requireConnection()
-        if (formal) {
-          return await supabaseRepos.applyAttendanceCorrection(user, input)
-        }
-        return localDb.applyAttendanceCorrection({
-          userId,
-          ...input,
-        })
+        return await supabaseRepos.applyAttendanceCorrection(user, input)
       } catch (e) {
         throw new Error(toUserMessage(e, '補打卡申請失敗'))
       }
@@ -332,13 +232,7 @@ export function useAttendance(userId: string | undefined) {
       if (!user) throw new Error('尚未登入')
       try {
         requireConnection()
-        if (formal) {
-          return await supabaseRepos.approveAttendanceCorrection(user, correctionId)
-        }
-        return localDb.approveAttendanceCorrection({
-          correctionId,
-          actorId: user.id,
-        })
+        return await supabaseRepos.approveAttendanceCorrection(user, correctionId)
       } catch (e) {
         throw new Error(toUserMessage(e, '核准補打卡失敗'))
       }
@@ -351,18 +245,11 @@ export function useAttendance(userId: string | undefined) {
       if (!user) throw new Error('尚未登入')
       try {
         requireConnection()
-        if (formal) {
-          return await supabaseRepos.rejectAttendanceCorrection(
+        return await supabaseRepos.rejectAttendanceCorrection(
             user,
             input.correctionId,
             input.reason,
           )
-        }
-        return localDb.rejectAttendanceCorrection({
-          correctionId: input.correctionId,
-          actorId: user.id,
-          reason: input.reason,
-        })
       } catch (e) {
         throw new Error(toUserMessage(e, '駁回補打卡失敗'))
       }

@@ -233,7 +233,7 @@ export function PhotosPage({ variant = 'full' }: { variant?: 'full'|'liff' }) {
         <section className="panel stack">
           <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="camera" /></span><span>施工照片</span></strong>
           <p className="muted" style={{ margin: 0 }}>
-            本機示範模式不支援照片上傳。請切換正式模式。
+            目前無法確認正式連線，暫停照片上傳。
           </p>
         </section>
       </div>
