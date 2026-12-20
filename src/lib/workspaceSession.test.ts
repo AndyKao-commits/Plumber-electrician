@@ -30,6 +30,11 @@ describe('immutable workspace session switch',()=>{
   expect(storage.get('active-key')).toMatch(/^eg-workspace-/)
   expect(replace).toHaveBeenCalledWith('/')
  })
+ it('returns to the LIFF task only after the verified switch, without carrying draft query parameters',async()=>{
+  await switchFormalWorkspace(org,'/liff/expense')
+  expect(replace).toHaveBeenCalledWith('/liff/expense')
+  expect(f.sourceSignOut).toHaveBeenCalledWith({scope:'local'})
+ })
  it('rejects a mismatched target before creating a new client',async()=>{
   f.invoke.mockResolvedValue({data:{...target,organization_id:other},error:null})
   await expect(switchFormalWorkspace(org)).rejects.toThrow()

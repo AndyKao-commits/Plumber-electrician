@@ -26,7 +26,7 @@ function requireConnection(): void {
   if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再操作')
 }
 
-async function getAddressPosition(): Promise<{
+export async function getAddressPosition(): Promise<{
   latitude: number
   longitude: number
   address: string
