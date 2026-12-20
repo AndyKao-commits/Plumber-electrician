@@ -1863,9 +1863,23 @@ export async function deletePhotoBatch(
     return { deleted: 0, failed: rows.length, error: '照片刪除清單未確認' }
   }
   const paths = rows.filter(r => r.object_exists).map(r => r.storage_path)
-  if (paths.length) {
-    const { error: storageError } = await admin.storage.from('site-photos').remove(paths)
-    if (storageError) return { deleted: 0, failed: rows.length, error: '照片檔案刪除未確認，請人工確認後再取消' }
+  try {
+    const r2Paths=paths.filter(path=>path.split('/')[2]==='r2')
+    if(r2Paths.length){
+      const {deleteVerifiedR2Media}=await import('../_shared/r2_delete.ts')
+      const {createR2}=await import('../_shared/r2.ts')
+      const transport=createR2()
+      for(const path of r2Paths)await deleteVerifiedR2Media(path,
+        ()=>admin.rpc('r2_prepare_line_delete',{p_org:organizationId,p_user:profileId,p_batch:batchId,p_path:path}),
+        (name,args)=>admin.rpc(name,args),transport)
+    }
+    const legacyPaths=paths.filter(path=>path.split('/')[2]!=='r2')
+    if(legacyPaths.length){
+      const {error:storageError}=await admin.storage.from('site-photos').remove(legacyPaths)
+      if(storageError)throw Error('legacy delete unconfirmed')
+    }
+  }catch{
+    return { deleted: 0, failed: rows.length, error: '照片檔案刪除未確認，請人工確認後再取消' }
   }
   const { data: deleted, error: confirmError } = await admin.rpc('confirm_line_draft_media_delete', {
     p_org: organizationId, p_user: profileId, p_batch: batchId, p_ids: rows.map(r => r.id),

@@ -212,3 +212,5 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_verified_legacy_copies.sql
       - name: R2 provider catalog, metadata registration and deletion guards
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_provider_catalog.sql
+      - name: R2 authorized deletion and verified quota release
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_verified_media_deletion.sql

@@ -1,4 +1,4 @@
-import { signSiteMedia, downloadSiteMedia, uploadWebMedia } from './siteMedia'
+import { signSiteMedia, downloadSiteMedia, uploadWebMedia, removeSiteMedia } from './siteMedia'
 import { parseOwnMemberships, type OwnWorkspaceMembership } from '@/domain/workspaceIdentity'
 import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import {
@@ -4568,8 +4568,7 @@ export const supabaseRepos = {
       assertConnected()
       const paths = rows.filter(row => row.object_exists).map(row => row.storage_path)
       if (paths.length) {
-        const { error: storageError } = await sb().storage.from('site-photos').remove(paths)
-        if (storageError) throw new AppError(toUserMessage(storageError, '附件清除失敗'))
+        await removeSiteMedia(sb(), paths, assertConnected)
       }
       assertConnected()
       const { data: confirmed, error: confirmError } = await sb().rpc('confirm_site_purge_cleanup', { p_site_id: id })
@@ -4595,8 +4594,7 @@ export const supabaseRepos = {
       assertConnected?.()
       const paths = rows.filter(row => row.object_exists).map(row => row.storage_path)
       if (paths.length) {
-        const { error: storageError } = await sb().storage.from('site-photos').remove(paths)
-        if (storageError) throw new AppError(toUserMessage(storageError, '無法刪除照片檔案'))
+        await removeSiteMedia(sb(), paths, assertConnected)
       }
       assertConnected?.()
       const { data: deleted, error: confirmError } = await sb().rpc('confirm_construction_photo_delete', { p_ids: ids })

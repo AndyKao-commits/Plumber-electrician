@@ -26,3 +26,14 @@ Required before enabling:
 
 No automatic retries or fallback writes. Failed/uncertain uploads retain their
 ledger reservations; server-side manual reconciliation is required.
+
+## Verified deletion (new R2 namespace)
+The browser and LINE now route prepared new R2 keys to a private deletion
+coordinator. It locks the existing business intent, changes the ledger to
+`delete_pending`, performs DELETE and HEAD 404, then releases capacity.
+Construction-photo, site purge, finance purge and LINE draft confirmation
+continue to use the original business RPCs. Direct deletion of attached
+evidence, unregistered uploads, or uncertain writes is not authorized.
+Legacy source/copy reconciliation and activation are still required before
+enabling the global write switches. Do not activate legacy aliases until
+alias-specific delete and read routing is supported.
