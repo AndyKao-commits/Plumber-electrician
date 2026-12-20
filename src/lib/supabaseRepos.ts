@@ -1,4 +1,4 @@
-import { signSiteMedia, downloadSiteMedia, uploadWebMedia, removeSiteMedia } from './siteMedia'
+import { signSiteMedia, downloadSiteMedia, uploadWebMedia, removeSiteMedia, useR2Write } from './siteMedia'
 import { parseOwnMemberships, type OwnWorkspaceMembership } from '@/domain/workspaceIdentity'
 import { createMissingDailyWages, DailyWageAlreadyExistsError, isDailyWageConflict, isLegacySalaryColumnError } from '@/lib/salaryWriteGuards'
 import {
@@ -4646,7 +4646,7 @@ export const supabaseRepos = {
     }
     const allowedSites = await this.listSites(me)
     if (!allowedSites.some(site => site.id === siteId)) throw new AppError('無權存取此工地')
-    if (import.meta.env.VITE_R2_MEDIA_WRITE_ENABLED === 'true') {
+    if (await useR2Write(sb())) {
       input.assertConnected?.()
       const data = await uploadWebMedia(sb(), input.file, 'site_photo', siteId, photoType)
       input.assertConnected?.()
@@ -5046,7 +5046,7 @@ export const supabaseRepos = {
     const me = await this.getCurrentUser()
     if (!me) throw new AppError('尚未登入')
     const siteId = input.siteId ? requireUuid(input.siteId, '工地') : null
-    if (import.meta.env.VITE_R2_MEDIA_WRITE_ENABLED === 'true') {
+    if (await useR2Write(sb())) {
       input.assertConnected?.()
       const data = await uploadWebMedia(sb(), input.file, 'receipt', siteId, 'unclassified')
       input.assertConnected?.()

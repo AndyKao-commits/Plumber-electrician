@@ -8,7 +8,7 @@ type Actor={id:string;organizationId:string}
 type Input={actor:Actor;siteId:string|null;purpose:'site_photo'|'receipt';photoType:string;type:string;bytes:Uint8Array}
 export type UploadDeps={
  authenticate(token:string):Promise<Actor|null>
- enabled():boolean
+ enabled():boolean|Promise<boolean>
  upload(input:Input):Promise<unknown>
 }
 export function validImage(bytes:Uint8Array,type:string){
@@ -37,7 +37,7 @@ export async function handleR2MediaUpload(req:Request,deps:UploadDeps){
  try {
   const actor=await deps.authenticate(auth.slice(7))
   if(!actor)return json(401,{error:'登入已失效'})
-  if(!deps.enabled())return json(503,{error:'R2 上傳尚未切換'})
+  if(!await deps.enabled())return json(503,{error:'R2 上傳尚未切換'})
   const purpose=req.headers.get('x-media-purpose'),siteId=req.headers.get('x-media-site')||null
   const photoType=req.headers.get('x-media-photo-type')||'unclassified',type=req.headers.get('content-type')||''
   if((purpose!=='site_photo'&&purpose!=='receipt')|| (siteId!==null&&!uuid.test(siteId))||

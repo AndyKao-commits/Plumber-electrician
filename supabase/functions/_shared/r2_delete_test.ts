@@ -12,7 +12,7 @@ function fixture(opts:{head?:number;remove?:number;intent?:unknown;error?:boolea
  return {calls,run:()=>deleteVerifiedR2Media(path,prepare,rpc,transport),prepare,rpc,transport}
 }
 Deno.test('prepared exact object, DELETE and HEAD 404 then release',async()=>{const f=fixture();assert(await f.run()===path);assert(f.calls.join(',')==='prepare,remove,head,release')})
-Deno.test('invalid or foreign key never reaches transport',async()=>{const f=fixture({intent:{...row,organization_id:actor}});await rejects(f.run);assert(f.calls.join(',')==='prepare');await rejects(()=>deleteVerifiedR2Media(org+'/'+actor+'/old.jpg',f.prepare,f.rpc,f.transport));assert(f.calls.length===1)})
+Deno.test('invalid or foreign key never reaches transport',async()=>{const f=fixture({intent:{...row,organization_id:actor}});await rejects(f.run);assert(f.calls.join(',')==='prepare');await rejects(()=>deleteVerifiedR2Media(org+'/'+actor+'/old.jpg',f.prepare,f.rpc,f.transport));assert(f.calls.join(',')==='prepare,prepare')})
 Deno.test('missing intent or denied request never deletes',async()=>{const f=fixture({error:true});await rejects(f.run);assert(f.calls.join(',')==='prepare')})
 Deno.test('failed delete or HEAD non-404 never releases quota',async()=>{
  for(const opts of [{remove:500},{head:200},{head:403},{head:503}]){
@@ -20,3 +20,12 @@ Deno.test('failed delete or HEAD non-404 never releases quota',async()=>{
  }
 })
 Deno.test('uncertain release is not retried or reported as success',async()=>{const f=fixture({release:false});await rejects(f.run);assert(f.calls.join(',')==='prepare,remove,head,release')})
+
+Deno.test('activated legacy alias deletes only the verified physical key',async()=>{
+ const logical=org+'/'+actor+'/old.png',key=org+'/'+actor+'/legacy/'+id+'/'+ 'a'.repeat(64)
+ const intent={...row,object_key:key,path:logical,source_version:'version'}
+ let released=0
+ const transport={remove:async(k:string)=>{assert(k===key);return new Response(null,{status:204})},head:async(k:string)=>{assert(k===key);return new Response(null,{status:404})}}
+ const result=await deleteVerifiedR2Media(logical,async()=>({data:intent,error:null}),async(name,args)=>{assert(name==='r2_confirm_alias_deleted'&&args.p_path===logical&&args.p_key===key&&args.p_version==='version');released++;return {data:{...intent,state:'released'},error:null}},transport)
+ assert(result===logical&&released===1)
+})

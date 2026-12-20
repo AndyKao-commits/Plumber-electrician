@@ -1,4 +1,4 @@
-import {isR2MediaPath} from '../_shared/r2_delete.ts'
+import {isLogicalMediaPath} from '../_shared/r2_delete.ts'
 const headers={'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,x-client-info,apikey,content-type','Access-Control-Allow-Methods':'POST, OPTIONS'}
 const json=(status:number,body:unknown)=>new Response(JSON.stringify(body),{status,headers})
 type Deps={authenticate(token:string):Promise<{remove(path:string):Promise<string>}|null>}
@@ -18,7 +18,7 @@ export async function handleR2MediaDelete(req:Request,deps:Deps){
    finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
    path=JSON.parse(new TextDecoder().decode(buf.subarray(0,size))).path
   }catch{return json(400,{error:'無效的檔案請求'})}
-  if(!isR2MediaPath(path))return json(400,{error:'無效的檔案請求'})
+  if(!isLogicalMediaPath(path))return json(400,{error:'無效的檔案請求'})
   const removed=await caller.remove(path)
   if(removed!==path)throw Error('delete mismatch')
   return json(200,{path:removed,deleted:true})

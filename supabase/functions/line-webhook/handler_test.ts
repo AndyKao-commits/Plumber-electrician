@@ -109,6 +109,7 @@ function photoFixture(opts: {existing?: any; insertError?: boolean; uploadError?
   let lookups = 0, inserted = 0
   const client = {
     async rpc(name: string, p: any) {
+      if(name==='r2_media_mode')return {data:'legacy',error:null}
       if (name==='prepare_line_draft_media_delete') {
         if(opts.prepareError) return {data:null,error:{message:'prepare failed'}}
         return {data:rows.filter(r=>r.organization_id===p.p_org&&r.uploaded_by===p.p_user&&r.batch_id===p.p_batch&&r.status==='pending'&&!r.formal).map(r=>({id:r.id,storage_path:r.storage_path,object_exists:!r.missing})),error:null}

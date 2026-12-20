@@ -1864,7 +1864,9 @@ export async function deletePhotoBatch(
   }
   const paths = rows.filter(r => r.object_exists).map(r => r.storage_path)
   try {
-    const r2Paths=paths.filter(path=>path.split('/')[2]==='r2')
+    const {data:providerMode,error:modeError}=await admin.rpc('r2_media_mode')
+    if(modeError||!['legacy','r2'].includes(providerMode))throw Error('media provider unavailable')
+    const r2Paths=paths.filter(path=>providerMode==='r2'||path.split('/')[2]==='r2')
     if(r2Paths.length){
       const {deleteVerifiedR2Media}=await import('../_shared/r2_delete.ts')
       const {createR2}=await import('../_shared/r2.ts')
@@ -1873,7 +1875,7 @@ export async function deletePhotoBatch(
         ()=>admin.rpc('r2_prepare_line_delete',{p_org:organizationId,p_user:profileId,p_batch:batchId,p_path:path}),
         (name,args)=>admin.rpc(name,args),transport)
     }
-    const legacyPaths=paths.filter(path=>path.split('/')[2]!=='r2')
+    const legacyPaths=paths.filter(path=>providerMode==='legacy'&&path.split('/')[2]!=='r2')
     if(legacyPaths.length){
       const {error:storageError}=await admin.storage.from('site-photos').remove(legacyPaths)
       if(storageError)throw Error('legacy delete unconfirmed')
@@ -1997,9 +1999,9 @@ export async function storeLineImage(
       return { ok: false, error: '收圖失敗：檔案超過 15MB。' }
     }
 
-    // Staged independently of web writes. Keep disabled until R2 draft
-    // cancellation and expiry cleanup are available.
-    if (Deno.env.get('R2_LINE_WRITE_ENABLED') === 'true') {
+    const {data:providerMode,error:modeError}=await admin.rpc('r2_media_mode')
+    if(modeError||!['legacy','r2'].includes(providerMode))return {ok:false,error:'照片儲存切換中，請稍後重新傳送。'}
+    if (providerMode==='r2') {
       const { uploadVerifiedR2Media } = await import('../_shared/r2_upload.ts')
       const { createR2 } = await import('../_shared/r2.ts')
       const { validImage } = await import('../r2-media-upload/handler.ts')

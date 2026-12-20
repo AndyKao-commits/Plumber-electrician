@@ -5,11 +5,28 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 export function isR2Path(path: string): boolean {
   return path.split('/')[2] === 'r2'
 }
+export function usesR2Provider(path:string):boolean {
+  return isR2Path(path)||import.meta.env.VITE_R2_MEDIA_WRITE_ENABLED==='true'
+}
+export async function currentMediaMode(client:SupabaseClient):Promise<'legacy'|'frozen'|'migrating'|'r2'> {
+  if(import.meta.env.VITE_R2_MEDIA_WRITE_ENABLED!=='true')return 'legacy'
+  const {data,error}=await client.rpc('r2_media_mode')
+  if(error||!['legacy','frozen','migrating','r2'].includes(data))throw new Error('無法確認照片儲存狀態')
+  return data
+}
+export async function useR2Write(client:SupabaseClient) {
+  const mode=await currentMediaMode(client)
+  if(mode==='frozen'||mode==='migrating')throw new Error('照片儲存切換中，請稍後再操作')
+  return mode==='r2'
+}
 export async function signSiteMedia(client: SupabaseClient, paths: string[], seconds = 3600) {
   const signed = new Map<string, string>()
   const unique = [...new Set(paths)]
-  const legacy = unique.filter(path => !isR2Path(path))
-  const r2 = unique.filter(isR2Path)
+  if(!unique.length)return signed
+  const mode=await currentMediaMode(client)
+  const routed=(path:string)=>isR2Path(path)||mode==='migrating'||mode==='r2'
+  const legacy = unique.filter(path => !routed(path))
+  const r2 = unique.filter(routed)
   if (legacy.length) {
     const {data} = await client.storage.from('site-photos').createSignedUrls(legacy, seconds)
     for (const row of data ?? []) if (row.path && row.signedUrl) signed.set(row.path,row.signedUrl)
@@ -23,7 +40,8 @@ export async function signSiteMedia(client: SupabaseClient, paths: string[], sec
   return signed
 }
 export async function downloadSiteMedia(client: SupabaseClient,path:string) {
-  if (!isR2Path(path)) return client.storage.from('site-photos').download(path)
+  const mode=await currentMediaMode(client)
+  if (!isR2Path(path)&&mode!=='migrating'&&mode!=='r2') return client.storage.from('site-photos').download(path)
   return client.functions.invoke<Blob>('r2-media-read',{body:{paths:[path],action:'download'}})
 }
 export async function uploadWebMedia(client: SupabaseClient,file:File,purpose:'site_photo'|'receipt',siteId:string|null,photoType:string) {
@@ -36,8 +54,11 @@ export async function uploadWebMedia(client: SupabaseClient,file:File,purpose:'s
 
 export async function removeSiteMedia(client:SupabaseClient,paths:string[],assertConnected?:()=>void) {
   const unique=[...new Set(paths)]
-  const legacy=unique.filter(path=>!isR2Path(path))
-  for(const path of unique.filter(isR2Path)){
+  const mode=await currentMediaMode(client)
+  if(mode==='frozen'||mode==='migrating')throw new Error('照片儲存切換中')
+  const routed=(path:string)=>isR2Path(path)||mode==='r2'
+  const legacy=unique.filter(path=>!routed(path))
+  for(const path of unique.filter(routed)){
     assertConnected?.()
     const {data,error}=await client.functions.invoke('r2-media-delete',{body:{path}})
     if(error||data?.deleted!==true||data.path!==path)throw new Error('R2 附件刪除未確認')
