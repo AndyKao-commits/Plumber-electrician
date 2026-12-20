@@ -210,3 +210,5 @@ jobs:
         run: bash supabase/tests/r2_quota_concurrency.sh
       - name: Verified legacy R2 copy evidence and quota accounting
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_verified_legacy_copies.sql
+      - name: R2 provider catalog, metadata registration and deletion guards
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_provider_catalog.sql
