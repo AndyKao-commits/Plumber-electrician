@@ -17,6 +17,7 @@ import {
   receiptConfirmOverContractWarning,
   sumAcceptedContractForSite,
   monthlyConfirmedFinance,
+  summarizeLedger,
   pendingFinanceFilter,
   type LedgerEntryKind,
 } from '@/domain/fieldFinance'
@@ -31,6 +32,8 @@ import { hasFeature } from '@/domain/featureAccess'
 import { toUserMessage } from '@/lib/errors'
 import { isBossLike } from '@/domain/roleGroups'
 import { selectAccountingSites } from '@/domain/siteStatus'
+import type { SiteProject } from '@/domain/types'
+import { belongsToSiteFinance, resolveSiteFinanceTarget } from '@/domain/siteFinanceScope'
 import {
   downloadCashLedgerExcel,
   downloadCashLedgerPdf,
@@ -45,7 +48,7 @@ function currentMonth(): string {
   return taipeiDateString().slice(0, 7)
 }
 
-export function ExpensesPage() {
+export function ExpensesPage({ siteScope }: { siteScope?: SiteProject }) {
   const { user, isFormalMode: formal } = useUser()
   const canAccess = hasFeature(user, 'expenses')
   const { categories: expenseCategories, isLoading: categoriesLoading, error: categoriesError } = useExpenseCategories(user)
@@ -57,7 +60,16 @@ export function ExpensesPage() {
   } = useTemporaryLocations(user)
   const { sites, isLoading: sitesLoading, error: sitesError } = useSites()
   const openSites = useMemo(() => selectAccountingSites(sites), [sites])
-  const { quotes, isLoading: quotesLoading, listError: quotesError, refreshing: quotesRefreshing } = useQuotes(canAccess ? user?.id : undefined)
+  const scopeId = siteScope?.id
+  const scopeValid = !siteScope || (Boolean(scopeId && siteScope.organizationId) && siteScope.organizationId === user?.organizationId)
+  const scopeWritable = !siteScope || (scopeValid && !sitesLoading && !sitesError &&
+    openSites.some(site => belongsToSiteFinance({ siteId: site.id, organizationId: site.organizationId }, siteScope)))
+  const scopeLabel = siteScope?.name
+  const exportName = siteScope ? `${scopeLabel}_收支簿` : '收支簿'
+  const { quotes: allQuotes, isLoading: quotesLoading, listError: quotesError, refreshing: quotesRefreshing } = useQuotes(canAccess && scopeValid ? user?.id : undefined)
+  const quotes = useMemo(() => siteScope
+    ? (allQuotes ?? []).filter(q => belongsToSiteFinance({ siteId: q.projectId, organizationId: q.organizationId }, siteScope))
+    : allQuotes, [allQuotes, siteScope])
   const {
     expenses, ledgerLoading, ledgerError, ledgerRefreshing, advancesLoading, advancesError, advancesRefreshing, receiptLinksError,
     receipts,
@@ -86,7 +98,7 @@ export function ExpensesPage() {
     settleAdvances,
     isSettlingAdvances,
     settleAdvancesError,
-  } = useFieldFinance(canAccess ? user?.id : undefined)
+  } = useFieldFinance(canAccess && scopeValid ? user?.id : undefined)
 
   const [expenseLocationChoice, setExpenseLocationChoice] = useState('')
   const [expenseNewLocationName, setExpenseNewLocationName] = useState('')
@@ -132,15 +144,16 @@ export function ExpensesPage() {
   const locationLoading = sitesLoading || isLoadingTemporaryLocations
   const quoteSelectionBlocked = quotesLoading || quotesRefreshing || Boolean(quotesError)
   const [entryForm, setEntryForm] = useState<'expense' | 'receipt' | null>(null)
-  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(Boolean(siteScope))
   const [financeView, setFinanceView] = useState<'overview' | 'advances' | 'ledger'>('overview')
-  const [filterMonth, setFilterMonth] = useState(currentMonth)
+  const [filterMonth, setFilterMonth] = useState(() => siteScope ? '' : currentMonth())
   const [filterKind, setFilterKind] = useState<LedgerEntryKind | 'all'>('all')
   /** Default: hide voided (cancelled) rows — they are not registered. */
   const [filterStatus, setFilterStatus] = useState<string>('active')
   const [filterSiteId, setFilterSiteId] = useState<string>('all')
   const [progressSiteId, setProgressSiteId] = useState('')
   useEffect(() => {
+    if (scopeId) return
     if (pendingType !== 'expense' && pendingType !== 'receipt' && pendingType !== 'all') return
     const filter = pendingFinanceFilter(pendingType)
     setFilterMonth(filter.month)
@@ -151,23 +164,28 @@ export function ExpensesPage() {
     setDetailsOpen(true)
     const id = window.setTimeout(() => document.getElementById('ledger-detail')?.scrollIntoView({ block: 'start' }), 60)
     return () => window.clearTimeout(id)
-  }, [pendingType])
+  }, [pendingType, scopeId])
   useEffect(() => {
+    if (scopeId) return
     if (focus !== 'expense' && focus !== 'receipt') return
     setFinanceView('overview')
     setEntryForm(focus)
     const id = window.setTimeout(() => document.getElementById(`report-${focus}`)?.scrollIntoView({ block: 'start' }), 60)
     return () => window.clearTimeout(id)
-  }, [focus])
+  }, [focus, scopeId])
 
-  const receiptSelectedSite = receiptLocationChoice.startsWith('site:')
+  const receiptSelectedSite = scopeId ?? (receiptLocationChoice.startsWith('site:')
     ? receiptLocationChoice.slice(5)
-    : ''
+    : '')
   const receiptIsMisc = !receiptSelectedSite
   const selectedExpenseCategory =
     expenseCategories.find((category) => category.id === expenseCategoryId) ?? null
 
   async function resolveLocationTarget(choice: string, newName: string) {
+    if (siteScope) {
+      if (sitesLoading || sitesError) throw new Error('工地尚未確認，請重新整理')
+      return resolveSiteFinanceTarget(siteScope, sites, user?.organizationId)
+    }
     if (choice.startsWith('site:')) {
       if (sitesLoading || sitesError || !openSites.some(site => site.id === choice.slice(5))) throw new Error('工地尚未確認，請重新選擇')
       return {
@@ -231,9 +249,9 @@ export function ExpensesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to site/quote list
   }, [receiptSelectedSite, receiptIsMisc, siteQuotes.map((q) => q.id).join('|')])
 
-  const visibleExpenses = expenses.filter(e=>e.organizationId===user?.organizationId && (isBoss || e.reportedBy===user?.id))
-  const visibleReceipts = receipts.filter(e=>e.organizationId===user?.organizationId && (isBoss || e.reportedBy===user?.id))
-  const visibleAdvances = advances.filter(a=>a.organizationId===user?.organizationId && (isBoss || a.employeeId===user?.id))
+  const visibleExpenses = expenses.filter(e=>e.organizationId===user?.organizationId && (!siteScope || belongsToSiteFinance(e, siteScope)) && (isBoss || e.reportedBy===user?.id))
+  const visibleReceipts = receipts.filter(e=>e.organizationId===user?.organizationId && (!siteScope || belongsToSiteFinance(e, siteScope)) && (isBoss || e.reportedBy===user?.id))
+  const visibleAdvances = advances.filter(a=>a.organizationId===user?.organizationId && (!siteScope || belongsToSiteFinance(a, siteScope)) && (isBoss || a.employeeId===user?.id))
   const openAdvances = visibleAdvances.filter((a) => a.status === 'open')
   const selectedTotal = sumAdvanceAmounts(visibleAdvances, selectedAdvanceIds)
 
@@ -253,14 +271,14 @@ export function ExpensesPage() {
         month: filterMonth || null,
         kind: filterKind,
         status: filterStatus,
-        siteId: filterSiteId,
+        siteId: scopeId ?? filterSiteId,
       }),
-    [ledgerAll, filterMonth, filterKind, filterStatus, filterSiteId],
+    [ledgerAll, filterMonth, filterKind, filterStatus, filterSiteId, scopeId],
   )
 
   const ledgerSummary = useMemo(
-    () => monthlyConfirmedFinance(ledgerAll, currentMonth()),
-    [ledgerAll],
+    () => siteScope ? summarizeLedger(ledgerAll) : monthlyConfirmedFinance(ledgerAll, currentMonth()),
+    [ledgerAll, siteScope],
   )
   const pendingExpenses = visibleExpenses.filter(e => e.status === 'pending_review')
   const pendingReceipts = visibleReceipts.filter(r => r.status === 'pending_confirm')
@@ -293,23 +311,23 @@ export function ExpensesPage() {
       .sort((a, b) => b.total - a.total)
   }, [visibleExpenses, filterMonth, filterSiteId, expenseCategories])
 
-  const progressSite =
-    progressSiteId && sites.some((s) => s.id === progressSiteId)
+  const progressSite = scopeId ?? (progressSiteId && sites.some((s) => s.id === progressSiteId)
       ? progressSiteId
-      : (openSites[0]?.id ?? sites[0]?.id ?? '')
+      : (openSites[0]?.id ?? sites[0]?.id ?? ''))
+  const progressReceipts = siteScope ? visibleReceipts : receipts
 
   const siteProgress = useMemo(() => {
     if (!progressSite) return null
     return computeSiteReceiptProgress({
       siteId: progressSite,
-      receipts,
+      receipts: progressReceipts,
       contractAmount: sumAcceptedContractForSite(quotes ?? [], progressSite),
     })
-  }, [progressSite, receipts, quotes])
+  }, [progressSite, progressReceipts, quotes])
 
   const siteReceiptRows = useMemo(() => {
     if (!progressSite) return []
-    return receipts
+    return progressReceipts
       .filter((r) => r.siteId === progressSite && r.status !== 'cancelled')
       .sort((a, b) => {
         const sa = a.siteSequenceNo ?? 9999
@@ -317,7 +335,7 @@ export function ExpensesPage() {
         if (sa !== sb) return sa - sb
         return a.receivedOn.localeCompare(b.receivedOn)
       })
-  }, [receipts, progressSite])
+  }, [progressReceipts, progressSite])
 
   const linkByReceipt = new Map(receiptPaymentLinks.map((link) => [link.receiptId, link]))
 
@@ -381,13 +399,13 @@ export function ExpensesPage() {
   }
 
   async function onConfirmReceipt(id: string) {
-    const row = receipts.find((r) => r.id === id)
+    const row = (siteScope ? visibleReceipts : receipts).find((r) => r.id === id)
     if (!row) return
     if (reviewBusy || !isBoss || row.status !== 'pending_confirm' && row.status !== 'returned') return
     if (row.siteId && quoteSelectionBlocked) { await review.run(async()=>{throw new Error('工地報價尚未確認，請重新整理後再確認收款')});return }
     if (row.siteId) {
       const contract = sumAcceptedContractForSite(quotes ?? [], row.siteId)
-      const already = receipts
+      const already = progressReceipts
         .filter((r) => r.siteId === row.siteId && r.status === 'confirmed')
         .reduce((s, r) => s + r.amount, 0)
       const warn = receiptConfirmOverContractWarning({
@@ -402,8 +420,8 @@ export function ExpensesPage() {
 
   async function exportExcel() {
     if (!ledgerReady || reviewBusy || exporting) return
-    await review.run(async()=>{ downloadCashLedgerExcel(ledgerFiltered, `收支簿_${filterMonth || '全部'}`, {
-      title: '收支簿',
+    await review.run(async()=>{ downloadCashLedgerExcel(ledgerFiltered, `${exportName}_${filterMonth || '全部'}`, {
+      title: exportName,
       periodLabel: filterMonth ? `${filterMonth}（篩選結果）` : '全部期間',
     }); return '收支簿已下載' })
   }
@@ -414,9 +432,9 @@ export function ExpensesPage() {
     try {
       await downloadCashLedgerPdf(
         ledgerFiltered,
-        `收支簿_${filterMonth || '全部'}`,
+        `${exportName}_${filterMonth || '全部'}`,
         {
-          title: '收支簿',
+          title: exportName,
           periodLabel: filterMonth ? `${filterMonth}（篩選結果）` : '全部期間',
           generatedAtLabel: formatTaipei(new Date(), 'yyyy/MM/dd HH:mm'),
         },
@@ -428,19 +446,21 @@ export function ExpensesPage() {
 
   if (!canAccess) return <section className="panel stack"><strong>收支與核銷</strong><p role="alert">目前沒有收支功能權限。</p><Link to="/">返回首頁</Link></section>
 
+  if (!scopeValid) return <section className="panel stack"><p role="alert">找不到工地或無權存取帳務。</p></section>
+
   return (
     <div className="stack fade-up workspace-finance-page">
       {entryMessage && <p role="status" className="operation-feedback is-success">{entryMessage}</p>}
       {entryError && <p role="alert" className="operation-feedback is-error">{entryError}</p>}
       {review.message && <p role="status" className="operation-feedback is-success">{review.message}</p>}
       {review.error && <p role="alert" className="operation-feedback is-error">{review.error}</p>}
-      {entryForm || financeView !== 'overview' ? <div className="workspace-page-heading"><button type="button" className="btn btn-ghost workspace-return" disabled={submittingEntry} onClick={() => {setEntryForm(null);setFinanceView('overview')}}>← 返回收支</button></div> : null}
+      {entryForm || financeView !== 'overview' ? <div className="workspace-page-heading"><button type="button" className="btn btn-ghost workspace-return" disabled={submittingEntry} onClick={() => {setEntryForm(null);setFinanceView('overview');if(siteScope){setFilterMonth('');setFilterKind('all');setFilterStatus('active');setDetailsOpen(true)}}}>{siteScope ? '← 返回工地帳務' : '← 返回收支'}</button></div> : null}
       <div className="stack workspace-site-tab-content" hidden={entryForm !== null || financeView !== 'overview'}>
-      <div className="workspace-site-hero stack">
+      {!siteScope && <div className="workspace-site-hero stack">
         <h1>收支與核銷</h1>
-      </div>
+      </div>}
       <section className="panel stack">
-        <div className="row between"><h2 className="workspace-section-title">本月摘要</h2><span className="muted">{currentMonth().replace('-', ' 年 ')} 月</span></div>
+        <div className="row between"><h2 className="workspace-section-title">{siteScope ? '工地累計收支' : '本月摘要'}</h2>{!siteScope && <span className="muted">{currentMonth().replace('-', ' 年 ')} 月</span>}</div>
         <div className="workspace-finance-metrics">
           <div><span><WorkIcon name="income" />收款</span><strong>{ledgerReady ? `NT$ ${ledgerSummary.receiptTotal.toLocaleString()}` : '—'}</strong></div>
           <div><span><WorkIcon name="expense" />支出</span><strong>{ledgerReady ? `NT$ ${ledgerSummary.expenseTotal.toLocaleString()}` : '—'}</strong></div>
@@ -448,16 +468,17 @@ export function ExpensesPage() {
         </div>
         {ledgerError ? <p role="alert" className="operation-feedback is-error">{ledgerError.message}，請重新整理。</p> : ledgerLoading ? <p role="status" className="muted">讀取收支中…</p> : <small className="muted">僅計入已確認收支</small>}
       </section>
+      {siteScope && !scopeWritable && <p role="status" className="muted">{sitesLoading ? '確認工地狀態中…' : sitesError ? '暫時無法確認工地，請重新整理。' : '此工地目前不可登記新帳務。'}</p>}
       <div className="workspace-shortcuts workspace-finance-actions">
-        <button type="button" disabled={submittingEntry} onClick={() => setEntryForm('expense')}><WorkIcon name="expense" />回報支出</button>
-        <button type="button" disabled={submittingEntry} onClick={() => setEntryForm('receipt')}><WorkIcon name="income" />回報收款</button>
+        <button type="button" disabled={submittingEntry || !scopeWritable} onClick={() => setEntryForm('expense')}><WorkIcon name="expense" />回報支出</button>
+        <button type="button" disabled={submittingEntry || !scopeWritable} onClick={() => setEntryForm('receipt')}><WorkIcon name="income" />回報收款</button>
       </div>
       <section className="panel workspace-finance-pending">
         <button type="button" className="workspace-finance-row" onClick={() => showPending('expense')}><WorkIcon name="checklist" /><span>待審核支出</span><strong>{ledgerReady ? `${pendingExpenses.length} 筆` : '—'}</strong><WorkIcon name="chevron" /></button>
         <button type="button" className="workspace-finance-row" onClick={() => showPending('receipt')}><WorkIcon name="wallet" /><span>待確認收款</span><strong>{ledgerReady ? `${pendingReceipts.length} 筆` : '—'}</strong><WorkIcon name="chevron" /></button>
         <button type="button" className="workspace-finance-row" onClick={() => setFinanceView('advances')}><WorkIcon name="document" /><span>{isBoss ? '待核銷代墊' : '我的待核銷代墊'}</span><strong>{advancesReady ? `${openAdvances.length} 筆` : '—'}</strong><WorkIcon name="chevron" /></button>
       </section>
-      <section className="panel stack">
+      {!siteScope && <section className="panel stack">
         <div className="row between"><h2 className="workspace-section-title">最近收支紀錄</h2><button className="btn btn-ghost" type="button" onClick={() => {setFinanceView('ledger'); setDetailsOpen(true)}}>篩選／匯出</button></div>
         {!ledgerReady ? <div className="empty">尚未確認收支資料</div> : ledgerAll.filter(row => row.status !== 'cancelled').length === 0 ? <div className="empty">尚無收支紀錄</div> : ledgerAll.filter(row => row.status !== 'cancelled').slice(0, 5).map(row => (
           <div key={row.id} className="workspace-finance-recent">
@@ -466,7 +487,7 @@ export function ExpensesPage() {
             <strong className={row.kind === 'receipt' ? 'is-receipt' : 'is-expense'}>{row.kind === 'receipt' ? '+' : '−'} NT$ {row.amount.toLocaleString()}</strong>
           </div>
         ))}
-      </section>
+      </section>}
       </div>
       <section id="report-expense" className="panel stack" hidden={entryForm !== 'expense'} style={{ display: entryForm === 'expense' ? undefined : 'none' }}>
         <h2 className="workspace-section-title">回報支出</h2>
@@ -475,7 +496,7 @@ export function ExpensesPage() {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            if (!selectedExpenseCategory || categoriesLoading || categoriesError || entryLock.current) return
+            if (!scopeWritable || !selectedExpenseCategory || categoriesLoading || categoriesError || entryLock.current) return
             const form = e.currentTarget
             setEntryError(''); setEntryMessage('')
             if (!Number.isFinite(Number(amount)) || Number(amount)<=0) {setEntryError('請輸入正確支出金額');return}
@@ -531,16 +552,18 @@ export function ExpensesPage() {
             }).catch((error) => setEntryError(toUserMessage(error, '支出登記失敗'))).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
           }}
         >
-          {(sitesError || temporaryLocationsError) && <p role="alert" className="operation-feedback is-error">{(sitesError || temporaryLocationsError)?.message}；可登記未指定地點，其他地點請確認後再選擇。</p>}
-          <AccountingLocationPicker
-            sites={openSites}
-            temporaryLocations={temporaryLocations}
-            value={expenseLocationChoice}
-            onChange={setExpenseLocationChoice}
-            newLocationName={expenseNewLocationName}
-            onNewLocationNameChange={setExpenseNewLocationName}
-            disabled={isUpsertingTemporaryLocation || submittingEntry || locationLoading}
-          />
+          {siteScope ? <p className="muted">工地：<strong>{scopeLabel}</strong></p> : <>
+            {(sitesError || temporaryLocationsError) && <p role="alert" className="operation-feedback is-error">{(sitesError || temporaryLocationsError)?.message}；可登記未指定地點，其他地點請確認後再選擇。</p>}
+            <AccountingLocationPicker
+              sites={openSites}
+              temporaryLocations={temporaryLocations}
+              value={expenseLocationChoice}
+              onChange={setExpenseLocationChoice}
+              newLocationName={expenseNewLocationName}
+              onNewLocationNameChange={setExpenseNewLocationName}
+              disabled={isUpsertingTemporaryLocation || submittingEntry || locationLoading}
+            />
+          </>}
           <div className="expense-category-section stack">
             <div>
               <strong className="expense-category-title">選擇支出項目</strong>
@@ -622,7 +645,7 @@ export function ExpensesPage() {
           <button
             className="btn btn-steel"
             type="submit"
-            disabled={submittingEntry || categoriesLoading || Boolean(categoriesError) || (isAdvanceExpense ? isCreatingAdvance : isCreatingExpense) || !selectedExpenseCategory}
+            disabled={!scopeWritable || submittingEntry || categoriesLoading || Boolean(categoriesError) || (isAdvanceExpense ? isCreatingAdvance : isCreatingExpense) || !selectedExpenseCategory}
           >
             {isAdvanceExpense
               ? isCreatingAdvance
@@ -645,7 +668,7 @@ export function ExpensesPage() {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            if (entryLock.current || (receiptSelectedSite && quoteSelectionBlocked)) return
+            if (!scopeWritable || entryLock.current || (receiptSelectedSite && quoteSelectionBlocked)) return
             const form = e.currentTarget
             setEntryError('');setEntryMessage('')
             if (!Number.isFinite(Number(receiptAmount)) || Number(receiptAmount)<=0) {setEntryError('請輸入正確收款金額');return}
@@ -676,20 +699,22 @@ export function ExpensesPage() {
               if (signaturePreviewUrl) URL.revokeObjectURL(signaturePreviewUrl)
               setSignaturePreviewUrl(null)
               setReceiptLocationChoice('')
-              setReceiptNewLocationName(''); setQuotationId(''); form.reset();setEntryMessage('收款已送出，等待確認');setEntryForm(null)
+              setReceiptNewLocationName(''); setQuotationId(siteScope ? pickAutoQuoteId(quotes ?? [], siteScope.id) || '' : ''); form.reset();setEntryMessage('收款已送出，等待確認');setEntryForm(null)
             }).catch((error) => setEntryError(toUserMessage(error, '收款登記失敗'))).finally(() => { entryLock.current = false; setSubmittingEntry(false) })
           }}
         >
-          {(sitesError || temporaryLocationsError) && <p role="alert" className="operation-feedback is-error">{(sitesError || temporaryLocationsError)?.message}；可登記未指定地點，其他地點請確認後再選擇。</p>}
-          <AccountingLocationPicker
-            sites={openSites}
-            temporaryLocations={temporaryLocations}
-            value={receiptLocationChoice}
-            onChange={setReceiptLocationChoice}
-            newLocationName={receiptNewLocationName}
-            onNewLocationNameChange={setReceiptNewLocationName}
-            disabled={isUpsertingTemporaryLocation || submittingEntry || locationLoading}
-          />
+          {siteScope ? <p className="muted">工地：<strong>{scopeLabel}</strong></p> : <>
+            {(sitesError || temporaryLocationsError) && <p role="alert" className="operation-feedback is-error">{(sitesError || temporaryLocationsError)?.message}；可登記未指定地點，其他地點請確認後再選擇。</p>}
+            <AccountingLocationPicker
+              sites={openSites}
+              temporaryLocations={temporaryLocations}
+              value={receiptLocationChoice}
+              onChange={setReceiptLocationChoice}
+              newLocationName={receiptNewLocationName}
+              onNewLocationNameChange={setReceiptNewLocationName}
+              disabled={isUpsertingTemporaryLocation || submittingEntry || locationLoading}
+            />
+          </>}
           <div className="grid-2">
             <div className="field">
               <label htmlFor="rc-on">收款日期</label>
@@ -778,7 +803,7 @@ export function ExpensesPage() {
           <button
             className="btn btn-steel"
             type="submit"
-            disabled={submittingEntry || isCreatingReceipt || isUpsertingTemporaryLocation || Boolean(receiptSelectedSite && quoteSelectionBlocked)}
+            disabled={!scopeWritable || submittingEntry || isCreatingReceipt || isUpsertingTemporaryLocation || Boolean(receiptSelectedSite && quoteSelectionBlocked)}
           >
             {submittingEntry || isCreatingReceipt ? '送出中…' : '送出待確認'}
           </button>
@@ -876,14 +901,14 @@ export function ExpensesPage() {
         )}
       </section>
       </div>
-      <div className="stack workspace-site-tab-content" hidden={entryForm !== null || financeView !== 'ledger'}>
+      <div className="stack workspace-site-tab-content" hidden={entryForm !== null || (financeView !== 'ledger' && !(siteScope && financeView === 'overview'))}>
       {ledgerError ? <p role="alert" className="operation-feedback is-error">{ledgerError.message}，請重新整理。</p> : ledgerLoading ? <p role="status" className="empty">載入收支明細中…</p> : <details id="finance-details" className="panel" open={detailsOpen} onToggle={e => setDetailsOpen(e.currentTarget.open)}>
         <summary className="finance-details-toggle">明細與匯出</summary>
         <div className="stack" style={{ marginTop: 16 }}>
       {isBoss && !quoteSelectionBlocked && progressSite ? (
         <section className="panel stack">
           <strong>工地收款進度</strong>
-          <div className="field">
+          {!siteScope && <div className="field">
             <label htmlFor="prog-site">工地</label>
             <select
               id="prog-site"
@@ -896,7 +921,7 @@ export function ExpensesPage() {
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
           {siteProgress ? (
             <div className="grid-2">
               <div className="site-link">
@@ -936,7 +961,7 @@ export function ExpensesPage() {
           <p className="muted" style={{ margin: 0 }}>
             下一次確認將為第 {siteProgress?.nextSequence ?? 1} 次（以工地連續編號）
           </p>
-          {siteReceiptRows.length === 0 ? (
+          {!siteScope && (siteReceiptRows.length === 0 ? (
             <div className="empty">此工地尚無收款</div>
           ) : (
             siteReceiptRows.map((r) => (
@@ -958,7 +983,7 @@ export function ExpensesPage() {
                 {isBoss && r.quotationId ? <Link to={`/quotes/${r.quotationId}`}>查看報價帳務</Link> : null}
               </div>
             ))
-          )}
+          ))}
         </section>
       ) : null}
 
@@ -1005,7 +1030,7 @@ export function ExpensesPage() {
               <option value="all">全部（含作廢）</option>
             </select>
           </div>
-          <div className="field">
+          {!siteScope && <div className="field">
             <label htmlFor="led-site">工地</label>
             <select
               id="led-site"
@@ -1020,7 +1045,7 @@ export function ExpensesPage() {
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button
@@ -1264,7 +1289,7 @@ export function ExpensesPage() {
       <section className="panel stack">
         <strong>支出分類統計</strong>
         <p className="muted" style={{ margin: 0 }}>
-          只計已確認支出，依目前月份與工地篩選彙總。
+          {siteScope ? '只計此工地已確認支出，依目前月份彙總。' : '只計已確認支出，依目前月份與工地篩選彙總。'}
         </p>
         {categorySummary.length === 0 ? (
           <div className="empty">目前篩選沒有已確認支出</div>

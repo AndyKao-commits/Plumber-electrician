@@ -4,13 +4,7 @@ import { hasFeature } from '@/domain/featureAccess'
 import { isBossLike } from '@/domain/roleGroups'
 import { SITE_STATUS_LABELS } from '@/domain/siteStatus'
 import type { DefectSeverity } from '@/domain/types'
-import {
-  EXPENSE_STATUS_LABELS,
-  RECEIPT_STATUS_LABELS,
-  computeSiteReceiptProgress,
-  sumAcceptedContractForSite,
-} from '@/domain/fieldFinance'
-import { useFieldFinance } from '@/hooks/useFieldFinance'
+import { ExpensesPage } from '@/pages/ExpensesPage'
 import { useAttendance } from '@/hooks/useAttendance'
 import { useDailyLogs } from '@/hooks/useDailyLogs'
 import { useDefects } from '@/hooks/useDefects'
@@ -64,7 +58,6 @@ export function SiteDetailPage() {
     isMergingTemporaryLocation,
     mergeTemporaryLocationError,
   } = useTemporaryLocations(user)
-  const { expenses, receipts } = useFieldFinance(user?.id)
   const canDeleteSite = hasFeature(user, 'site_delete')
   const canViewQuotes = hasFeature(user, 'quotes')
   const queryClient = useQueryClient()
@@ -117,7 +110,7 @@ export function SiteDetailPage() {
       const all = formal
         ? await supabaseRepos.listQuotations()
         : localDb.getQuotations()
-      return all.filter((q) => q.projectId === siteId)
+      return all.filter((q) => q.projectId === siteId && q.organizationId === user?.organizationId)
     },
   })
 
@@ -128,38 +121,6 @@ export function SiteDetailPage() {
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [photos, siteId],
   )
-  const relatedExpenses = useMemo(
-    () => expenses.filter((e) => e.siteId === siteId),
-    [expenses, siteId],
-  )
-  const relatedReceipts = useMemo(
-    () => receipts.filter((r) => r.siteId === siteId),
-    [receipts, siteId],
-  )
-  const expensePending = relatedExpenses
-    .filter((e) => e.status === 'pending_review')
-    .reduce((s, e) => s + Number(e.amount || 0), 0)
-  const expenseConfirmed = relatedExpenses
-    .filter((e) => e.status === 'confirmed')
-    .reduce((s, e) => s + Number(e.amount || 0), 0)
-  const receiptPending = relatedReceipts
-    .filter((r) => r.status === 'pending_confirm')
-    .reduce((s, r) => s + Number(r.amount || 0), 0)
-  const receiptConfirmed = relatedReceipts
-    .filter((r) => r.status === 'confirmed')
-    .reduce((s, r) => s + Number(r.amount || 0), 0)
-  const siteReceiptProgress = useMemo(() => {
-    if (!siteId) return null
-    return computeSiteReceiptProgress({
-      siteId,
-      receipts: relatedReceipts,
-      contractAmount: sumAcceptedContractForSite(
-        quotesQuery.data ?? [],
-        siteId,
-      ),
-    })
-  }, [siteId, relatedReceipts, quotesQuery.data])
-
   useEffect(() => {
     if (!site) return
     if (!reportFrom) {
@@ -282,10 +243,10 @@ export function SiteDetailPage() {
     { id: 'overview', label: '概覽', icon: 'home' },
     { id: 'records', label: '施工', icon: 'document' },
     { id: 'photos', label: '照片', icon: 'camera' },
-    { id: 'finance', label: '帳務', icon: 'wallet' },
+    ...(hasFeature(user, 'expenses') ? [{ id: 'finance' as const, label: '帳務', icon: 'wallet' as const }] : []),
     ...(canManage ? [{ id: 'manage' as const, label: '管理', icon: 'settings' as const }] : []),
   ]
-  const activeTab = tab === 'manage' && !canManage ? 'overview' : tab
+  const activeTab = (tab === 'manage' && !canManage) || (tab === 'finance' && !hasFeature(user, 'expenses')) ? 'overview' : tab
 
   return (
     <div className="stack fade-up workspace-site-detail">
@@ -365,9 +326,9 @@ export function SiteDetailPage() {
           <Link to={`/photos?siteId=${site.id}`}>
             <WorkIcon name="camera" />施工照片
           </Link>
-          <Link to={`/expenses`}>
+          {hasFeature(user, 'expenses') && <button type="button" className="site-finance-shortcut" onClick={() => setTab('finance')}>
             <WorkIcon name="wallet" />支出／收款
-          </Link>
+          </button>}
           {canViewQuotes ? (
             <Link to={`/quotes?siteId=${encodeURIComponent(site.id)}`}>
               <WorkIcon name="document" />報價
@@ -847,56 +808,7 @@ export function SiteDetailPage() {
       </section>
       </div>
       <div className="stack workspace-site-tab-content" id="site-tab-finance" hidden={activeTab !== 'finance'}>
-      <section className="panel stack">
-        <div className="row between">
-          <strong>相關支出／收款</strong>
-          <Link className="btn btn-ghost" to="/expenses">
-            到收支管理
-          </Link>
-        </div>
-        <div className="workspace-site-money-grid">
-          <div><small>已確認支出</small><strong>NT$ {expenseConfirmed.toLocaleString()}</strong><span>待審 NT$ {expensePending.toLocaleString()}</span></div>
-          <div><small>已確認收款</small><strong>NT$ {receiptConfirmed.toLocaleString()}</strong><span>待確認 NT$ {receiptPending.toLocaleString()}</span></div>
-        </div>
-        {siteReceiptProgress ? (
-          <p style={{ margin: 0, fontSize: '0.88rem' }}>
-            工地累計已收 NT$
-            {siteReceiptProgress.confirmedTotal.toLocaleString()}
-            {siteReceiptProgress.contractAmount > 0
-              ? ` · 合約 NT$${siteReceiptProgress.contractAmount.toLocaleString()} · 尚欠 NT$${(siteReceiptProgress.remaining ?? 0).toLocaleString()}（${siteReceiptProgress.progressPct ?? 0}%）${siteReceiptProgress.overReceived ? ' · 超收' : ''}`
-              : ' · 尚無已接受報價（僅顯示累計）'}
-          </p>
-        ) : null}
-        {relatedExpenses.length === 0 && relatedReceipts.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>尚無標記此工地的收支</p>
-        ) : (
-          <>
-            {relatedExpenses.slice(0, 8).map((e) => (
-              <div key={e.id} className="site-link">
-                <strong style={{ margin: 0 }}>{e.item}</strong>
-                <p className="muted" style={{ margin: 0 }}>
-                  支出 · NT${Number(e.amount).toLocaleString()} ·{' '}
-                  {EXPENSE_STATUS_LABELS[e.status]}
-                </p>
-              </div>
-            ))}
-            {relatedReceipts.slice(0, 8).map((r) => (
-              <div key={r.id} className="site-link">
-                <strong style={{ margin: 0 }}>
-                  {r.siteSequenceNo != null
-                    ? `第 ${r.siteSequenceNo} 次 · `
-                    : ''}
-                  {r.sourceNote || '收款'}
-                </strong>
-                <p className="muted" style={{ margin: 0 }}>
-                  收款 · NT${Number(r.amount).toLocaleString()} ·{' '}
-                  {r.receivedOn || ''} · {RECEIPT_STATUS_LABELS[r.status]}
-                </p>
-              </div>
-            ))}
-          </>
-        )}
-      </section>
+      {activeTab === 'finance' && <ExpensesPage key={`${user?.id}:${site.organizationId}:${site.id}`} siteScope={site} />}
       {canViewQuotes && (quotesQuery.data ?? []).length > 0 ? (
         <section className="panel stack">
           <div className="row between">
