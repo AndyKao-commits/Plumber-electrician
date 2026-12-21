@@ -157,13 +157,51 @@ BEGIN
   'public.current_user_org_id()','public.current_user_role()','public.current_user_is_boss_like()',
   'public.current_user_feature_enabled(text)','workspace_private.is_platform_operator()',
   'public.clock_in_with_address_atomic(double precision,double precision,text,text)',
-  'public.clock_out_with_address_atomic(double precision,double precision,text,text)'
+  'public.clock_out_with_address_atomic(double precision,double precision,text,text)',
+  'public.audit_authenticated_field_finance()','public.audit_authenticated_salary_write()','public.audit_own_todo_completion()',
+  'public.create_assigned_todo_atomic(uuid,text,text,text)','public.create_notices_for_roles(text[],text,text,text,text,boolean,boolean)',
+  'public.assign_attendance_site_atomic(uuid)','public.approve_attendance_correction_atomic(uuid)',
+  'public.protect_attendance_correction_review()','public.review_cash_receipt_atomic(uuid,text,text)',
+  'public.cancel_employee_advance_atomic(uuid,text)','public.settle_employee_advances_atomic(uuid[],text)',
+  'public.upsert_employee_pay_setting_atomic(uuid,text,numeric,date,text)',
+  'public.confirm_salary_statement(uuid,integer,integer)','public.release_salary_statement(uuid)',
+  'public.correct_salary_entry_atomic(uuid,numeric,text,text,boolean,text,timestamptz)'
  ] LOOP
   SELECT pg_get_functiondef(signature::regprocedure) INTO definition;
   IF position('auth.uid()' IN definition)=0 THEN RAISE EXCEPTION 'candidate dependency changed: %',signature; END IF;
   EXECUTE replace(definition,'auth.uid()','workspace_private.candidate_current_profile()');
  END LOOP;
 END $$;
--- Location visibility is scoped to the business actor, not the canonical ID.
-ALTER POLICY location_checkins_select_own_or_boss ON public.location_checkins USING
- (organization_id=public.current_user_org_id() AND (user_id=workspace_private.candidate_current_profile() OR public.current_user_role() IN ('boss','owner','admin')));
+-- Explicitly reviewed business-profile policies. Preserve original role,
+-- permissive/restrictive status, operations and every other predicate.
+-- Do not replace auth.uid() in account identity/LINE/platform policies here.
+DO $policies$
+DECLARE p record; old_using text; old_check text; stmt text;
+BEGIN
+ FOR p IN SELECT * FROM (VALUES
+ ('attendance','attendance_update_own'),('attendance','attendance_write_own'),
+ ('attendance_corrections','attendance_corrections_insert_own'),
+ ('attendance_corrections','attendance_corrections_pending_insert_guard'),
+ ('attendance_corrections','attendance_corrections_select_own_or_approver'),
+ ('attendance_corrections','attendance_corrections_update_approver'),
+ ('attendance_corrections','v11_correction_rejection_only'),
+ ('location_checkins','location_checkins_select_own_or_boss'),('location_checkins','location_checkins_insert_own'),
+ ('audit_logs','v11_audit_actor_insert'),
+ ('cash_receipt_reports','cash_receipt_reports_insert_own'),('cash_receipt_reports','cash_receipt_reports_read_own_or_manager'),
+ ('employee_advances','employee_advances_insert_own'),('employee_advances','employee_advances_select_own_or_boss'),
+ ('expense_reports','expense_reports_insert_own'),('expense_reports','expense_reports_read_own_or_manager'),
+ ('employee_pay_settings','pay_settings_select_own_or_boss'),
+ ('salary_entries','salary_entries_select_own_or_boss'),('salary_entry_corrections','salary_corrections_select_own_or_boss'),
+ ('salary_payments','salary_payments_select_own_or_boss'),('salary_statements','salary_statements_read'),
+ ('notices','notices_own')
+ ) AS targets(rel,pol) LOOP
+  SELECT pg_get_expr(polqual,polrelid),pg_get_expr(polwithcheck,polrelid) INTO STRICT old_using,old_check
+  FROM pg_policy WHERE polrelid=format('public.%I',p.rel)::regclass AND polname=p.pol;
+  IF position('auth.uid()' IN coalesce(old_using,'')||coalesce(old_check,''))=0
+  THEN RAISE EXCEPTION 'candidate policy dependency changed: %/%',p.rel,p.pol; END IF;
+  stmt:=format('ALTER POLICY %I ON public.%I',p.pol,p.rel);
+  IF old_using IS NOT NULL THEN stmt:=stmt||' USING ('||replace(old_using,'auth.uid()','workspace_private.candidate_current_profile()')||')'; END IF;
+  IF old_check IS NOT NULL THEN stmt:=stmt||' WITH CHECK ('||replace(old_check,'auth.uid()','workspace_private.candidate_current_profile()')||')'; END IF;
+  EXECUTE stmt;
+ END LOOP;
+END $policies$;

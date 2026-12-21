@@ -61,6 +61,7 @@
 - 新增候選 Edge session 發行協調程式與 5 組測試（本機相容測試通過），不接入 production index。DB 綁定同時確認並鎖定 source/fresh session，同一 session 不得重新綁定；新增過期 source、舊 session 重用與 metadata 偽造拒絕測試。
 - 上一筆 #608、#730、#570、#71 全部通過；本輪新增候選 service-only 目標 preflight 及 Auth SDK 轉接層，使用 SDK + 模擬 HTTP 驗證（本機 4 組通過），阻擋錯誤 link/JWT、MFA 或未授權團隊、綁定失敗時 local revoke。未接入 production index 或建立真正 Auth session。
 - #609、#731、#571、#72 全部通過。查核官方 SDK 說明後，移除有新增 Auth user 副作用風險的 magiclink 發行方案，候選改用既有帳號密碼重新驗證並查核 MFA factors；新版 SDK 模擬 HTTP 測試本機 4 組通過。新增 disposable local Supabase Auth CI job，試驗真正 Auth 發行、refresh、local revoke、錯密碼與 email 變更競爭；LINE #572 原 webhook 子 job 通過、真實 Auth job 容器啟動後登入失敗；修正隔離 CLI 設定以關閉全域 signup 而保留 email provider，新增真實註冊拒絕測試，待重跑。
+- #611、#733、#573、#74 全部通過，真實 Auth 測試含三個子測試皆成功。擴大候選 DB 明確 allowlist 15 個業務函式與 21 條新增 RLS policy，驗證同一 Auth 的 A 老闆/B 師傅在收支、代墊、薪資、待辦、出勤更正、稽核的隔離及 B 老闆審核操作；保留歷史 Migration 與正式環境，待 CI。
 - 尚須逐項移轉現有授權與 Edge Function，驗證完整 Auth/RPC 端到端、MFA/初始改密及 UI 切換體驗，完成 LINE、R2 及手機驗收後才可結案。
 
 ### 對外開放阻礙（不得提前標記完成）

@@ -16,6 +16,8 @@
 - 本輪替代候選以既有帳號的密碼重新驗證取得新 session，先確認原 Auth source、目標會員資格、帳號及 MFA factors（MFA 檢查失敗即拒絕）；新 session 仍須核對相同 account/session 綁定才可交付。密碼只存在單一服務請求記憶體，不保存或記錄；不得使用空密碼、恢復連結或自動建立帳號。切換需要重新輸入密碼是候選方案的 UX 取捨，尚未核准接入 UI。
 - 新增 GitHub Actions disposable local Auth job（CLI 2.75.0、SDK 2.49.1；無 project link、正式 secret 或正式資料），驗證真實密碼登入/發行、同 account 不同 session、refresh 保留 session ID、local revoke 不影響原 session、錯密碼與 email 變更競爭不新增帳號。這輪 Auth API 真實測試的 resolve/bind 為測試回呼；Database Check 另驗證真實候選 RPC/RLS，不等於完整端到端整合。須等待 CI 實際結果。
 - LINE #572 的真實 Auth 容器啟動成功，但第一次既有帳號登入測試失敗；CLI 的 email provider toggle 可能同時停用登入，修正隔離設定為全域 enable_signup=false 而 email provider 保持啟用，並新增真實陌生人註冊拒絕測試。尚未修改專案根目錄 config.toml 或正式 Auth 設定；正式設定需另行唯讀核查。
+- LINE #573 真實 Auth job 全數通過（1 組、3 個子測試）；確認公開註冊拒絕但既有帳號可登入、同一 Auth sub 持有不同 session_id、refresh 保留 session_id、local revoke 不影響另一 session、錯密碼及 email 變更競爭不新增帳號。Build #733、Database #611、Phone #74 及原 webhook job 均通過。真實 Auth job 尚以測試回呼代表 resolve/bind，非完整 DB/API 整合。
+- 本輪擴大 rollback-only SQL 候選：額外 15 個業務 RPC/trigger 及 21 條業務 RLS policy（含原先 GPS policy 合計 22 條）。限定明確名單、保留原角色/權限/操作，替換業務 profile 參照，未修改 Auth account / LINE / 平台身分查詢或正式 Migration。新增收支/代墊、薪資、待辦、出勤修正、稽核的跨團隊同一人矩陣；A 老闆與 B 師傅同一 Auth ID，B 老闆另有帳號。候選 CI 結果待驗。
 - 真實 Auth 發行仍有發布閘門：MFA 操作競爭、較高 AAL、初始改密、帳號刪除競爭、Auth session 限制、資料庫綁定和跨頁籤交付仍須驗證。候選 adapter 不接入 production index。
 - 裸 PG17 CI 映像不包含 auth.sessions；Database #606 因缺表失敗。補上僅在空白 CI 容器建立的五欄 Auth catalog fixture 後，Database #607 的候選步驟已通過。這是 DB 授權驗證，不是真實 GoTrue/Auth API 驗證。
 
