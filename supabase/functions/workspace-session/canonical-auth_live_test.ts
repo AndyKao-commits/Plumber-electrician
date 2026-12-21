@@ -90,3 +90,77 @@ Deno.test('real local Auth: same account, independent sessions, refresh, revoke 
   check(!error,'synthetic account cleanup')
  }
 })
+
+// RFC 6238 six-digit SHA-1 TOTP, using only the synthetic enrollment secret
+// in memory. No QR images, secrets, OTPs, or token bodies in assertions/logs.
+async function totp(secret:string):Promise<string>{
+ const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+ const bytes:number[]=[]
+ let buffer=0,bits=0
+ for(const c of secret.toUpperCase().replace(/=+$/,'')){
+  const n=alphabet.indexOf(c);check(n>=0,'invalid synthetic TOTP encoding')
+  buffer=(buffer<<5)|n;bits+=5
+  if(bits>=8){bits-=8;bytes.push((buffer>>bits)&255)}
+ }
+ const counter=new Uint8Array(8)
+ new DataView(counter.buffer).setBigUint64(0,BigInt(Math.floor(Date.now()/30000)))
+ const key=await crypto.subtle.importKey('raw',Uint8Array.from(bytes),{name:'HMAC',hash:'SHA-1'},false,['sign'])
+ const digest=new Uint8Array(await crypto.subtle.sign('HMAC',key,counter))
+ const offset=digest[digest.length-1]&15
+ return String((new DataView(digest.buffer).getUint32(offset)&0x7fffffff)%1000000).padStart(6,'0')
+}
+
+Deno.test('real local Auth: verified TOTP and AAL2 are not downgraded by candidate switching',async()=>{
+ const email='candidate-mfa-'+crypto.randomUUID()+'@example.invalid'
+ const {data:created,error:createError}=await admin.auth.admin.createUser({email,password,email_confirm:true})
+ check(!createError&&created.user,'create synthetic MFA account')
+ const account=created.user.id
+ try{
+  const initial=client()
+  const {data:signed,error:signError}=await initial.auth.signInWithPassword({email,password})
+  check(!signError&&signed.session,'synthetic MFA sign-in')
+  const old=signed.session
+  const adapter=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password})
+  check((await adapter.verify(old.access_token))?.accountId===account,'eligible before TOTP enrollment')
+  // Enroll while the source and the admin factor preflight were still AAL1.
+  // Interpose ONLY in the disposable Auth request, before password reauth.
+  let enrolled=false,aal2Token=''
+  const racing=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password,fetch:async(input,init)=>{
+   const req=new Request(input,init)
+   check(new URL(req.url).origin===url,'local MFA URL only')
+   if(new URL(req.url).pathname==='/auth/v1/token'&&!enrolled){
+    const {data:f,error:enrollError}=await initial.auth.mfa.enroll({factorType:'totp',friendlyName:'CI TOTP'})
+    check(!enrollError&&f?.totp?.secret,'synthetic TOTP enrollment')
+    // Avoid calculating a code in the final second of its validity window.
+    const remaining=30000-Date.now()%30000
+    if(remaining<1500)await new Promise(r=>setTimeout(r,remaining+100))
+    const {data:verified,error:verifyError}=await initial.auth.mfa.challengeAndVerify({factorId:f.id,code:await totp(f.totp.secret)})
+    check(!verifyError&&verified?.access_token,'synthetic TOTP verification')
+    aal2Token=verified.access_token
+    enrolled=true
+   }
+   return fetch(req)
+  }})
+  let bindCalls=0
+  const result=await issue(old.access_token,org,{
+   ...racing,
+   async resolve(){return {profileId:profile,organizationId:org}},
+   async bind(){bindCalls++;return profile},
+  })
+  check(enrolled&&aal2Token&&result===null&&bindCalls===0,'MFA enrollment race delivered or bound a candidate session')
+  const {data:factors,error:factorError}=await admin.auth.admin.mfa.listFactors({userId:account})
+  check(!factorError&&factors?.factors.some(f=>f.status==='verified'),'real verified factor exists')
+  const {data:level,error:levelError}=await initial.auth.mfa.getAuthenticatorAssuranceLevel()
+  check(!levelError&&level?.currentLevel==='aal2','real Auth reports AAL2')
+  check(await adapter.verify(aal2Token)===null,'AAL2 source accepted by unsupported candidate')
+  check(await adapter.verify(old.access_token)===null,'old AAL1 token bypassed verified MFA')
+  let rejected=false
+  try{await adapter.issueFresh(account)}catch{rejected=true}
+  check(rejected,'verified MFA bypassed admin factor gate')
+  const {data:users,error:listError}=await admin.auth.admin.listUsers()
+  check(!listError&&users.users.length===1&&users.users[0].id===account,'MFA race added unexpected account')
+ }finally{
+  const {error}=await admin.auth.admin.deleteUser(account)
+  check(!error,'synthetic MFA account cleanup')
+ }
+})

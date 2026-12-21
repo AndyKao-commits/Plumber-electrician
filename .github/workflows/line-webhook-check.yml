@@ -70,6 +70,11 @@ jobs:
           import tomllib
           auth = tomllib.loads(s)["auth"]
           assert auth["enable_signup"] is False and auth["email"]["enable_signup"] is True
+          # Exercise real TOTP without changing any hosted Auth settings.
+          s, n = re.subn(r"(?m)(^\[auth\.mfa\.totp\]\s*\n)([^[]*)", lambda m: m[1] + re.sub(r"(?m)^(enroll_enabled|verify_enabled)[ \t]*=[ \t]*(?:true|false)[ \t]*$", r"\1 = true", m[2]), s, count=1)
+          assert n == 1
+          totp = tomllib.loads(s)["auth"]["mfa"]["totp"]
+          assert totp["enroll_enabled"] is True and totp["verify_enabled"] is True
           s, n = re.subn(r"(?m)^major_version\s*=\s*\d+\s*$", "major_version = 17", s, count=1)
           assert n == 1
           p.write_text(s)
