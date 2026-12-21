@@ -206,6 +206,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/platform_tenant_boundary_matrix.sql
       - name: Secure cross-team actor and invitation isolation
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/secure_workspace_switch.sql
+      - name: Canonical identity and immutable team session candidate (rollback only)
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/canonical_workspace_session_candidate.sql
       - name: R2 quota ledger authorization and object lifecycle
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_team_quota_ledger.sql
       - name: Concurrent R2 quota reservations

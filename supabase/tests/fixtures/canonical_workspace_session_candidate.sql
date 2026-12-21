@@ -1,0 +1,130 @@
+-- Candidate only: loaded by a rollback-only CI test. Not a production migration.
+-- Auth sub = person; profile ID = immutable team-specific payroll/business actor.
+-- A new Auth session is designated BEFORE its credentials leave the trusted
+-- server. Existing sessions must never be re-designated. No client header or
+-- editable JWT metadata drives authorization.
+CREATE TABLE workspace_private.candidate_session_scopes (
+  session_id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  organization_id uuid NOT NULL,
+  profile_id uuid NOT NULL
+);
+ALTER TABLE workspace_private.candidate_session_scopes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.candidate_session_scopes FROM PUBLIC,anon,authenticated,service_role;
+
+-- Only the trusted switch service may bind a fresh session. The verified
+-- session must belong to the same canonical account; membership is checked
+-- again on every request. A scope row is deliberately retained as a tombstone
+-- if the session or membership is revoked, preventing silent fallback to A.
+CREATE FUNCTION public.candidate_bind_workspace_session(p_account uuid,p_session uuid,p_org uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_profile uuid;
+BEGIN
+ IF p_account IS NULL OR p_session IS NULL OR p_org IS NULL
+ OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now()))
+ OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
+ OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN
+  RAISE EXCEPTION 'invalid canonical session' USING ERRCODE='42501';
+ END IF;
+ SELECT p.id INTO v_profile
+ FROM public.organization_memberships m
+ LEFT JOIN workspace_private.account_actors a ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+ JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id) AND p.organization_id=m.organization_id
+ WHERE m.user_id=p_account AND m.organization_id=p_org AND p.account_status='active' AND NOT p.must_change_password;
+ IF v_profile IS NULL THEN RAISE EXCEPTION 'invalid membership' USING ERRCODE='42501'; END IF;
+ INSERT INTO workspace_private.candidate_session_scopes(session_id,account_id,organization_id,profile_id)
+ VALUES(p_session,p_account,p_org,v_profile);
+ RETURN v_profile;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_bind_workspace_session(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_bind_workspace_session(uuid,uuid,uuid) TO service_role;
+
+CREATE FUNCTION workspace_private.candidate_profile_for(p_account uuid,p_session uuid)
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_scope workspace_private.candidate_session_scopes%ROWTYPE; v_profile uuid;
+BEGIN
+ IF p_account IS NULL OR p_session IS NULL
+ OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now()))
+ OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
+ OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN RETURN NULL; END IF;
+ SELECT * INTO v_scope FROM workspace_private.candidate_session_scopes WHERE session_id=p_session;
+ IF FOUND THEN
+  IF v_scope.account_id IS DISTINCT FROM p_account THEN RETURN NULL; END IF;
+  SELECT p.id INTO v_profile
+  FROM public.organization_memberships m
+  LEFT JOIN workspace_private.account_actors a ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+  JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id) AND p.organization_id=m.organization_id
+  WHERE m.user_id=p_account AND m.organization_id=v_scope.organization_id
+   AND p.id=v_scope.profile_id AND p.account_status='active' AND NOT p.must_change_password;
+  RETURN v_profile;
+ END IF;
+ -- Normal password login defaults to original team, never for a revoked scope.
+ SELECT p.id INTO v_profile FROM public.profiles p
+ JOIN public.organization_memberships m ON m.user_id=p.id AND m.organization_id=p.organization_id
+ WHERE p.id=p_account AND p.account_status='active' AND NOT p.must_change_password;
+ RETURN v_profile;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_profile_for(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION workspace_private.candidate_current_profile()
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_sid text:=auth.jwt()->>'session_id';
+BEGIN
+ IF v_sid IS NULL OR v_sid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN NULL; END IF;
+ RETURN workspace_private.candidate_profile_for(auth.uid(),v_sid::uuid);
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_current_profile() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION workspace_private.candidate_current_profile() TO authenticated;
+
+-- Provisioning now creates only a team profile, never an Auth user. All
+-- invitation/slot changes are atomic and the canonical account is locked.
+CREATE FUNCTION public.candidate_provision_workspace(p_account uuid,p_session uuid,p_invite uuid,p_name text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_root public.profiles%ROWTYPE; v_invite workspace_private.invites%ROWTYPE;
+ v_profile uuid:=gen_random_uuid(); v_org uuid; v_role text; v_rel text;
+BEGIN
+ SELECT * INTO v_root FROM public.profiles WHERE id=p_account FOR UPDATE;
+ IF NOT FOUND OR workspace_private.candidate_profile_for(p_account,p_session) IS NULL
+ OR (p_invite IS NULL)=(p_name IS NULL) THEN RAISE EXCEPTION 'invalid source or action' USING ERRCODE='42501'; END IF;
+ IF p_invite IS NOT NULL THEN
+  SELECT * INTO v_invite FROM workspace_private.invites WHERE code=p_invite FOR UPDATE;
+  IF NOT FOUND OR v_invite.consumed_at IS NOT NULL OR v_invite.expires_at<=now()
+   OR NOT EXISTS(SELECT 1 FROM public.profiles p WHERE p.id=v_invite.invited_by AND p.organization_id=v_invite.organization_id AND p.role::text IN ('boss','owner') AND p.account_status='active' AND NOT p.must_change_password)
+   THEN RAISE EXCEPTION 'invalid invite' USING ERRCODE='42501'; END IF;
+  v_org:=v_invite.organization_id; v_role:=v_invite.role; v_rel:='member';
+ ELSE
+  IF char_length(trim(p_name)) NOT BETWEEN 2 AND 50 THEN RAISE EXCEPTION 'invalid team name' USING ERRCODE='22023'; END IF;
+  v_role:='owner'; v_rel:='owner';
+ END IF;
+ IF EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=p_account AND (relationship=v_rel OR organization_id=v_org)) THEN RAISE EXCEPTION 'team limit' USING ERRCODE='23505'; END IF;
+ IF v_rel='owner' THEN INSERT INTO public.organizations(name) VALUES(trim(p_name)) RETURNING id INTO v_org; END IF;
+ INSERT INTO public.organization_memberships(user_id,organization_id,relationship,role) VALUES(p_account,v_org,v_rel,v_role);
+ INSERT INTO workspace_private.account_actors(account_id,organization_id,actor_id) VALUES(p_account,v_org,v_profile);
+ INSERT INTO public.profiles(id,organization_id,name,role,access_template,account_status,must_change_password,finance_authorized)
+ VALUES(v_profile,v_org,v_root.name,CASE WHEN v_rel='owner' THEN 'boss'::public.user_role ELSE 'employee'::public.user_role END,v_role,'active',false,false);
+ IF p_invite IS NOT NULL THEN UPDATE workspace_private.invites SET consumed_at=now() WHERE code=p_invite; END IF;
+ INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,result)
+ VALUES(v_org,v_profile,v_root.name,CASE WHEN v_invite.code IS NULL THEN 'workspace.create' ELSE 'workspace.join' END,'profile',v_profile,'ok');
+ RETURN jsonb_build_object('profile_id',v_profile,'organization_id',v_org);
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_provision_workspace(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_provision_workspace(uuid,uuid,uuid,text) TO service_role;
+
+-- Narrow integration spike over existing functions only. This allowlist is
+-- explicitly NOT a general catalog rewrite or migration generator.
+DO $$
+DECLARE signature text; definition text;
+BEGIN
+ FOREACH signature IN ARRAY ARRAY[
+  'public.current_user_org_id()','public.current_user_role()','public.current_user_is_boss_like()',
+  'public.current_user_feature_enabled(text)','workspace_private.is_platform_operator()',
+  'public.clock_in_with_address_atomic(double precision,double precision,text,text)',
+  'public.clock_out_with_address_atomic(double precision,double precision,text,text)'
+ ] LOOP
+  SELECT pg_get_functiondef(signature::regprocedure) INTO definition;
+  IF position('auth.uid()' IN definition)=0 THEN RAISE EXCEPTION 'candidate dependency changed: %',signature; END IF;
+  EXECUTE replace(definition,'auth.uid()','workspace_private.candidate_current_profile()');
+ END LOOP;
+END $$;
+-- Location visibility is scoped to the business actor, not the canonical ID.
+ALTER POLICY location_checkins_select_own_or_boss ON public.location_checkins USING
+ (organization_id=public.current_user_org_id() AND (user_id=workspace_private.candidate_current_profile() OR public.current_user_role() IN ('boss','owner','admin')));

@@ -1,0 +1,175 @@
+# 一人一個 Auth 身分：第五階段候選架構
+
+2026-12-21 正式資料庫唯讀目錄：107 個應用函式與 38 條 public/storage policy 直接引用 auth.uid()；account_actors 0 筆。以下目錄是逐項實際遷移的工作清單，不代表每個引用均應替換。
+
+## 候選流程與目前實作範圍
+
+- Auth user ID 是人的登入身分；每個團隊仍保有獨立且不可跨團隊搬移的業務 profile ID。生日、薪資、出勤、工地、個別授權與歷史外鍵不能任意合併。
+- 使用 Supabase 已驗證 JWT 的 session_id，由伺服器核對 auth.sessions.user_id，並在一個尚未交付客戶端的新 session 上一次性寫入私有 scope。既有 session 不重新綁定。新的 token 先經受信任服務建立、驗證與綁定，再交付瀏覽器；不可先交付 token 再變更範圍。
+- 每次業務查詢仍檢查有效 session、canonical account、成員資格與 profile 停權/改密狀態。不以 user_metadata、瀏覽器 header 或 UI 選擇當作權限。撤權或無效 session 不退回其他團隊。
+- 目前新增的 SQL 僅為 CI 候選實作（supabase/tests/fixtures），在交易內建立後回滾，不是 Migration，不會隨網站發布啟用。候選實作含單一 Auth 的團隊開通、邀請消耗、一次性 session 綁定和即時角色判斷，對實際工地 RLS、打卡 RPC、GPS 讀取政策進行有限整合測試。
+- 候選拒絕尚未更改初始密碼的業務請求。正式整合需保留原始登入/改密路徑；不可讓既有員工鎖死。停權原團隊但第二團隊仍有效時，須由可信 switch service 選取有效 membership。
+- session scope 不設會級聯抹除的 FK；保留已綁定 session 的記錄防止退回原團隊。正式版需定義過期清除、復原及 session 不可再利用的證據。
+- 正式版的 service 綁定只允許綁定由服務本次新取得且尚未交付的 session。候選 SQL 驗證 session 同屬本人與不可重綁，但尚未實作這段 Auth/Edge 的發行流程；不可直接發布。
+
+## 接續整合順序（全部驗收前不得啟用）
+
+1. 逐一分類以下 107 個函式與 38 條 policy：Auth 真正身分與業務 profile 必須分開；尤其帳號停權、改密、帳號刪除、平台權限、個人背景、service role 觸發器及審計不可盲目批次替換。
+2. 分批保留原函式簽章並測試 RPC、RLS、觸發器與稽核；完整財務/薪資/請款、R2、通知、Storage、Realtime 如有使用均須驗證。須保留歷史 Migration。
+3. 網站 auth repository、所有 Edge Functions、帳號新增刪除、LINE 綁定與推播訂閱改採可信業務 profile。特別是 R2 upload、admin-delete-member、admin-create-member、LINE sync/unbind 及 web-push-events 不可仍用 canonical ID 當團隊 profile。
+4. LINE 同一 line_user_id 對 canonical account；雙團隊時在操作前明確選團隊，停權後拒絕該團隊，舊草稿不得移轉。單團隊原行為不變。
+5. 真實 Supabase Auth 簽發新 session、刷新、登出、撤銷、不同頁籤並行與手機驗收；候選 SQL 模擬 JWT context 並非實際 Auth API 驗證。
+6. 產生正式新 Migration、部署順序及回退方案前，重新唯讀查原始 actor 數量、所有 CI 通過，再經授權發布。現在不直接改正式庫或 Auth 帳號。
+
+## 正式資料庫直接引用清單（唯讀快照）
+
+### 函式（107）
+
+- `private.billing_delete_scope(p_kind text, p_id uuid)`
+- `private.check_construction_photo_delete(p_ids uuid[])`
+- `private.field_finance_delete_scope(p_kind text, p_id uuid)`
+- `private.field_finance_media_plan(p_expense_ids uuid[], p_receipt_ids uuid[], p_advance_ids uuid[])`
+- `private.purge_site_field_only_atomic(p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb)`
+- `private.quote_delete_scope(p_id uuid)`
+- `private.receipt_payment_void_active(p_receipt uuid, p_payment uuid)`
+- `private.site_finance_purge_allowed(p_relation text, p_id uuid, p_org uuid)`
+- `private.site_purge_active(p_site uuid)`
+- `private.site_purge_media_plan(p_site_id uuid)`
+- `private.site_purge_path_allowed(p_path text)`
+- `private.temporary_location_media_plan(p_temp_id uuid)`
+- `public.admin_purge_unlinked_profile(p_target_id uuid, p_confirm_name text)`
+- `public.approve_attendance_correction_atomic(p_correction_id uuid)`
+- `public.assign_attendance_site_atomic(p_site_id uuid)`
+- `public.audit_authenticated_field_finance()`
+- `public.audit_authenticated_salary_write()`
+- `public.audit_own_todo_completion()`
+- `public.audit_spend_setting_write()`
+- `public.authorize_quotation_version_soft_delete()`
+- `public.auto_close_my_expired_attendance()`
+- `public.boss_set_member_access(p_target_user_id uuid, p_role_group_name text, p_access_template text, p_finance_authorized boolean, p_role_group_id uuid, p_features jsonb, p_permission_overrides jsonb)`
+- `public.cancel_employee_advance_atomic(p_id uuid, p_note text)`
+- `public.clock_in_with_address_atomic(p_latitude double precision, p_longitude double precision, p_label text, p_address text)`
+- `public.clock_out_with_address_atomic(p_latitude double precision, p_longitude double precision, p_label text, p_address text)`
+- `public.confirm_construction_photo_delete(p_ids uuid[])`
+- `public.confirm_salary_statement(p_employee uuid, p_year integer, p_month integer)`
+- `public.confirm_site_purge_cleanup(p_site_id uuid)`
+- `public.construction_photo_remove_allowed(p_path text)`
+- `public.correct_salary_entry_atomic(p_id uuid, p_amount numeric, p_title text, p_note text, p_note_provided boolean, p_reason text, p_expected_updated_at timestamp with time zone)`
+- `public.create_assigned_todo_atomic(p_assignee uuid, p_title text, p_detail text, p_href text)`
+- `public.create_line_bind_code()`
+- `public.create_notices_for_roles(p_roles text[], p_kind text, p_title text, p_detail text, p_href text, p_as_todo boolean, p_exclude_self boolean)`
+- `public.current_user_feature_enabled(p_feature text)`
+- `public.current_user_is_boss_like()`
+- `public.current_user_org_id()`
+- `public.current_user_role()`
+- `public.delete_attendance_confirmed(p_id uuid, p_preview jsonb)`
+- `public.delete_attendance_correction_confirmed(p_id uuid, p_preview jsonb)`
+- `public.delete_billing_confirmed(p_kind text, p_id uuid, p_preview jsonb)`
+- `public.delete_construction_report_confirmed(p_report_id uuid, p_preview jsonb)`
+- `public.delete_construction_report_with_photo_confirmed(p_report_id uuid, p_preview jsonb)`
+- `public.delete_empty_site_confirmed(p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb)`
+- `public.delete_field_finance_confirmed(p_kind text, p_id uuid, p_preview jsonb)`
+- `public.delete_location_checkin_confirmed(p_location_id uuid, p_preview jsonb)`
+- `public.delete_quote_confirmed(p_id uuid, p_preview jsonb)`
+- `public.delete_quote_version_confirmed(p_id uuid, p_preview jsonb)`
+- `public.delete_salary_confirmed(p_kind text, p_id uuid, p_preview jsonb)`
+- `public.delete_site_atomic(p_site_id uuid)`
+- `public.delete_site_permanently(p_site_id uuid, p_confirm_name text, p_expected_inventory jsonb)`
+- `public.delete_temporary_location_confirmed(p_id uuid, p_preview jsonb)`
+- `public.dismiss_org_announcement(p_id uuid)`
+- `public.dispatch_notice_phone_push()`
+- `public.expense_reports_sync_category()`
+- `public.get_attendance_correction_delete_preview(p_id uuid)`
+- `public.get_attendance_delete_preview(p_id uuid)`
+- `public.get_construction_report_delete_preview(p_report_id uuid)`
+- `public.get_empty_site_delete_preview(p_site_id uuid)`
+- `public.get_location_checkin_delete_preview(p_location_id uuid)`
+- `public.get_quote_version_delete_preview(p_id uuid)`
+- `public.get_salary_delete_preview(p_kind text, p_id uuid)`
+- `public.get_site_history_counts(p_site uuid)`
+- `public.get_site_purge_cleanup(p_site_id uuid)`
+- `public.get_site_purge_inventory(p_site_id uuid)`
+- `public.get_temporary_location_delete_preview(p_id uuid)`
+- `public.guard_audit_profile_update()`
+- `public.guard_org_spend_settings_insert()`
+- `public.guard_org_spend_settings_write()`
+- `public.guard_photo_identity()`
+- `public.guard_site_details_edit()`
+- `public.link_receipt_payment(p_receipt uuid, p_payment uuid, p_method text)`
+- `public.link_report_photo_atomic()`
+- `public.list_approver_ids(p_exclude_self boolean)`
+- `public.list_deleted_daily_wage_dates(p_employee uuid, p_year integer, p_month integer)`
+- `public.list_pending_site_purge_cleanups()`
+- `public.manage_billing_record(p_quote uuid, p_id uuid, p_action text, p_title text, p_amount numeric)`
+- `public.manage_temporary_location(p_temporary_location_id uuid, p_name text, p_is_active boolean)`
+- `public.mark_password_changed()`
+- `public.merge_temporary_location_into_site(p_temporary_location_id uuid, p_site_id uuid)`
+- `public.nlp_append_rule_version()`
+- `public.nlp_record_rule_version()`
+- `public.photo_path_allowed(p_path text, p_write boolean)`
+- `public.photo_site_allowed(p_site uuid)`
+- `public.prepare_construction_photo_delete(p_ids uuid[])`
+- `public.protect_attendance_correction_review()`
+- `public.protect_issued_billing_document()`
+- `public.protect_quotation_privileged_transition()`
+- `public.publish_org_announcement(p_title text, p_body text, p_id uuid)`
+- `public.release_salary_statement(p_id uuid)`
+- `public.rename_current_organization(p_name text)`
+- `public.review_cash_receipt_atomic(p_id uuid, p_decision text, p_note text)`
+- `public.set_site_members_atomic(p_site_id uuid, p_user_ids uuid[])`
+- `public.settle_employee_advances_atomic(p_ids uuid[], p_note text)`
+- `public.site_purge_cleanup_allowed(p_path text)`
+- `public.swap_expense_category_order_atomic(p_first uuid, p_second uuid, p_first_order integer, p_second_order integer)`
+- `public.upsert_employee_pay_setting_atomic(p_user_id uuid, p_pay_type text, p_base_amount numeric, p_effective_from date, p_note text)`
+- `public.upsert_temporary_location(p_name text)`
+- `public.void_linked_receipt_payment(p_receipt uuid, p_reason text)`
+- `public.withdraw_org_announcement(p_id uuid)`
+- `r2_private.purge_cleanup_allowed(p_path text)`
+- `workspace_private.create_invite(p_role text)`
+- `workspace_private.current_account()`
+- `workspace_private.current_team_storage_usage()`
+- `workspace_private.is_platform_operator()`
+- `workspace_private.list_my_workspaces()`
+- `workspace_private.r2_prepare_web_delete(p_path text)`
+- `workspace_private.r2_read_locator(p_path text)`
+
+### RLS policy（38）
+
+- `public.attendance / attendance_update_own / UPDATE`
+- `public.attendance / attendance_write_own / INSERT`
+- `public.attendance_corrections / attendance_corrections_insert_own / INSERT`
+- `public.attendance_corrections / attendance_corrections_pending_insert_guard / INSERT`
+- `public.attendance_corrections / attendance_corrections_select_own_or_approver / SELECT`
+- `public.attendance_corrections / attendance_corrections_update_approver / UPDATE`
+- `public.attendance_corrections / v11_correction_rejection_only / UPDATE`
+- `public.audit_logs / v11_audit_actor_insert / INSERT`
+- `public.cash_receipt_reports / cash_receipt_reports_insert_own / INSERT`
+- `public.cash_receipt_reports / cash_receipt_reports_read_own_or_manager / SELECT`
+- `public.construction_reports / construction_reports_insert_own / INSERT`
+- `public.customer_credit_notes / customer_credit_notes_manager_all / ALL`
+- `public.customer_refunds / customer_refunds_manager_all / ALL`
+- `public.employee_advances / employee_advances_insert_own / INSERT`
+- `public.employee_advances / employee_advances_select_own_or_boss / SELECT`
+- `public.employee_pay_settings / pay_settings_select_own_or_boss / SELECT`
+- `public.expense_reports / expense_reports_insert_own / INSERT`
+- `public.expense_reports / expense_reports_read_own_or_manager / SELECT`
+- `public.line_bind_codes / line_bind_codes_select_own / SELECT`
+- `public.line_flow_drafts / line_flow_drafts_select_own / SELECT`
+- `public.location_checkins / location_checkins_insert_own / INSERT`
+- `public.location_checkins / location_checkins_select_own_or_boss / SELECT`
+- `public.nlp_training_cases / nlp_training_manager_insert / INSERT`
+- `public.nlp_training_cases / nlp_training_manager_update / UPDATE`
+- `public.notices / notices_own / ALL`
+- `public.org_announcement_dismissals / announcement_dismissal_read / SELECT`
+- `public.organization_memberships / organization_memberships_read_own / SELECT`
+- `public.photo_uploads / photo_uploads_insert_guard / INSERT`
+- `public.photo_uploads / photo_uploads_insert_own / INSERT`
+- `public.profiles / profiles_update_own / UPDATE`
+- `public.quotation_versions / quotation_versions_manager_insert / INSERT`
+- `public.salary_entries / salary_entries_select_own_or_boss / SELECT`
+- `public.salary_entry_corrections / salary_corrections_select_own_or_boss / SELECT`
+- `public.salary_payments / salary_payments_select_own_or_boss / SELECT`
+- `public.salary_statements / salary_statements_read / SELECT`
+- `public.site_defects / site_defects_insert_own / INSERT`
+- `public.web_push_subscriptions / web_push_own / ALL`
+- `storage.objects / site_photos_insert_own / INSERT`

@@ -53,6 +53,12 @@
 - 新增 CI 專用含正向資料控制的雙團隊矩陣：兩位老闆、兩位管理員、兩位師傅、停權及無團隊帳號，驗證 11 類資料的跨團隊讀取、老闆本團隊正向讀取與跨團隊工地修改阻擋；交易完成後 rollback。
 - 增加網站錯誤 actor、錯誤團隊、前一工作階段登出傳輸失敗、通知清理失敗測試；R2 混合團隊批次與 LINE 草稿歸屬拒絕測試。測試不是正式手機登入或 R2 網路實驗。
 
+### 第五階段續作：單一 Auth 候選機制
+- PR #161 的 Build #727、Database #605、LINE #567、Phone #68 全部通過。
+- 正式庫唯讀確認直接引用 auth.uid() 的 107 個應用函式與 38 條 RLS policy，並建立逐項引用清單及切換設計 [canonical-workspace-identity.md](canonical-workspace-identity.md)。
+- 在隔離 CI 新增候選 SQL：開通團隊只新增業務 profile、同一 Auth account 各 session 固定團隊、角色/停權/撤權即時查核，並利用既有工地 RLS 和出勤 RPC 進行回滾式驗證。尚非正式 Migration，不更動網站或 LINE 的現行登入方式。
+- 尚須 CI 驗證候選機制，逐項移轉現有授權與 Edge Function，完成真實 Auth、LINE、R2 及手機驗收後才可結案。
+
 ### 對外開放阻礙（不得提前標記完成）
 
 1. `workspace-session` 目前為加入團隊建立獨立的內部 Auth actor；正式 `workspace_private.account_actors` 目前 0 筆，因此尚無觀察到的內部 actor 資料需移轉。此方案只有一組人類登入憑證，並非一人一個 Auth 身分。須改成 canonical Auth ID + 伺服器驗證的團隊成員與工作階段範圍，逐一處理 RLS/RPC、UI、通知及 R2；不能只讓客戶端任意選擇 organization_id。

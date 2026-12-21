@@ -1,0 +1,102 @@
+-- CI-only proof. No production data, migration or runtime feature change.
+BEGIN;
+\ir fixtures/canonical_workspace_session_candidate.sql
+INSERT INTO public.organizations(id,name) VALUES
+ ('ac720000-0000-4000-8000-000000000001','CI canonical A'),
+ ('ac720000-0000-4000-8000-000000000002','CI canonical B'),
+ ('ac720000-0000-4000-8000-000000000003','CI canonical C');
+INSERT INTO auth.users(id,email) VALUES
+ ('bc720000-0000-4000-8000-000000000001','ci-canonical-a@example.invalid'),
+ ('bc720000-0000-4000-8000-000000000002','ci-canonical-b@example.invalid');
+INSERT INTO public.profiles(id,organization_id,name,role,access_template,account_status) VALUES
+ ('bc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000001','CI person A','boss','owner','active'),
+ ('bc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000002','CI owner B','boss','owner','active');
+INSERT INTO workspace_private.platform_operators(actor_id) VALUES ('bc720000-0000-4000-8000-000000000001');
+INSERT INTO public.sites(id,organization_id,name) VALUES
+ ('cc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000001','CI A site'),
+ ('cc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000002','CI B site'),
+ ('cc720000-0000-4000-8000-000000000003','ac720000-0000-4000-8000-000000000003','CI C site');
+INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES
+ ('dc720000-0000-4000-8000-000000000001','bc720000-0000-4000-8000-000000000001',now(),now()),
+ ('dc720000-0000-4000-8000-000000000002','bc720000-0000-4000-8000-000000000001',now(),now()),
+ ('dc720000-0000-4000-8000-000000000003','bc720000-0000-4000-8000-000000000002',now(),now());
+-- Use the candidate provisioning RPC rather than seeding a second profile.
+INSERT INTO workspace_private.invites(code,organization_id,invited_by,role) VALUES
+ ('ec720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000002','bc720000-0000-4000-8000-000000000002','member');
+SET LOCAL ROLE service_role;
+SELECT set_config('ci.canonical_b_profile',public.candidate_provision_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ec720000-0000-4000-8000-000000000001',NULL)->>'profile_id',true);
+DO $$ BEGIN
+ BEGIN PERFORM public.candidate_provision_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ec720000-0000-4000-8000-000000000001',NULL); RAISE EXCEPTION 'invite reused'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_provision_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001',NULL,'Second own team'); RAISE EXCEPTION 'second owned team'; EXCEPTION WHEN unique_violation THEN NULL; END;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM auth.users WHERE id=current_setting('ci.canonical_b_profile')::uuid)
+ OR (SELECT count(*) FROM public.organization_memberships WHERE user_id='bc720000-0000-4000-8000-000000000001')<>2 THEN RAISE EXCEPTION 'not one canonical account'; END IF;
+ IF has_function_privilege('authenticated','public.candidate_bind_workspace_session(uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_bind_workspace_session(uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.candidate_provision_workspace(uuid,uuid,uuid,text)','EXECUTE')
+ OR has_table_privilege('authenticated','workspace_private.candidate_session_scopes','SELECT')
+ OR has_table_privilege('service_role','workspace_private.candidate_session_scopes','UPDATE') THEN RAISE EXCEPTION 'scope authority exposed'; END IF;
+END $$;
+SET LOCAL ROLE service_role;
+DO $$ BEGIN
+ IF public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000002')
+ IS DISTINCT FROM current_setting('ci.canonical_b_profile')::uuid THEN RAISE EXCEPTION 'wrong B profile'; END IF;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000001'); RAISE EXCEPTION 'session rebound'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000003','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'foreign session accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000003'); RAISE EXCEPTION 'unrelated team accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000001'::uuid
+ OR NOT public.current_user_is_boss_like() OR NOT public.workspace_platform_operator()
+ OR (SELECT count(*) FROM public.sites)<>1 THEN RAISE EXCEPTION 'A session not isolated'; END IF;
+END $$;
+SELECT set_config('ci.canonical_shift_a',(public.clock_in_with_address_atomic(25.03,121.51,'CI A','CI address A')).id::text,true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002","role":"authenticated","user_metadata":{"organization_id":"ac720000-0000-4000-8000-000000000001","role":"owner"}}',true);
+DO $$ BEGIN
+ IF auth.uid() IS DISTINCT FROM 'bc720000-0000-4000-8000-000000000001'::uuid
+ OR workspace_private.candidate_current_profile() IS DISTINCT FROM current_setting('ci.canonical_b_profile')::uuid
+ OR public.current_user_org_id() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000002'::uuid
+ OR public.current_user_role() IS DISTINCT FROM 'member' OR public.current_user_is_boss_like() OR public.workspace_platform_operator()
+ OR (SELECT count(*) FROM public.sites)<>1 OR EXISTS(SELECT 1 FROM public.sites WHERE organization_id<>'ac720000-0000-4000-8000-000000000002') THEN RAISE EXCEPTION 'B session leaked A authority'; END IF;
+ IF EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.canonical_shift_a')::uuid) THEN RAISE EXCEPTION 'A shift leaked'; END IF;
+END $$;
+SELECT set_config('ci.canonical_shift_b',(public.clock_in_with_address_atomic(25.04,121.52,'CI B','CI address B')).id::text,true);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.canonical_shift_b')::uuid AND user_id=current_setting('ci.canonical_b_profile')::uuid)
+ OR NOT EXISTS(SELECT 1 FROM public.location_checkins WHERE attendance_id=current_setting('ci.canonical_shift_b')::uuid AND user_id=current_setting('ci.canonical_b_profile')::uuid) THEN RAISE EXCEPTION 'B business actor incorrect'; END IF;
+END $$;
+-- A second tab with the same auth.uid() retains its original scope.
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.canonical_shift_a')::uuid)
+ OR EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.canonical_shift_b')::uuid) THEN RAISE EXCEPTION 'A tab re-scoped'; END IF;
+END $$;
+-- Foreign/malformed/absent sessions must not fall back to the original team.
+DO $$ DECLARE sid text; BEGIN
+ FOREACH sid IN ARRAY ARRAY['dc720000-0000-4000-8000-000000000003','invalid','dc720000-0000-4000-8000-000000000099',''] LOOP
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',auth.uid(),'session_id',sid)::text,true);
+  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'invalid session fell back'; END IF;
+ END LOOP;
+END $$;
+RESET ROLE;
+UPDATE public.profiles SET account_status='disabled' WHERE id=current_setting('ci.canonical_b_profile')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) OR public.current_user_is_boss_like() THEN RAISE EXCEPTION 'disabled membership fell back'; END IF;
+END $$;
+RESET ROLE;
+UPDATE public.profiles SET account_status='active' WHERE id=current_setting('ci.canonical_b_profile')::uuid;
+DELETE FROM auth.sessions WHERE id='dc720000-0000-4000-8000-000000000002';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'revoked auth session still authorized'; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
