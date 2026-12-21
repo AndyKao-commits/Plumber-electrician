@@ -1,0 +1,122 @@
+// Actual local GoTrue + PostgREST + verified application schema and candidate.
+// No mock resolve/bind, no fabricated JWT, no hosted project, no secrets logged.
+import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import {createCanonicalAuthAdapter} from './canonical-adapter.ts'
+import {issueCanonicalWorkspaceSession as issue} from './canonical-issuer.ts'
+
+function check(value:unknown,label:string):asserts value {if(!value)throw Error(label)}
+const url=Deno.env.get('AUTH_CI_URL')??'', anonKey=Deno.env.get('AUTH_CI_ANON')??'', serviceKey=Deno.env.get('AUTH_CI_SERVICE')??''
+check(Deno.env.get('GITHUB_ACTIONS')==='true'&&url==='http://127.0.0.1:54321'&&anonKey&&serviceKey,'disposable local stack only')
+const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}
+const admin=createClient(url,serviceKey,options)
+const client=()=>createClient(url,anonKey,options)
+const scoped=(token:string)=>createClient(url,anonKey,{...options,global:{headers:{Authorization:'Bearer '+token}}})
+const password='Ci-only-'+crypto.randomUUID()+'!'
+const A=crypto.randomUUID(),B=crypto.randomUUID(),C=crypto.randomUUID()
+const siteA=crypto.randomUUID(),siteB=crypto.randomUUID(),siteC=crypto.randomUUID()
+
+async function account(org:string,name:string){
+ const email='canonical-'+crypto.randomUUID()+'@example.invalid'
+ const {data,error}=await admin.auth.admin.createUser({email,password,email_confirm:true})
+ check(!error&&data.user,'synthetic Auth creation')
+ const id=data.user.id
+ const result=await admin.from('profiles').insert({id,organization_id:org,name,role:'boss',access_template:'owner',account_status:'active',must_change_password:false})
+ check(!result.error,'synthetic profile insert: '+(result.error?.code??''))
+ const c=client()
+ const signed=await c.auth.signInWithPassword({email,password})
+ check(!signed.error&&signed.data.session,'real password sign-in')
+ return {id,c,session:signed.data.session}
+}
+
+async function assertScope(token:string,org:string|null,role:string|null,site:string|null){
+ const c=scoped(token)
+ const r=await c.rpc('current_user_org_id'), rr=await c.rpc('current_user_role')
+ check(!r.error&&r.data===org,'RPC active organization: '+(r.error?.code??'unexpected value'))
+ check(!rr.error&&rr.data===role,'RPC role: '+(rr.error?.code??'unexpected value'))
+ const rows=await c.from('sites').select('id,organization_id')
+ check(!rows.error&&Array.isArray(rows.data),'read site RLS')
+ check(site?rows.data.length===1&&rows.data[0].id===site&&rows.data[0].organization_id===org:rows.data.length===0,'site scope leak or missing row')
+ return c
+}
+
+Deno.test('real Auth session binding, business RLS, member revocation and independent refresh',async()=>{
+ // A retry is solely the disposable PostgREST schema cache readiness check.
+ let ready=false
+ for(let i=0;i<30;i++){
+  const r=await admin.from('organizations').select('id').limit(1)
+  if(!r.error){ready=true;break}
+  await new Promise(r=>setTimeout(r,500))
+ }
+ check(ready,'PostgREST candidate schema not visible')
+ const seeded=await admin.from('organizations').insert([{id:A,name:'CI A'},{id:B,name:'CI B'},{id:C,name:'CI C'}])
+ check(!seeded.error,'organizations seed')
+ const alice=await account(A,'CI A owner')
+ const bob=await account(B,'CI B owner')
+ const sites=await admin.from('sites').insert([{id:siteA,organization_id:A,name:'CI A site'},{id:siteB,organization_id:B,name:'CI B site'},{id:siteC,organization_id:C,name:'CI C site'}])
+ check(!sites.error,'site seed')
+ const adapter=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password})
+ const original=await adapter.verify(alice.session.access_token)
+ check(original?.accountId===alice.id,'source token identity')
+ const a=await assertScope(alice.session.access_token,A,'boss',siteA)
+ const b=await assertScope(bob.session.access_token,B,'boss',siteB)
+ const invitation=await b.rpc('workspace_create_invite',{p_role:'member'})
+ check(!invitation.error&&typeof invitation.data?.code==='string','real B owner invite')
+ const provision=await admin.rpc('candidate_provision_workspace',{p_account:alice.id,p_session:original.sessionId,p_invite:invitation.data.code,p_name:null})
+ check(!provision.error&&provision.data?.organization_id===B&&typeof provision.data.profile_id==='string','real candidate provision: '+(provision.error?.code??''))
+ const bProfile=provision.data.profile_id
+ check(bProfile!==alice.id,'team profile distinct from Auth identity')
+ const again=await admin.rpc('candidate_provision_workspace',{p_account:alice.id,p_session:original.sessionId,p_invite:invitation.data.code,p_name:null})
+ check(again.error,'consumed invitation reused')
+ const users=await admin.auth.admin.listUsers()
+ check(!users.error&&users.data.users.length===2&&!users.data.users.some(u=>u.id===bProfile),'unexpected extra Auth user')
+ const unauthorized=await issue(alice.session.access_token,C,adapter)
+ check(unauthorized===null,'unrelated workspace accepted')
+ const wrong=await issue(alice.session.access_token,B,createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password+'wrong'}))
+ check(wrong===null,'wrong password accepted by real pipeline')
+ const switched=await issue(alice.session.access_token,B,adapter)
+ check(switched&&switched.profileId===bProfile&&switched.organizationId===B,'real Auth/DB switch failed')
+ const fresh=await adapter.verify(switched.accessToken)
+ check(fresh?.accountId===alice.id&&fresh.sessionId!==original.sessionId,'not independent session')
+ const [worker]=await Promise.all([assertScope(switched.accessToken,B,'member',siteB),assertScope(alice.session.access_token,A,'boss',siteA)])
+ const forbiddenBind=await worker.rpc('candidate_bind_workspace_session',{p_account:alice.id,p_source_session:original.sessionId,p_session:fresh.sessionId,p_org:A})
+ check(forbiddenBind.error,'client could rebind session')
+ const reused=await admin.rpc('candidate_bind_workspace_session',{p_account:alice.id,p_source_session:original.sessionId,p_session:fresh.sessionId,p_org:A})
+ check(reused.error,'service attempted rebind of immutable scope succeeded')
+ const foreign=await worker.from('sites').update({name:'must not change'}).eq('id',siteA).select('id')
+ check(!foreign.error&&foreign.data.length===0,'cross-team write succeeded')
+ const expense={organization_id:B,site_id:siteB,item:'CI material',amount:100,status:'pending_review',reported_by:bProfile,reported_by_name:'CI A owner'}
+ const spoof=await worker.from('expense_reports').insert({...expense,reported_by:alice.id})
+ check(spoof.error,'root actor spoof accepted')
+ const inserted=await worker.from('expense_reports').insert(expense).select('id').single()
+ check(!inserted.error&&inserted.data?.id,'secondary team expense failed: '+(inserted.error?.code??''))
+ const expenseId=inserted.data.id
+ const audit=await b.from('audit_logs').select('actor_id,organization_id').eq('action','expense.create').eq('target_id',expenseId).single()
+ check(!audit.error&&audit.data.actor_id===bProfile&&audit.data.organization_id===B,'audit attributed to wrong actor')
+ const hidden=await a.from('expense_reports').select('id').eq('id',expenseId)
+ check(!hidden.error&&hidden.data.length===0,'A owner accessed B expense')
+ const refreshed=await client().auth.refreshSession({refresh_token:switched.refreshToken})
+ check(!refreshed.error&&refreshed.data.session,'refresh of B session failed')
+ const updated=refreshed.data.session
+ const verified=await adapter.verify(updated.access_token)
+ check(verified?.sessionId===fresh.sessionId,'refresh changed scope key')
+ await assertScope(updated.access_token,B,'member',siteB)
+ // Owner disables only the second team profile. Existing signed JWT must lose
+ // business access without disabling the independent original-team session.
+ const disabled=await b.from('profiles').update({account_status:'disabled'}).eq('id',bProfile).select('id')
+ check(!disabled.error&&disabled.data.length===1,'B owner disable failed')
+ await assertScope(updated.access_token,null,null,null)
+ await assertScope(alice.session.access_token,A,'boss',siteA)
+ const reactivated=await b.from('profiles').update({account_status:'active'}).eq('id',bProfile).select('id')
+ check(!reactivated.error&&reactivated.data.length===1,'B owner reactivate failed')
+ await assertScope(updated.access_token,B,'member',siteB)
+ await adapter.revokeFresh(updated.access_token)
+ const revoked=await client().auth.refreshSession({refresh_token:updated.refresh_token})
+ check(revoked.error,'revoked refresh token accepted')
+ // PostgREST still verifies JWT signatures until expiration; the DB candidate
+ // must independently reject a revoked auth.sessions key.
+ await assertScope(updated.access_token,null,null,null)
+ const keep=await alice.c.auth.refreshSession({refresh_token:alice.session.refresh_token})
+ check(!keep.error&&keep.data.session,'original scope refresh failed after B revoke')
+ await assertScope(keep.data.session.access_token,A,'boss',siteA)
+ // No production cleanup operation: workflow always destroys the entire stack.
+})

@@ -70,6 +70,8 @@ jobs:
           import tomllib
           auth = tomllib.loads(s)["auth"]
           assert auth["enable_signup"] is False and auth["email"]["enable_signup"] is True
+          s, n = re.subn(r"(?m)^major_version\s*=\s*\d+\s*$", "major_version = 17", s, count=1)
+          assert n == 1
           p.write_text(s)
           PYCONFIG
           supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/canonical-auth-start.log" 2>&1
@@ -85,6 +87,22 @@ jobs:
           export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
           cd "$GITHUB_WORKSPACE"
           deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE --allow-net=esm.sh,127.0.0.1:54321 supabase/functions/workspace-session/canonical-auth_live_test.ts
+      - name: Install verified application schema and candidate in the disposable real Auth stack
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          export AUTH_CI_URL="$API_URL"
+          bash supabase/tests/initialize-canonical-auth-integration.sh
+      - name: Real Auth plus PostgREST and application RLS
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
+          deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE --allow-net=esm.sh,127.0.0.1:54321 supabase/functions/workspace-session/canonical-auth-db_live_test.ts
       - name: Remove disposable stack
         if: always()
         run: |
