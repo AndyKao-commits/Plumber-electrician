@@ -59,8 +59,19 @@ jobs:
           mkdir -p "$dir"
           cd "$dir"
           supabase init
-          # Explicitly close signup in the generated local config.
-          sed -i -E 's/^(enable_signup[[:space:]]*=[[:space:]]*)true/\1false/' supabase/config.toml
+          # Disable global registration, not the email/password provider.
+          python3 - <<'PYCONFIG'
+          from pathlib import Path
+          import re
+          p = Path("supabase/config.toml")
+          s = p.read_text()
+          s, n = re.subn(r"(?m)^enable_signup\s*=\s*true\s*$", "enable_signup = false", s, count=1)
+          assert n == 1
+          import tomllib
+          auth = tomllib.loads(s)["auth"]
+          assert auth["enable_signup"] is False and auth["email"]["enable_signup"] is True
+          p.write_text(s)
+          PYCONFIG
           supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/canonical-auth-start.log" 2>&1
       - name: Exercise real Auth session issuance and race behavior
         run: |

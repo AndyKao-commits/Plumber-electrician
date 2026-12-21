@@ -25,7 +25,7 @@ Deno.test('real local Auth: same account, independent sessions, refresh, revoke 
  const account=created.user.id
  const initial=client()
  const {data:signed,error:signError}=await initial.auth.signInWithPassword({email,password})
- check(!signError&&signed.session,'password login')
+ check(!signError&&signed.session,'synthetic sign-in failed: '+(signError?.code??signError?.status??'no session'))
  const old=signed.session
  const adapter=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password})
  const source=await adapter.verify(old.access_token)
@@ -33,6 +33,12 @@ Deno.test('real local Auth: same account, independent sessions, refresh, revoke 
  const {data:usersBefore,error:beforeError}=await admin.auth.admin.listUsers()
  check(!beforeError&&usersBefore.users.length===1,'fresh stack contains only synthetic account')
  try {
+  await t.step('public signup disabled while existing accounts can sign in',async()=>{
+   const {error}=await client().auth.signUp({email:'uninvited-'+crypto.randomUUID()+'@example.invalid',password})
+   check(error,'public signup unexpectedly accepted')
+   const {data,error:listError}=await admin.auth.admin.listUsers()
+   check(!listError&&data.users.length===1&&data.users[0].id===account,'registration created an unexpected account')
+  })
   await t.step('real issuance via password; same Auth subject, different session; bind before delivery',async()=>{
    const bound:string[]=[]
    const result=await issue(old.access_token,org,{
