@@ -18,7 +18,8 @@
 - LINE #572 的真實 Auth 容器啟動成功，但第一次既有帳號登入測試失敗；CLI 的 email provider toggle 可能同時停用登入，修正隔離設定為全域 enable_signup=false 而 email provider 保持啟用，並新增真實陌生人註冊拒絕測試。尚未修改專案根目錄 config.toml 或正式 Auth 設定；正式設定需另行唯讀核查。
 - LINE #573 真實 Auth job 全數通過（1 組、3 個子測試）；確認公開註冊拒絕但既有帳號可登入、同一 Auth sub 持有不同 session_id、refresh 保留 session_id、local revoke 不影響另一 session、錯密碼及 email 變更競爭不新增帳號。Build #733、Database #611、Phone #74 及原 webhook job 均通過。真實 Auth job 尚以測試回呼代表 resolve/bind，非完整 DB/API 整合。
 - 本輪擴大 rollback-only SQL 候選：額外 15 個業務 RPC/trigger 及 21 條業務 RLS policy（含原先 GPS policy 合計 22 條）。限定明確名單、保留原角色/權限/操作，替換業務 profile 參照，未修改 Auth account / LINE / 平台身分查詢或正式 Migration。新增收支/代墊、薪資、待辦、出勤修正、稽核的跨團隊同一人矩陣；A 老闆與 B 師傅同一 Auth ID，B 老闆另有帳號。候選 CI 已通過：Build #734、Database #612、LINE #574、Phone #75。
-- 本輪新增 7 個照片/R2 業務函式與 2 條照片 INSERT policy 的 CI 候選調整。驗收 B 師傅上傳者不可冒用 A canonical root、工地配對、他人收據及限制工地拒讀、A/B 容量隔離、兩階段照片刪除、跨團隊拒刪與 B profile 稽核；用隔離 R2 catalog 模擬物件及已確認刪除，未呼叫真實 R2，也未改寫正式 R2 Edge uploader 或 Migration。新 CI 結果待驗。
+- 本輪新增 7 個照片/R2 業務函式與 2 條照片 INSERT policy 的 CI 候選調整。驗收 B 師傅上傳者不可冒用 A canonical root、工地配對、他人收據及限制工地拒讀、A/B 容量隔離、兩階段照片刪除、跨團隊拒刪與 B profile 稽核；用隔離 R2 catalog 模擬物件及已確認刪除，未呼叫真實 R2，也未改寫正式 R2 Edge uploader 或 Migration。CI 已通過：Build #735、Database #613、LINE #575、Phone #76。
+- 本輪新增 13 個報價/請款/收款業務函式與 3 條 RLS policy 的 CI 候選調整。加入反向角色矩陣：原本在 A 為師傅的 canonical 帳號建立 D 自有團隊，D profile 不等於 Auth sub；驗收 B 師傅拒絕請款、B 管理員的版本匯出與作廢歸屬、D 老闆的收款關聯/作廢、版本及請款刪除、折讓退款、報價刪除與稽核。保留舊有權限門檻，未給管理員新增永久刪除權限。仍為隔離交易候選，CI 待驗，不修改正式 Migration。
 - 真實 Auth 發行仍有發布閘門：MFA 操作競爭、較高 AAL、初始改密、帳號刪除競爭、Auth session 限制、資料庫綁定和跨頁籤交付仍須驗證。候選 adapter 不接入 production index。
 - 裸 PG17 CI 映像不包含 auth.sessions；Database #606 因缺表失敗。補上僅在空白 CI 容器建立的五欄 Auth catalog fixture 後，Database #607 的候選步驟已通過。這是 DB 授權驗證，不是真實 GoTrue/Auth API 驗證。
 

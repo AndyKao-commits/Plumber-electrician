@@ -169,7 +169,14 @@ BEGIN
   'public.photo_path_allowed(text,boolean)','public.photo_site_allowed(uuid)',
   'private.check_construction_photo_delete(uuid[])','public.prepare_construction_photo_delete(uuid[])',
   'public.confirm_construction_photo_delete(uuid[])','workspace_private.r2_read_locator(text)',
-  'workspace_private.r2_prepare_web_delete(text)'
+  'workspace_private.r2_prepare_web_delete(text)',
+  'public.protect_issued_billing_document()','public.protect_quotation_privileged_transition()',
+  'public.authorize_quotation_version_soft_delete()','public.get_quote_version_delete_preview(uuid)',
+  'public.delete_quote_version_confirmed(uuid,jsonb)','private.quote_delete_scope(uuid)',
+  'public.delete_quote_confirmed(uuid,jsonb)','private.billing_delete_scope(text,uuid)',
+  'public.delete_billing_confirmed(text,uuid,jsonb)','private.site_finance_purge_allowed(text,uuid,uuid)',
+  'public.link_receipt_payment(uuid,uuid,text)','public.void_linked_receipt_payment(uuid,text)',
+  'private.receipt_payment_void_active(uuid,uuid)'
  ] LOOP
   SELECT pg_get_functiondef(signature::regprocedure) INTO definition;
   IF position('auth.uid()' IN definition)=0 THEN RAISE EXCEPTION 'candidate dependency changed: %',signature; END IF;
@@ -198,7 +205,9 @@ BEGIN
  ('salary_entries','salary_entries_select_own_or_boss'),('salary_entry_corrections','salary_corrections_select_own_or_boss'),
  ('salary_payments','salary_payments_select_own_or_boss'),('salary_statements','salary_statements_read'),
  ('notices','notices_own'),
- ('photo_uploads','photo_uploads_insert_guard'),('photo_uploads','photo_uploads_insert_own')
+ ('photo_uploads','photo_uploads_insert_guard'),('photo_uploads','photo_uploads_insert_own'),
+ ('quotation_versions','quotation_versions_manager_insert'),
+ ('customer_credit_notes','customer_credit_notes_manager_all'),('customer_refunds','customer_refunds_manager_all')
  ) AS targets(rel,pol) LOOP
   SELECT pg_get_expr(polqual,polrelid),pg_get_expr(polwithcheck,polrelid) INTO STRICT old_using,old_check
   FROM pg_policy WHERE polrelid=format('public.%I',p.rel)::regclass AND polname=p.pol;

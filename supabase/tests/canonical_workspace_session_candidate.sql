@@ -94,6 +94,7 @@ DO $$ BEGIN
 END $$;
 \ir fixtures/canonical_business_domains.sql
 \ir fixtures/canonical_media_domains.sql
+\ir fixtures/canonical_quote_billing.sql
 -- A second tab with the same auth.uid() retains its original scope.
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN
