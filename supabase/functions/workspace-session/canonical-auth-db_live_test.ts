@@ -4,6 +4,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {createCanonicalAuthAdapter} from './canonical-adapter.ts'
 import {issueCanonicalWorkspaceSession as issue} from './canonical-issuer.ts'
 import {totp} from './canonical-live-totp.ts'
+import {verifyCanonicalMedia} from './canonical-media_live.ts'
 import {createCanonicalSwitchHandler} from './canonical-http.ts'
 import {adoptCandidateWorkspace,readCandidateWorkspace} from '../../../src/lib/candidateWorkspaceSession.ts'
 
@@ -153,6 +154,7 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  check(!audit.error&&audit.data.actor_id===bProfile&&audit.data.organization_id===B,'audit attributed to wrong actor')
  const hidden=await a.from('expense_reports').select('id').eq('id',expenseId)
  check(!hidden.error&&hidden.data.length===0,'A owner accessed B expense')
+ await verifyCanonicalMedia({url,anonKey,serviceKey},{aToken:alice.session.access_token,bToken:switched.accessToken,accountId:alice.id,sessionId:fresh.sessionId,bProfile,orgA:A,orgB:B,siteA,siteB})
  const refreshed=await client().auth.refreshSession({refresh_token:switched.refreshToken})
  check(!refreshed.error&&refreshed.data.session,'refresh of B session failed')
  const updated=refreshed.data.session

@@ -249,3 +249,24 @@ BEGIN
   EXECUTE stmt;
  END LOOP;
 END $policies$;
+
+-- Web upload reservation is service-only, but must still bind the verified
+-- Auth session to the actual team profile at the authorization boundary.
+-- Unlike the legacy upload adapter, Auth sub is not the business actor.
+CREATE FUNCTION public.candidate_reserve_web_media(
+ p_account uuid,p_session uuid,p_aal text,p_id uuid,p_org uuid,p_actor uuid,
+ p_site uuid,p_purpose text,p_bytes bigint,p_type text,p_sha256 text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF p_aal IS NULL OR p_aal IS DISTINCT FROM workspace_private.candidate_session_aal(p_account,p_session)
+ OR p_actor IS NULL OR p_actor IS DISTINCT FROM workspace_private.candidate_profile_for(p_account,p_session)
+ OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_actor AND organization_id=p_org)
+ OR p_purpose IS NULL OR p_purpose NOT IN ('site_photo','receipt')
+ OR workspace_private.r2_media_mode() IS DISTINCT FROM 'r2'
+ THEN RAISE EXCEPTION 'invalid web media scope' USING ERRCODE='42501'; END IF;
+ RETURN r2_private.reserve_media(p_id,p_org,p_actor,p_site,p_purpose,p_bytes,p_type,p_sha256);
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_reserve_web_media(uuid,uuid,text,uuid,uuid,uuid,uuid,text,bigint,text,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_reserve_web_media(uuid,uuid,text,uuid,uuid,uuid,uuid,text,bigint,text,text)
+ TO service_role;

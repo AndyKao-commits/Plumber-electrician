@@ -77,5 +77,7 @@ for file in supabase/migrations/*.sql; do
  last=$version
 done
 "${db[@]}" -f supabase/tests/fixtures/canonical_workspace_session_candidate.sql
+# Exercise the actual provider-mode gates in the empty disposable stack only.
+"${db[@]}" -c "SELECT r2_private.advance_cutover('frozen'); SELECT r2_private.advance_cutover('migrating'); SELECT r2_private.advance_cutover('r2');"
 # PostgREST sees the newly installed RPCs after commit.
 "${db[@]}" -c "NOTIFY pgrst, 'reload schema';"

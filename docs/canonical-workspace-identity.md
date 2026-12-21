@@ -190,3 +190,8 @@
 - `public.site_defects / site_defects_insert_own / INSERT`
 - `public.web_push_subscriptions / web_push_own / ALL`
 - `storage.objects / site_photos_insert_own / INSERT`
+
+### 2026-12-22：候選 Web 媒體服務實際 Auth/DB 驗收
+- 發現正式 upload adapter 用 Auth user.id 直接讀取 profiles，對候選 B 團隊的獨立 profile 不成立；不能以 root profile 或前端傳入的團隊 ID 作為替代。
+- 新增未接入正式 index.ts 的候選 upload adapter：先驗證真實 JWT，再用同一 token 讀候選 session scope；service-only reservation RPC 在資料庫重新核對 account/session/AAL/profile/org、R2 模式及用途，沿用既有工地權限、額度鎖、上傳雜湊及保守容量處理。已開始的上傳仍遵循既有不自動重試、不在不確定時釋放容量的規則；未宣稱能撤回已進行的物件操作。
+- CI 隔離空白 stack 使用既有 mode transition 切到 R2，整合真實 Auth/PostgREST、實際上傳/讀取/刪除 handler、真實 ledger 與可觀測的記憶體物件 transport；驗證 A/B 路徑及歸屬、拒絕異團隊工地與讀取/下載/刪除、B 刪除確認與容量釋放、service-only 預留、拒絕 scope/AAL 代換、B 2GB 滿額不影響 A。此輪需等待 CI 實際結果；不是 Cloudflare R2 連線驗收，未動正式環境或歷史 Migration。
