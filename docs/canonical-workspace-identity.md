@@ -12,7 +12,10 @@
 - session scope 不設會級聯抹除的 FK；保留已綁定 session 的記錄防止退回原團隊。正式版需定義過期清除、復原及 session 不可再利用的證據。
 - 正式版的 service 綁定只允許綁定由服務本次新取得且尚未交付的 session。候選 SQL 同時驗證並鎖定 source/fresh Auth session，拒絕同一 session 重用、過期、撤銷與跨帳號；候選 Edge 發行協調程式已新增，先驗證來源、解析團隊、發行及驗證新 session、最後綁定才回傳憑證，失敗只嘗試撤銷已驗證的新 session。可信 Auth API adapter 及真實 token 簽發/refresh 驗收尚未完成，不可直接發布。
 - 2026-12-22：#608、#730、#570、#71 全數通過。新增候選 Auth SDK adapter（沿用固定 2.49.1）與 service-only resolve RPC；在 Auth 發行前檢查來源 session 及目標 membership，發行後再次驗證並綁定。同時拒絕 AAL2、已知 MFA、匿名、未確認 email、內部 actor，拒絕不匹配的 link/user/JWT sub，僅以已驗證的新 token 呼叫 local logout。以真實 SDK + 模擬 HTTP 測試，未連線真正 Auth。
-- 真實 Auth 發行仍有發布閘門：magiclink API 按 email 而非 ID 生成，須確認 email 變更/刪除競爭時不會建立額外 Auth user 或發行錯誤身分（不可因回傳 ID 不符便刪除其他人的帳號）；MFA/較高 AAL、匿名、初始改密流程需實際驗證；Auth session 限制、刷新及跨頁籤交付亦必須驗證。候選 adapter 不接入 production index。
+- 2026-12-22：#609、#731、#571、#72 已全部通過。重新確認官方 SDK `generateLink` 文件明示 magiclink 可以建立使用者，因此即使驗證回傳 ID 仍可能有新增帳號的副作用；移除候選 magiclink/verifyOtp 發行路徑。
+- 本輪替代候選以既有帳號的密碼重新驗證取得新 session，先確認原 Auth source、目標會員資格、帳號及 MFA factors（MFA 檢查失敗即拒絕）；新 session 仍須核對相同 account/session 綁定才可交付。密碼只存在單一服務請求記憶體，不保存或記錄；不得使用空密碼、恢復連結或自動建立帳號。切換需要重新輸入密碼是候選方案的 UX 取捨，尚未核准接入 UI。
+- 新增 GitHub Actions disposable local Auth job（CLI 2.75.0、SDK 2.49.1；無 project link、正式 secret 或正式資料），驗證真實密碼登入/發行、同 account 不同 session、refresh 保留 session ID、local revoke 不影響原 session、錯密碼與 email 變更競爭不新增帳號。這輪 Auth API 真實測試的 resolve/bind 為測試回呼；Database Check 另驗證真實候選 RPC/RLS，不等於完整端到端整合。須等待 CI 實際結果。
+- 真實 Auth 發行仍有發布閘門：MFA 操作競爭、較高 AAL、初始改密、帳號刪除競爭、Auth session 限制、資料庫綁定和跨頁籤交付仍須驗證。候選 adapter 不接入 production index。
 - 裸 PG17 CI 映像不包含 auth.sessions；Database #606 因缺表失敗。補上僅在空白 CI 容器建立的五欄 Auth catalog fixture 後，Database #607 的候選步驟已通過。這是 DB 授權驗證，不是真實 GoTrue/Auth API 驗證。
 
 ## 接續整合順序（全部驗收前不得啟用）

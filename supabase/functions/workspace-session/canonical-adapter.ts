@@ -29,7 +29,7 @@ function eligibleUser(raw:unknown):raw is {id:string;email:string;email_confirme
   // Do not turn an MFA-enabled account into an AAL1 magic-link session.
   (user.factors===undefined||Array.isArray(user.factors)&&user.factors.length===0)
 }
-export function createCanonicalAuthAdapter(config:{url:string;anonKey:string;serviceKey:string;fetch?:typeof fetch}):Dependencies {
+export function createCanonicalAuthAdapter(config:{url:string;anonKey:string;serviceKey:string;reauthPassword:string;fetch?:typeof fetch}):Dependencies {
  const auth={persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
  const options={auth,...(config.fetch?{global:{fetch:config.fetch}}:{})}
  const newAnon=()=>createClient(config.url,config.anonKey,options)
@@ -49,12 +49,15 @@ export function createCanonicalAuthAdapter(config:{url:string;anonKey:string;ser
    return {profileId:row.profile_id,organizationId:row.organization_id}
   },
   async issueFresh(accountId){
+   if(!config.reauthPassword)throw Error('reauthentication required')
    const {data:account,error:readError}=await admin.auth.admin.getUserById(accountId)
    if(readError||!eligibleUser(account.user)||account.user.id!==accountId)throw Error('account unavailable')
-   const {data:link,error:linkError}=await admin.auth.admin.generateLink({type:'magiclink',email:account.user.email})
-   if(linkError||link.user?.id!==accountId||!link.properties?.hashed_token)throw Error('link unavailable')
-   // The one-time token is consumed ONLY on this isolated server client.
-   const {data,error}=await newAnon().auth.verifyOtp({type:'magiclink',token_hash:link.properties.hashed_token})
+   // Never use generateLink(magiclink): it can create an Auth user when
+   // the email no longer belongs to this account. Password sign-in only
+   // authenticates an existing user; credentials remain request-scoped.
+   const {data:factors,error:factorError}=await admin.auth.admin.mfa.listFactors({userId:accountId})
+   if(factorError||!Array.isArray(factors?.factors)||factors.factors.length!==0)throw Error('MFA unsupported')
+   const {data,error}=await newAnon().auth.signInWithPassword({email:account.user.email,password:config.reauthPassword})
    if(error||data.user?.id!==accountId||data.session?.user.id!==accountId||
      !data.session.access_token||!data.session.refresh_token)throw Error('session unavailable')
    return {accessToken:data.session.access_token,refreshToken:data.session.refresh_token}
