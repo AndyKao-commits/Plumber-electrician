@@ -106,6 +106,16 @@ END $$;
 REVOKE ALL ON FUNCTION workspace_private.candidate_current_profile() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION workspace_private.candidate_current_profile() TO authenticated;
 
+-- Browser bootstrap verifies the current team profile independently of the
+-- Auth subject. No target/account/actor arguments are accepted.
+CREATE FUNCTION public.candidate_current_workspace()
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT jsonb_build_object('account_id',auth.uid(),'profile_id',p.id,'organization_id',p.organization_id)
+ FROM public.profiles p WHERE p.id=workspace_private.candidate_current_profile()
+$$;
+REVOKE ALL ON FUNCTION public.candidate_current_workspace() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_current_workspace() TO authenticated;
+
 -- Service-only preflight before Auth issuance. Binding independently
 -- rechecks the same source and target after issuance; no TOCTOU authority.
 CREATE FUNCTION public.candidate_resolve_workspace(p_account uuid,p_source_session uuid,p_org uuid)

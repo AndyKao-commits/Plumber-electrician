@@ -107,7 +107,7 @@ jobs:
           source "$RUNNER_TEMP/canonical-auth.env"
           set +a
           export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
-          deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE --allow-net=esm.sh,127.0.0.1:54321 supabase/functions/workspace-session/canonical-auth-db_live_test.ts
+          deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE --allow-net=esm.sh,127.0.0.1:54321,127.0.0.1:18080 supabase/functions/workspace-session/canonical-auth-db_live_test.ts
       - name: Remove disposable stack
         if: always()
         run: |

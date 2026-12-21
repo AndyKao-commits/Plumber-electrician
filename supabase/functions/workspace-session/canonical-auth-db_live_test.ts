@@ -4,6 +4,8 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {createCanonicalAuthAdapter} from './canonical-adapter.ts'
 import {issueCanonicalWorkspaceSession as issue} from './canonical-issuer.ts'
 import {totp} from './canonical-live-totp.ts'
+import {createCanonicalSwitchHandler} from './canonical-http.ts'
+import {adoptCandidateWorkspace,readCandidateWorkspace} from '../../../src/lib/candidateWorkspaceSession.ts'
 
 function check(value:unknown,label:string):asserts value {if(!value)throw Error(label)}
 const url=Deno.env.get('AUTH_CI_URL')??'', anonKey=Deno.env.get('AUTH_CI_ANON')??'', serviceKey=Deno.env.get('AUTH_CI_SERVICE')??''
@@ -74,8 +76,64 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  check(unauthorized===null,'unrelated workspace accepted')
  const wrong=await issue(alice.session.access_token,B,createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password+'wrong'}))
  check(wrong===null,'wrong password accepted by real pipeline')
- const switched=await issue(alice.session.access_token,B,adapter)
- check(switched&&switched.profileId===bProfile&&switched.organizationId===B,'real Auth/DB switch failed')
+ // Real HTTP boundary and browser handoff module, using the real JS SDK
+ // and separate per-tab storage. The test never contacts any hosted site.
+ const allowedOrigin='http://127.0.0.1:18080'
+ const server=Deno.serve({hostname:'127.0.0.1',port:18080,onListen:()=>{}},
+  createCanonicalSwitchHandler({url,anonKey,serviceKey,allowedOrigin}))
+ const request=async(token:string,body:unknown,origin=allowedOrigin)=>fetch(allowedOrigin,{
+  method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Origin:origin},body:JSON.stringify(body)
+ })
+ const browserStorage=new Map<string,string>()
+ const storage={getItem:(k:string)=>browserStorage.get(k)??null,setItem:(k:string,v:string)=>{browserStorage.set(k,v)},removeItem:(k:string)=>{browserStorage.delete(k)}}
+ const key='ci-candidate-'+crypto.randomUUID()
+ const browserClient=()=>createClient(url,anonKey,{auth:{storage,storageKey:key,persistSession:true,autoRefreshToken:false,detectSessionInUrl:false}})
+ let selected=false
+ const next=browserClient()
+ let switched:{profileId:string;organizationId:string;accessToken:string;refreshToken:string}
+ try{
+  const body={action:'switch',organizationId:B,password}
+  for(const [input,origin,expected] of [
+   [{...body,actor_id:alice.id},allowedOrigin,400],
+   [body,'http://foreign.invalid',403],
+   [{...body,organizationId:C},allowedOrigin,403],
+   [{...body,password:password+'wrong'},allowedOrigin,403],
+   [{...body,totp:{factorId:alice.id,code:'invalid'}},allowedOrigin,400],
+  ] as const){
+   const response=await request(alice.session.access_token,input,origin)
+   check(response.status===expected&&response.headers.get('cache-control')==='no-store','HTTP denial or cache protection failed')
+   const denied=await response.json()
+   check(typeof denied.error==='string'&&!denied.accessToken&&!denied.refreshToken,'HTTP denial leaked credentials')
+  }
+  const missingAuth=await fetch(allowedOrigin,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  check(missingAuth.status===401,'missing bearer accepted')
+  await missingAuth.body?.cancel()
+  const context=await readCandidateWorkspace(alice.c)
+  check(context?.profileId===alice.id&&context.organizationId===A,'original candidate context')
+  const result=await adoptCandidateWorkspace({source:alice.c,organizationId:B,reauth:{password},
+   async request(token,body){
+    const response=await request(token,body)
+    check(response.ok&&response.headers.get('cache-control')==='no-store','real switch response')
+    return response.json()
+   },
+   createNext:()=>next,assertConnected:()=>{},commit(scope){check(scope.profileId===bProfile&&scope.accountId===alice.id&&scope.organizationId===B,'wrong committed context');selected=true},
+   discard(){browserStorage.clear()},
+  })
+  check(selected&&result.organizationId===B,'front-end handoff was not committed')
+  const reloaded=browserClient()
+  const persisted=await reloaded.auth.getSession()
+  check(!persisted.error&&persisted.data.session,'tab-local session did not survive client reload')
+  const reloadedScope=await readCandidateWorkspace(reloaded)
+  check(reloadedScope?.profileId===bProfile&&reloadedScope.organizationId===B,'reloaded browser scope mismatch')
+  const originalScope=await readCandidateWorkspace(alice.c)
+  check(originalScope?.profileId===alice.id&&originalScope.organizationId===A,'original browser session was changed')
+  switched={profileId:result.profileId,organizationId:result.organizationId,accessToken:persisted.data.session.access_token,refreshToken:persisted.data.session.refresh_token}
+  await reloaded.auth.stopAutoRefresh()
+ }finally{
+  await next.auth.stopAutoRefresh()
+  await server.shutdown()
+ }
+ check(switched.profileId===bProfile&&switched.organizationId===B,'real Auth/DB switch failed')
  const fresh=await adapter.verify(switched.accessToken)
  check(fresh?.accountId===alice.id&&fresh.sessionId!==original.sessionId,'not independent session')
  const [worker]=await Promise.all([assertScope(switched.accessToken,B,'member',siteB),assertScope(alice.session.access_token,A,'boss',siteA)])
