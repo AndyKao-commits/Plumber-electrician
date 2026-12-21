@@ -16,16 +16,27 @@ REVOKE ALL ON workspace_private.candidate_session_scopes FROM PUBLIC,anon,authen
 -- session must belong to the same canonical account; membership is checked
 -- again on every request. A scope row is deliberately retained as a tombstone
 -- if the session or membership is revoked, preventing silent fallback to A.
-CREATE FUNCTION public.candidate_bind_workspace_session(p_account uuid,p_session uuid,p_org uuid)
+CREATE FUNCTION public.candidate_bind_workspace_session(p_account uuid,p_source_session uuid,p_session uuid,p_org uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE v_profile uuid;
+DECLARE v_profile uuid; v_session_count int;
 BEGIN
- IF p_account IS NULL OR p_session IS NULL OR p_org IS NULL
- OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now()))
+ IF p_account IS NULL OR p_source_session IS NULL OR p_session IS NULL OR p_org IS NULL OR p_source_session=p_session
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN
   RAISE EXCEPTION 'invalid canonical session' USING ERRCODE='42501';
  END IF;
+ -- Hold both existing Auth rows through the binding transaction. Never
+ -- bind with an expired, revoked, foreign, or reused source session.
+ SELECT count(*) INTO v_session_count FROM (
+  SELECT s.id FROM auth.sessions s WHERE s.id IN (p_source_session,p_session)
+   AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now())
+  ORDER BY s.id FOR SHARE
+ ) valid_sessions;
+ IF v_session_count<>2 OR (EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=p_source_session)
+ AND workspace_private.candidate_profile_for(p_account,p_source_session) IS NULL)
+ THEN RAISE EXCEPTION 'invalid source or fresh session' USING ERRCODE='42501'; END IF;
+ -- Unbound password login may select an active second team even if its
+ -- original team disabled the canonical profile; bound disabled scopes deny.
  SELECT p.id INTO v_profile
  FROM public.organization_memberships m
  LEFT JOIN workspace_private.account_actors a ON a.account_id=m.user_id AND a.organization_id=m.organization_id
@@ -36,8 +47,8 @@ BEGIN
  VALUES(p_session,p_account,p_org,v_profile);
  RETURN v_profile;
 END $$;
-REVOKE ALL ON FUNCTION public.candidate_bind_workspace_session(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION public.candidate_bind_workspace_session(uuid,uuid,uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.candidate_bind_workspace_session(uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_bind_workspace_session(uuid,uuid,uuid,uuid) TO service_role;
 
 CREATE FUNCTION workspace_private.candidate_profile_for(p_account uuid,p_session uuid)
 RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$

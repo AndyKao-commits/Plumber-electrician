@@ -10,7 +10,8 @@
 - 目前新增的 SQL 僅為 CI 候選實作（supabase/tests/fixtures），在交易內建立後回滾，不是 Migration，不會隨網站發布啟用。候選實作含單一 Auth 的團隊開通、邀請消耗、一次性 session 綁定和即時角色判斷，對實際工地 RLS、打卡 RPC、GPS 讀取政策進行有限整合測試。
 - 候選拒絕尚未更改初始密碼的業務請求。正式整合需保留原始登入/改密路徑；不可讓既有員工鎖死。停權原團隊但第二團隊仍有效時，須由可信 switch service 選取有效 membership。
 - session scope 不設會級聯抹除的 FK；保留已綁定 session 的記錄防止退回原團隊。正式版需定義過期清除、復原及 session 不可再利用的證據。
-- 正式版的 service 綁定只允許綁定由服務本次新取得且尚未交付的 session。候選 SQL 驗證 session 同屬本人與不可重綁，但尚未實作這段 Auth/Edge 的發行流程；不可直接發布。
+- 正式版的 service 綁定只允許綁定由服務本次新取得且尚未交付的 session。候選 SQL 同時驗證並鎖定 source/fresh Auth session，拒絕同一 session 重用、過期、撤銷與跨帳號；候選 Edge 發行協調程式已新增，先驗證來源、解析團隊、發行及驗證新 session、最後綁定才回傳憑證，失敗只嘗試撤銷已驗證的新 session。可信 Auth API adapter 及真實 token 簽發/refresh 驗收尚未完成，不可直接發布。
+- 裸 PG17 CI 映像不包含 auth.sessions；Database #606 因缺表失敗。補上僅在空白 CI 容器建立的五欄 Auth catalog fixture 後，Database #607 的候選步驟已通過。這是 DB 授權驗證，不是真實 GoTrue/Auth API 驗證。
 
 ## 接續整合順序（全部驗收前不得啟用）
 

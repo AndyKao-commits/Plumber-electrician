@@ -27,7 +27,8 @@ INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES
  ('dc720000-0000-4000-8000-000000000001','bc720000-0000-4000-8000-000000000001',now(),now()),
  ('dc720000-0000-4000-8000-000000000002','bc720000-0000-4000-8000-000000000001',now(),now()),
  ('dc720000-0000-4000-8000-000000000003','bc720000-0000-4000-8000-000000000002',now(),now()),
- ('dc720000-0000-4000-8000-000000000004','bc720000-0000-4000-8000-000000000001',now(),now());
+ ('dc720000-0000-4000-8000-000000000004','bc720000-0000-4000-8000-000000000001',now(),now()),
+ ('dc720000-0000-4000-8000-000000000005','bc720000-0000-4000-8000-000000000001',now(),now());
 UPDATE auth.sessions SET not_after=now()-interval '1 minute' WHERE id='dc720000-0000-4000-8000-000000000004';
 -- Use the candidate provisioning RPC rather than seeding a second profile.
 INSERT INTO workspace_private.invites(code,organization_id,invited_by,role) VALUES
@@ -42,20 +43,22 @@ RESET ROLE;
 DO $$ BEGIN
  IF EXISTS(SELECT 1 FROM auth.users WHERE id=current_setting('ci.canonical_b_profile')::uuid)
  OR (SELECT count(*) FROM public.organization_memberships WHERE user_id='bc720000-0000-4000-8000-000000000001')<>2 THEN RAISE EXCEPTION 'not one canonical account'; END IF;
- IF has_function_privilege('authenticated','public.candidate_bind_workspace_session(uuid,uuid,uuid)','EXECUTE')
- OR has_function_privilege('anon','public.candidate_bind_workspace_session(uuid,uuid,uuid)','EXECUTE')
+ IF has_function_privilege('authenticated','public.candidate_bind_workspace_session(uuid,uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_bind_workspace_session(uuid,uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.candidate_provision_workspace(uuid,uuid,uuid,text)','EXECUTE')
  OR has_table_privilege('authenticated','workspace_private.candidate_session_scopes','SELECT')
  OR has_table_privilege('service_role','workspace_private.candidate_session_scopes','UPDATE') THEN RAISE EXCEPTION 'scope authority exposed'; END IF;
 END $$;
 SET LOCAL ROLE service_role;
 DO $$ BEGIN
- IF public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000002')
+ IF public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000002')
  IS DISTINCT FROM current_setting('ci.canonical_b_profile')::uuid THEN RAISE EXCEPTION 'wrong B profile'; END IF;
- BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000001'); RAISE EXCEPTION 'session rebound'; EXCEPTION WHEN unique_violation THEN NULL; END;
- BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000003','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'foreign session accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
- BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000003'); RAISE EXCEPTION 'unrelated team accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
- BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000004','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'expired session bound'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000001'); RAISE EXCEPTION 'session rebound'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000003','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'foreign session accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000005','ac720000-0000-4000-8000-000000000003'); RAISE EXCEPTION 'unrelated team accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000004','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'expired session bound'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000004','dc720000-0000-4000-8000-000000000005','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'expired source accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'source session reused'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
 SET LOCAL ROLE authenticated;

@@ -57,7 +57,9 @@
 - PR #161 的 Build #727、Database #605、LINE #567、Phone #68 全部通過。
 - 正式庫唯讀確認直接引用 auth.uid() 的 107 個應用函式與 38 條 RLS policy，並建立逐項引用清單及切換設計 [canonical-workspace-identity.md](canonical-workspace-identity.md)。
 - 在隔離 CI 新增候選 SQL：開通團隊只新增業務 profile、同一 Auth account 各 session 固定團隊、角色/停權/撤權即時查核，並利用既有工地 RLS 和出勤 RPC 進行回滾式驗證。尚非正式 Migration，不更動網站或 LINE 的現行登入方式。
-- 尚須 CI 驗證候選機制，逐項移轉現有授權與 Edge Function，完成真實 Auth、LINE、R2 及手機驗收後才可結案。
+- Database #606 失敗於裸 PG17 缺少 auth.sessions。僅在既有空白 CI 容器建立五欄 Auth catalog fixture（不模擬真正的 Auth API）；Database #607 的候選步驟已通過，剩餘回歸待 CI。
+- 新增候選 Edge session 發行協調程式與 5 組測試（本機相容測試通過），不接入 production index。DB 綁定同時確認並鎖定 source/fresh session，同一 session 不得重新綁定；新增過期 source、舊 session 重用與 metadata 偽造拒絕測試。
+- 尚須逐項移轉現有授權與 Edge Function、實作可信 Auth adapter，完成真實 Auth、LINE、R2 及手機驗收後才可結案。
 
 ### 對外開放阻礙（不得提前標記完成）
 
