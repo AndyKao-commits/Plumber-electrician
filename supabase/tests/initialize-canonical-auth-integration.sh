@@ -13,7 +13,9 @@ unset PGSERVICE PGSERVICEFILE PGHOSTADDR DATABASE_URL PGOPTIONS
 export PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres PGDATABASE=postgres
 cd "$(dirname "$0")/../.."
 db=(psql -X -v ON_ERROR_STOP=1)
-managed=(docker exec -i --user postgres "$container" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1)
+# The CLI database uses password authentication even for the local socket.
+# This is the fixed disposable stack password checked by the guard above.
+managed=(docker exec -i -e PGPASSWORD=postgres --user postgres "$container" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1)
 # Guard on actual database contents, not merely the port. Real GoTrue tables
 # must exist; never install the mocked auth.sessions catalog in this job.
 "${db[@]}" <<'SQL'
