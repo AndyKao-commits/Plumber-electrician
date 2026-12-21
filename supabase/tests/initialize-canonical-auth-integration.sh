@@ -36,6 +36,27 @@ if [[ $("${db[@]}" -Atc "SELECT to_regclass('storage.objects') IS NULL AND to_re
  "${managed[@]}" < supabase/tests/pg17-storage-fixture.sql
 fi
 "${managed[@]}" <<'SQL'
+-- The pinned CLI can provision an older Storage catalog even with Storage
+-- API excluded. Only the isolated, empty catalog may be brought to the
+-- subset used by the verified application migrations. Never replace real
+-- Storage policies or infer that this is production Storage API validation.
+DO $storage_fixture$
+BEGIN
+ IF current_user <> 'supabase_admin' OR current_database() <> 'postgres'
+ OR to_regclass('storage.objects') IS NULL OR to_regclass('storage.buckets') IS NULL
+ OR EXISTS(SELECT 1 FROM storage.objects) OR EXISTS(SELECT 1 FROM storage.buckets)
+ OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='storage.objects'::regclass)
+ THEN RAISE EXCEPTION 'Expected empty isolated Storage catalog with RLS'; END IF;
+END
+$storage_fixture$;
+ALTER TABLE storage.objects ADD COLUMN IF NOT EXISTS is_delete_marker boolean NOT NULL DEFAULT false;
+DO $storage_fixture$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='storage.objects'::regclass
+  AND attname='is_delete_marker' AND atttypid='boolean'::regtype AND attnotnull AND NOT attisdropped)
+ THEN RAISE EXCEPTION 'Incompatible isolated Storage delete-marker column'; END IF;
+END
+$storage_fixture$;
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 GRANT USAGE ON SCHEMA cron TO postgres;
 GRANT EXECUTE ON FUNCTION cron.schedule(text,text,text) TO postgres;
