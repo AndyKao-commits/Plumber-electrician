@@ -1,5 +1,12 @@
 -- CI-only proof. No production data, migration or runtime feature change.
 BEGIN;
+-- Fail explicitly if CI bootstrap has not provided the relevant Auth catalog.
+DO $$ BEGIN
+ IF to_regclass('auth.sessions') IS NULL OR to_regprocedure('auth.jwt()') IS NULL
+ OR has_table_privilege('authenticated','auth.sessions','SELECT')
+ OR has_table_privilege('anon','auth.sessions','SELECT')
+ OR has_table_privilege('service_role','auth.sessions','UPDATE') THEN RAISE EXCEPTION 'invalid isolated Auth fixture'; END IF;
+END $$;
 \ir fixtures/canonical_workspace_session_candidate.sql
 INSERT INTO public.organizations(id,name) VALUES
  ('ac720000-0000-4000-8000-000000000001','CI canonical A'),
@@ -19,7 +26,9 @@ INSERT INTO public.sites(id,organization_id,name) VALUES
 INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES
  ('dc720000-0000-4000-8000-000000000001','bc720000-0000-4000-8000-000000000001',now(),now()),
  ('dc720000-0000-4000-8000-000000000002','bc720000-0000-4000-8000-000000000001',now(),now()),
- ('dc720000-0000-4000-8000-000000000003','bc720000-0000-4000-8000-000000000002',now(),now());
+ ('dc720000-0000-4000-8000-000000000003','bc720000-0000-4000-8000-000000000002',now(),now()),
+ ('dc720000-0000-4000-8000-000000000004','bc720000-0000-4000-8000-000000000001',now(),now());
+UPDATE auth.sessions SET not_after=now()-interval '1 minute' WHERE id='dc720000-0000-4000-8000-000000000004';
 -- Use the candidate provisioning RPC rather than seeding a second profile.
 INSERT INTO workspace_private.invites(code,organization_id,invited_by,role) VALUES
  ('ec720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000002','bc720000-0000-4000-8000-000000000002','member');
@@ -46,6 +55,7 @@ DO $$ BEGIN
  BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000001'); RAISE EXCEPTION 'session rebound'; EXCEPTION WHEN unique_violation THEN NULL; END;
  BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000003','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'foreign session accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000003'); RAISE EXCEPTION 'unrelated team accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000004','ac720000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'expired session bound'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
 SET LOCAL ROLE authenticated;
@@ -79,10 +89,12 @@ DO $$ BEGIN
 END $$;
 -- Foreign/malformed/absent sessions must not fall back to the original team.
 DO $$ DECLARE sid text; BEGIN
- FOREACH sid IN ARRAY ARRAY['dc720000-0000-4000-8000-000000000003','invalid','dc720000-0000-4000-8000-000000000099',''] LOOP
+ FOREACH sid IN ARRAY ARRAY['dc720000-0000-4000-8000-000000000003','dc720000-0000-4000-8000-000000000004','invalid','dc720000-0000-4000-8000-000000000099',''] LOOP
   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',auth.uid(),'session_id',sid)::text,true);
   IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'invalid session fell back'; END IF;
  END LOOP;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',auth.uid(),'user_metadata',jsonb_build_object('session_id','dc720000-0000-4000-8000-000000000001'))::text,true);
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'metadata session forged'; END IF;
 END $$;
 RESET ROLE;
 UPDATE public.profiles SET account_status='disabled' WHERE id=current_setting('ci.canonical_b_profile')::uuid;

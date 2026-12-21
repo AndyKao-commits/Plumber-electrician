@@ -117,6 +117,12 @@ jobs:
         run: |
           [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
           docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < supabase/tests/pg17-storage-fixture.sql
+      - name: Supply Auth session catalog fixture in the isolated service only
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
+          docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < supabase/tests/pg17-auth-session-fixture.sql
       - name: Enable pg_cron in the ephemeral PostgreSQL 17 service
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -147,6 +153,8 @@ jobs:
         run: bash supabase/tests/verify-baseline-platform.sh
       - name: Replay only newer migrations after the verified baseline
         run: bash supabase/tests/replay-post-baseline.sh
+      - name: Canonical identity and immutable team session candidate (rollback only)
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/canonical_workspace_session_candidate.sql
       - name: NLP manager rule isolation and revision audit
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/nlp_management.sql
       - name: Verify phone reminder permissions and schedules
@@ -206,8 +214,6 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/platform_tenant_boundary_matrix.sql
       - name: Secure cross-team actor and invitation isolation
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/secure_workspace_switch.sql
-      - name: Canonical identity and immutable team session candidate (rollback only)
-        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/canonical_workspace_session_candidate.sql
       - name: R2 quota ledger authorization and object lifecycle
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_team_quota_ledger.sql
       - name: Concurrent R2 quota reservations
