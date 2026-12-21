@@ -5,7 +5,6 @@ import { hasFeature } from '@/domain/featureAccess'
 import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { beginOnlineOperation } from '@/lib/onlineOperation'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
@@ -70,9 +69,7 @@ export function LiffLocationPage() {
       setFix(null)
       try {
         connection.assertConnected()
-        const open = formal
-          ? await supabaseRepos.getOpenAttendance(user!.id, connection.assertConnected)
-          : localDb.getOpenAttendance(user!.id)
+        const open = await supabaseRepos.getOpenAttendance(user!.id, connection.assertConnected)
         if (cancelled || myRun !== runId.current) return
         if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
         const pos = await readGps()
@@ -122,15 +119,12 @@ export function LiffLocationPage() {
       if (Date.now() - new Date(fix.recordedAt).getTime() > 5 * 60_000) {
         throw new Error('定位已超過 5 分鐘，請重新定位。')
       }
-      const open = formal
-        ? await supabaseRepos.getOpenAttendance(user.id, connection.assertConnected)
-        : localDb.getOpenAttendance(user.id)
+      const open = await supabaseRepos.getOpenAttendance(user.id, connection.assertConnected)
       if (!open || open.id !== fix.attendanceId) {
         throw new Error('出勤狀態已變更，請重新定位。')
       }
       connection.assertConnected()
-      const saved = formal
-        ? await supabaseRepos.createLocationCheckin(user, {
+      const saved = await supabaseRepos.createLocationCheckin(user, {
             label: fix.label,
             address: fix.address,
             latitude: fix.latitude,
@@ -140,24 +134,6 @@ export function LiffLocationPage() {
             assertConnected: connection.assertConnected,
             recordedAt: fix.recordedAt,
           })
-        : (() => {
-            const row = {
-              id: crypto.randomUUID(),
-              organizationId: user.organizationId,
-              userId: user.id,
-              recordedAt: fix.recordedAt,
-              source: 'web_gps' as const,
-              siteId: null,
-              label: fix.label,
-              address: fix.address,
-              latitude: fix.latitude,
-              longitude: fix.longitude,
-              note: null,
-              attendanceId: open.id,
-            }
-            localDb.saveLocationCheckin(row)
-            return row
-          })()
       setSummary(`${formatTaipei(saved.recordedAt, 'HH:mm')} · ${saved.address?.trim() || saved.label || fix.label}`)
       setPhase('done')
     } catch (err) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { localDb } from './localDb'
+import { localDb } from '../testFixtures/localDb'
 
 const QUOTE_KEY = 'eg.quotations.v2'
 const VERSION_KEY = 'eg.quotationVersions.v1'

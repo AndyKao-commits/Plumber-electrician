@@ -15,7 +15,6 @@ import { useUser } from '@/hooks/useUser'
 import { useTemporaryLocations } from '@/hooks/useTemporaryLocations'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   downloadBlob,
@@ -51,7 +50,7 @@ export function SiteDetailPage() {
     isDeletingSite,
     getSiteDeleteImpact,
   } = useSites()
-  const { user, directory } = useUser()
+  const { user } = useUser()
   const {
     temporaryLocations,
     mergeTemporaryLocation,
@@ -107,9 +106,7 @@ export function SiteDetailPage() {
     queryKey: ['quotes', 'site', siteId],
     enabled: Boolean(siteId) && canViewQuotes,
     queryFn: async () => {
-      const all = formal
-        ? await supabaseRepos.listQuotations()
-        : localDb.getQuotations()
+      const all = await supabaseRepos.listQuotations()
       return all.filter((q) => q.projectId === siteId && q.organizationId === user?.organizationId)
     },
   })
@@ -170,9 +167,7 @@ export function SiteDetailPage() {
     enabled: Boolean(siteId && user),
     queryFn: async () => {
       if (!siteId) return []
-      return formal
-        ? supabaseRepos.listSiteMemberIds(siteId)
-        : localDb.listSiteMembers(siteId)
+      return supabaseRepos.listSiteMemberIds(siteId)
     },
   })
 
@@ -181,14 +176,7 @@ export function SiteDetailPage() {
     enabled: Boolean(user && isBoss),
     queryFn: async () => {
       if (!user) return []
-      if (formal) return supabaseRepos.listActiveOrgMembers(user)
-      return localDb
-        .getUsers()
-        .filter(
-          (u) =>
-            u.accountStatus !== 'disabled' &&
-            !(u.name ?? '').includes('（已刪除）'),
-        )
+      return supabaseRepos.listActiveOrgMembers(user)
     },
   })
 
@@ -199,8 +187,7 @@ export function SiteDetailPage() {
   const saveMembers = useMutation({
     mutationFn: async () => {
       if (!user || !siteId) throw new Error('尚未登入')
-      if (formal) await supabaseRepos.setSiteMembers(user, siteId, memberDraft)
-      else localDb.setSiteMembers(user, siteId, memberDraft)
+      await supabaseRepos.setSiteMembers(user, siteId, memberDraft)
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['site-members', siteId] })
@@ -1053,7 +1040,7 @@ export function SiteDetailPage() {
       {isBoss && siteId ? (
         <section className="panel stack">
           <strong>有權限工地成員</strong>
-          {(orgUsersQuery.data ?? directory)
+          {(orgUsersQuery.data ?? [])
             .filter((u) => u.role === 'employee')
             .map((u) => {
               const checked = memberDraft.includes(u.id)

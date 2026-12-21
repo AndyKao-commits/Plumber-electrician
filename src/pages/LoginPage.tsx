@@ -7,19 +7,15 @@ import {
   peekPostLoginRedirect,
 } from '@/components/RequireAuth'
 import { PRODUCT } from '@/domain/rules'
-import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
 import { useUser } from '@/hooks/useUser'
 import { isSupabaseConfigured } from '@/lib/supabase'
 
 export function LoginPage() {
   const {
     user,
-    directory,
-    loginAs,
     loginWithPassword,
     isLoggingIn,
     isLoading, isError, refetch,
-    isDemoMode,
     passwordLoginError,
   } = useUser()
 
@@ -68,18 +64,9 @@ export function LoginPage() {
         </section>
 
         <section className="panel stack workspace-login-form">
-          <strong>{isDemoMode ? '選擇身分開始' : '帳號／密碼登入'}</strong>
-          {isDemoMode ? (
-            <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-              本機示範（未連線正式資料庫）
-            </p>
-          ) : (
-            <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-              請使用管理者開通的帳號登入。
-            </p>
-          )}
-
-          {!isDemoMode && isSupabaseConfigured ? (
+          <strong>帳號／密碼登入</strong>
+          <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>請使用管理者開通的帳號登入。</p>
+          {isSupabaseConfigured ? (
             <form className="stack" onSubmit={(e) => void onPasswordLogin(e)}>
               <div className="field">
                 <label htmlFor="login-account"><WorkIcon name="person" /> 帳號</label>
@@ -118,25 +105,7 @@ export function LoginPage() {
               </button>
             </form>
           ) : (
-            <div className="stack">
-              {directory.map((accountOption) => (
-                <button
-                  key={accountOption.id}
-                  type="button"
-                  className={`account-option${isBossLike(accountOption) ? ' is-admin' : ''}`}
-                  disabled={isLoggingIn}
-                  onClick={() => void loginAs(accountOption.id)}
-                >
-                  <div>
-                    <strong>{accountOption.name}</strong>
-                    <span>{accountOption.email || "示範帳號"}</span>
-                  </div>
-                  <span className="badge">
-                    {roleLevelNameOf(accountOption)}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <p role="alert">系統連線設定異常，請聯絡管理者。</p>
           )}
         </section>
       </div>

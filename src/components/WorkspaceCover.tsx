@@ -11,16 +11,6 @@ const MAX_BYTES = PERSONAL_COVER_MAX_BYTES
 const WIDTH = 1200
 const HEIGHT = 380
 
-function coverKey(account: string) {
-  return `engineering-preview-cover-v4:${account}`
-}
-function readCover(account: string) {
-  try {
-    const value = localStorage.getItem(coverKey(account))
-    return value?.startsWith('data:image/jpeg;base64,') ? value : null
-  } catch { return null }
-}
-
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
@@ -51,12 +41,11 @@ function compress(canvas: HTMLCanvasElement) {
   throw new Error('圖片無法壓縮到 200 KB 以內，請選擇其他圖片。')
 }
 
-/** Formal mode stores a single private account cover in Storage. Demo preferences stay local. */
-export function WorkspaceCover({ account, editable, formalUserId, children }: { account: string; editable: boolean; formalUserId?: string; children: ReactNode }) {
+/** Stores a single private account cover in Storage. */
+export function WorkspaceCover({ editable, formalUserId, children }: { editable: boolean; formalUserId?: string; children: ReactNode }) {
   const queryClient=useQueryClient()
   const cloud=usePersonalCover(formalUserId)
-  const [localCover, setLocalCover] = useState<string | null>(() => editable && !formalUserId ? readCover(account) : null)
-  const cover=formalUserId ? cloud.data ?? null : localCover
+  const cover=cloud.data ?? null
   const [saving,setSaving]=useState(false)
   const savingLock=useRef(false)
   const [sourceImage, setSourceImage] = useState<HTMLImageElement | null>(null)
@@ -118,7 +107,7 @@ export function WorkspaceCover({ account, editable, formalUserId, children }: { 
   }
 
   async function save() {
-    if (savingLock.current || loading || (formalUserId && (cloud.isLoading || cloud.isError))) return
+    if (!formalUserId || savingLock.current || loading || cloud.isLoading || cloud.isError) return
     savingLock.current=true
     setSaving(true)
     setError('')
@@ -128,15 +117,9 @@ export function WorkspaceCover({ account, editable, formalUserId, children }: { 
         renderCrop(canvas.current, sourceImage, zoom, x, y)
         next = compress(canvas.current)
       }
-      if(formalUserId) {
-        await savePersonalCover(formalUserId,next)
-        await queryClient.cancelQueries({queryKey:personalCoverKey(formalUserId),exact:true})
-        queryClient.setQueryData(personalCoverKey(formalUserId),next)
-      } else {
-        if (next) localStorage.setItem(coverKey(account), next)
-        else localStorage.removeItem(coverKey(account))
-        setLocalCover(next)
-      }
+      await savePersonalCover(formalUserId,next)
+      await queryClient.cancelQueries({queryKey:personalCoverKey(formalUserId),exact:true})
+      queryClient.setQueryData(personalCoverKey(formalUserId),next)
       setStatus(next ? '首頁背景已更新' : '已還原預設背景')
       dialog.current?.close()
     } catch (cause) {

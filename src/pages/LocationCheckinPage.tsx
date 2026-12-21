@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom'
 import { useUser } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { beginOnlineOperation } from '@/lib/onlineOperation'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { supabaseRepos } from '@/lib/supabaseRepos'
@@ -68,9 +67,7 @@ export function LocationCheckinPage() {
       setResult(null)
       try {
         connection.assertConnected()
-        const open = formal
-          ? await supabaseRepos.getOpenAttendance(user!.id, connection.assertConnected)
-          : localDb.getOpenAttendance(user!.id)
+        const open = await supabaseRepos.getOpenAttendance(user!.id, connection.assertConnected)
         if (cancelled || myRun !== runId.current) return
         if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
         connection.assertConnected()
@@ -91,8 +88,7 @@ export function LocationCheckinPage() {
         }
         if (cancelled || myRun !== runId.current) return
         connection.assertConnected()
-        const saved = formal
-          ? await supabaseRepos.createLocationCheckin(user!, {
+        const saved = await supabaseRepos.createLocationCheckin(user!, {
               label,
               address,
               latitude,
@@ -102,26 +98,6 @@ export function LocationCheckinPage() {
               assertConnected: connection.assertConnected,
               recordedAt: new Date(pos.timestamp).toISOString(),
             })
-          : (() => {
-              const open = localDb.getOpenAttendance(user!.id)
-              if (!open) throw new Error('請先上班打卡，再紀錄施工地點')
-              const row = {
-                id: crypto.randomUUID(),
-                organizationId: user!.organizationId,
-                userId: user!.id,
-                recordedAt: new Date().toISOString(),
-                source: 'web_gps' as const,
-                siteId: null,
-                label,
-                address,
-                latitude,
-                longitude,
-                note: null,
-                attendanceId: open?.id ?? null,
-              }
-              localDb.saveLocationCheckin(row)
-              return row
-            })()
         if (cancelled || myRun !== runId.current) return
         setResult({
           recordedAt: saved.recordedAt,
