@@ -25,7 +25,7 @@ SELECT set_config('ci.canonical_media_restricted',(SELECT object_key FROM r2_pri
 SELECT set_config('ci.canonical_media_receipt',(SELECT object_key FROM r2_private.media_objects WHERE id='f2720000-0000-4000-8000-000000000004'),true);
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
 DO $worker$
 DECLARE b uuid:='ac720000-0000-4000-8000-000000000002';
  worker uuid:=current_setting('ci.canonical_b_profile')::uuid;
@@ -65,7 +65,7 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN IF SQLERRM='unverified physical deletion accepted' THEN RAISE; END IF; END;
 END $worker$;
 -- A owner cannot use the same canonical login to finalize B media deletion.
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN
  IF public.r2_read_locator(current_setting('ci.canonical_media_a'))->>'object_key' IS DISTINCT FROM current_setting('ci.canonical_media_a')
  OR public.r2_read_locator(current_setting('ci.canonical_media_b')) IS NOT NULL
@@ -81,14 +81,14 @@ SELECT set_config('request.jwt.claims','{}',true);
 UPDATE r2_private.media_objects SET state='released' WHERE id='f2720000-0000-4000-8000-000000000002' AND state='delete_pending';
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
 DO $$ BEGIN
  IF public.confirm_construction_photo_delete(ARRAY['f2720000-0000-4000-8000-000000000002'::uuid])<>1
  OR public.current_team_storage_usage()->>'used_bytes' IS DISTINCT FROM '500' THEN RAISE EXCEPTION 'B deletion/usage not finalized'; END IF;
 END $$;
 -- Independent B owner verifies audit identity and that other evidence survives.
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
 DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002' AND action='photo.delete' AND actor_id=current_setting('ci.canonical_b_profile')::uuid AND target_id='f2720000-0000-4000-8000-000000000002')
  OR public.r2_read_locator(current_setting('ci.canonical_media_restricted')) IS NULL
@@ -96,4 +96,4 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'B deletion audit or evidence incorrect'; END IF;
 END $$;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);

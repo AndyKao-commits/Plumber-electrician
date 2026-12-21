@@ -2,7 +2,8 @@
 BEGIN;
 -- Fail explicitly if CI bootstrap has not provided the relevant Auth catalog.
 DO $$ BEGIN
- IF to_regclass('auth.sessions') IS NULL OR to_regprocedure('auth.jwt()') IS NULL
+ IF to_regclass('auth.sessions') IS NULL OR to_regclass('auth.mfa_factors') IS NULL OR to_regprocedure('auth.jwt()') IS NULL
+ OR has_table_privilege('authenticated','auth.mfa_factors','SELECT') OR has_table_privilege('anon','auth.mfa_factors','SELECT') OR has_table_privilege('service_role','auth.mfa_factors','UPDATE')
  OR has_table_privilege('authenticated','auth.sessions','SELECT')
  OR has_table_privilege('anon','auth.sessions','SELECT')
  OR has_table_privilege('service_role','auth.sessions','UPDATE') THEN RAISE EXCEPTION 'invalid isolated Auth fixture'; END IF;
@@ -71,14 +72,14 @@ END $$;
 RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 DO $$ BEGIN
  IF public.current_user_org_id() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000001'::uuid
  OR NOT public.current_user_is_boss_like() OR NOT public.workspace_platform_operator()
  OR (SELECT count(*) FROM public.sites)<>1 THEN RAISE EXCEPTION 'A session not isolated'; END IF;
 END $$;
 SELECT set_config('ci.canonical_shift_a',(public.clock_in_with_address_atomic(25.03,121.51,'CI A','CI address A')).id::text,true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002","role":"authenticated","user_metadata":{"organization_id":"ac720000-0000-4000-8000-000000000001","role":"owner"}}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002","role":"authenticated","user_metadata":{"organization_id":"ac720000-0000-4000-8000-000000000001","role":"owner"}}',true);
 DO $$ BEGIN
  IF auth.uid() IS DISTINCT FROM 'bc720000-0000-4000-8000-000000000001'::uuid
  OR workspace_private.candidate_current_profile() IS DISTINCT FROM current_setting('ci.canonical_b_profile')::uuid
@@ -96,7 +97,7 @@ END $$;
 \ir fixtures/canonical_media_domains.sql
 \ir fixtures/canonical_quote_billing.sql
 -- A second tab with the same auth.uid() retains its original scope.
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.canonical_shift_a')::uuid)
  OR EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.canonical_shift_b')::uuid) THEN RAISE EXCEPTION 'A tab re-scoped'; END IF;
@@ -104,10 +105,10 @@ END $$;
 -- Foreign/malformed/absent sessions must not fall back to the original team.
 DO $$ DECLARE sid text; BEGIN
  FOREACH sid IN ARRAY ARRAY['dc720000-0000-4000-8000-000000000003','dc720000-0000-4000-8000-000000000004','invalid','dc720000-0000-4000-8000-000000000099',''] LOOP
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',auth.uid(),'session_id',sid)::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',auth.uid(),'aal','aal1','session_id',sid)::text,true);
   IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'invalid session fell back'; END IF;
  END LOOP;
- PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',auth.uid(),'user_metadata',jsonb_build_object('session_id','dc720000-0000-4000-8000-000000000001'))::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',auth.uid(),'aal','aal1','user_metadata',jsonb_build_object('session_id','dc720000-0000-4000-8000-000000000001'))::text,true);
  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'metadata session forged'; END IF;
 END $$;
 RESET ROLE;
@@ -130,7 +131,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
 DO $$ BEGIN
  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) OR public.current_user_is_boss_like() THEN RAISE EXCEPTION 'disabled membership fell back'; END IF;
 END $$;
@@ -140,6 +141,46 @@ DELETE FROM auth.sessions WHERE id='dc720000-0000-4000-8000-000000000002';
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'revoked auth session still authorized'; END IF;
+END $$;
+RESET ROLE;
+-- A new verified factor invalidates already bound and unbound AAL1 access.
+INSERT INTO auth.mfa_factors(id,user_id,status,factor_type) VALUES
+ ('fc720000-0000-4000-8000-000000000001','bc720000-0000-4000-8000-000000000001','verified','totp');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'verified MFA did not revoke AAL1 business access'; END IF;
+END $$;
+RESET ROLE;
+SET LOCAL ROLE service_role;
+DO $$ BEGIN
+ IF public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001',NULL) IS NOT NULL THEN RAISE EXCEPTION 'AAL1 source preflight succeeded after MFA'; END IF;
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000005','ac720000-0000-4000-8000-000000000001'); RAISE EXCEPTION 'AAL1 service bind succeeded after MFA'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+UPDATE auth.sessions SET aal='aal2',factor_id='fc720000-0000-4000-8000-000000000001' WHERE id='dc720000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'old AAL1 claim used upgraded session'; END IF;
+END $$;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal2","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000001'::uuid OR (SELECT count(*) FROM public.sites)<>1 THEN RAISE EXCEPTION 'verified AAL2 denied or scope leaked'; END IF;
+END $$;
+RESET ROLE;
+SET LOCAL ROLE service_role;
+DO $$ BEGIN
+ BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000005','ac720000-0000-4000-8000-000000000001'); RAISE EXCEPTION 'AAL2 source downgraded'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+UPDATE auth.sessions SET aal='aal2',factor_id='fc720000-0000-4000-8000-000000000001' WHERE id='dc720000-0000-4000-8000-000000000005';
+SET LOCAL ROLE service_role;
+SELECT public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000005','ac720000-0000-4000-8000-000000000001');
+RESET ROLE;
+DELETE FROM auth.mfa_factors WHERE id='fc720000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'removed factor retained AAL2 access'; END IF;
 END $$;
 RESET ROLE;
 ROLLBACK;

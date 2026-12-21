@@ -49,7 +49,7 @@ BEGIN
 END $worker$;
 -- Independent B owner can process B-worker records; A owner cannot.
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","session_id":"dc720000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003","role":"authenticated"}',true);
 DO $owner$
 DECLARE b uuid:='ac720000-0000-4000-8000-000000000002';
  worker uuid:=current_setting('ci.canonical_b_profile')::uuid;
@@ -77,7 +77,7 @@ BEGIN
 END $owner$;
 -- Return to the same canonical person as B worker: personal payroll only.
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
 DO $$ BEGIN
  IF (SELECT amount FROM public.salary_entries WHERE id='f1720000-0000-4000-8000-000000000005') IS DISTINCT FROM 1200::numeric
  OR EXISTS(SELECT 1 FROM public.salary_entries WHERE id='f1720000-0000-4000-8000-000000000006')
@@ -88,7 +88,7 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'B worker payroll isolation failed'; END IF;
 END $$;
 -- A owner (same Auth sub as B worker) must not see or mutate B financial records.
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
 DO $$ DECLARE t text; n bigint; BEGIN
  FOREACH t IN ARRAY ARRAY['expense_reports','cash_receipt_reports','employee_advances','employee_pay_settings','salary_entries','salary_payments','salary_entry_corrections','salary_statements','notices','attendance_corrections','audit_logs'] LOOP
   EXECUTE format('SELECT count(*) FROM public.%I WHERE organization_id=$1',t) INTO n USING 'ac720000-0000-4000-8000-000000000002'::uuid;

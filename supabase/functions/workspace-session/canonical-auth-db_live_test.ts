@@ -3,6 +3,7 @@
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {createCanonicalAuthAdapter} from './canonical-adapter.ts'
 import {issueCanonicalWorkspaceSession as issue} from './canonical-issuer.ts'
+import {totp} from './canonical-live-totp.ts'
 
 function check(value:unknown,label:string):asserts value {if(!value)throw Error(label)}
 const url=Deno.env.get('AUTH_CI_URL')??'', anonKey=Deno.env.get('AUTH_CI_ANON')??'', serviceKey=Deno.env.get('AUTH_CI_SERVICE')??''
@@ -118,5 +119,30 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  const keep=await alice.c.auth.refreshSession({refresh_token:alice.session.refresh_token})
  check(!keep.error&&keep.data.session,'original scope refresh failed after B revoke')
  await assertScope(keep.data.session.access_token,A,'boss',siteA)
+ // Real verified factor must deny AAL1 access at the DB even without
+ // calling the candidate adapter. An upgraded AAL2 JWT survives that gate.
+ const originalAal1=keep.data.session.access_token
+ const {data:factor,error:enrollError}=await alice.c.auth.mfa.enroll({factorType:'totp',friendlyName:'CI DB TOTP'})
+ check(!enrollError&&factor?.totp?.secret,'real DB MFA enrollment')
+ const remaining=30000-Date.now()%30000
+ if(remaining<1500)await new Promise(r=>setTimeout(r,remaining+100))
+ const {data:upgraded,error:upgradeError}=await alice.c.auth.mfa.challengeAndVerify({factorId:factor.id,code:await totp(factor.totp.secret)})
+ check(!upgradeError&&upgraded?.access_token,'real DB MFA upgrade')
+ await assertScope(originalAal1,null,null,null)
+ await assertScope(upgraded.access_token,A,'boss',siteA)
+ // A signed AAL1 session minted by password after MFA cannot access a
+ // team or bind via the service-only RPC. Do not depend on Edge checks.
+ const {data:userData,error:userError}=await admin.auth.admin.getUserById(alice.id)
+ check(!userError&&userData.user?.email,'synthetic email lookup')
+ const lower=await client().auth.signInWithPassword({email:userData.user.email,password})
+ check(!lower.error&&lower.data.session,'real post-MFA password sign-in')
+ await assertScope(lower.data.session.access_token,null,null,null)
+ function sid(token:string):string{
+  const base=token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')
+  return JSON.parse(atob(base.padEnd(Math.ceil(base.length/4)*4,'='))).session_id
+ }
+ const refused=await admin.rpc('candidate_bind_workspace_session',{p_account:alice.id,p_source_session:sid(upgraded.access_token),p_session:sid(lower.data.session.access_token),p_org:B})
+ check(refused.error,'real service RPC downgraded MFA')
+ await adapter.revokeFresh(lower.data.session.access_token)
  // No production cleanup operation: workflow always destroys the entire stack.
 })

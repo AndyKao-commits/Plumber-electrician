@@ -12,13 +12,30 @@ CREATE TABLE workspace_private.candidate_session_scopes (
 ALTER TABLE workspace_private.candidate_session_scopes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON workspace_private.candidate_session_scopes FROM PUBLIC,anon,authenticated,service_role;
 
+-- Read current Auth assurance from the protected catalog, rather than
+-- trusting the caller's declared AAL or an older signed claim alone.
+-- An AAL1 session is ineligible as soon as a factor is verified. An AAL2
+-- session must still have its verified factor on the same Auth account.
+CREATE FUNCTION workspace_private.candidate_session_aal(p_account uuid,p_session uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT s.aal::text FROM auth.sessions s
+ WHERE s.id=p_session AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now())
+ AND (
+  (s.aal::text='aal1' AND NOT EXISTS(SELECT 1 FROM auth.mfa_factors f
+    WHERE f.user_id=p_account AND f.status::text='verified'))
+  OR (s.aal::text='aal2' AND EXISTS(SELECT 1 FROM auth.mfa_factors f
+    WHERE f.id=s.factor_id AND f.user_id=p_account AND f.status::text='verified'))
+ )
+$$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_session_aal(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 -- Only the trusted switch service may bind a fresh session. The verified
 -- session must belong to the same canonical account; membership is checked
 -- again on every request. A scope row is deliberately retained as a tombstone
 -- if the session or membership is revoked, preventing silent fallback to A.
 CREATE FUNCTION public.candidate_bind_workspace_session(p_account uuid,p_source_session uuid,p_session uuid,p_org uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE v_profile uuid; v_session_count int;
+DECLARE v_profile uuid; v_session_count int; v_source_aal text; v_fresh_aal text;
 BEGIN
  IF p_account IS NULL OR p_source_session IS NULL OR p_session IS NULL OR p_org IS NULL OR p_source_session=p_session
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
@@ -32,7 +49,9 @@ BEGIN
    AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now())
   ORDER BY s.id FOR SHARE
  ) valid_sessions;
- IF v_session_count<>2 OR (EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=p_source_session)
+ v_source_aal:=workspace_private.candidate_session_aal(p_account,p_source_session);
+ v_fresh_aal:=workspace_private.candidate_session_aal(p_account,p_session);
+ IF v_session_count<>2 OR v_source_aal IS NULL OR v_fresh_aal IS DISTINCT FROM v_source_aal OR (EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=p_source_session)
  AND workspace_private.candidate_profile_for(p_account,p_source_session) IS NULL)
  THEN RAISE EXCEPTION 'invalid source or fresh session' USING ERRCODE='42501'; END IF;
  -- Unbound password login may select an active second team even if its
@@ -55,7 +74,7 @@ RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog
 DECLARE v_scope workspace_private.candidate_session_scopes%ROWTYPE; v_profile uuid;
 BEGIN
  IF p_account IS NULL OR p_session IS NULL
- OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now()))
+ OR workspace_private.candidate_session_aal(p_account,p_session) IS NULL
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN RETURN NULL; END IF;
  SELECT * INTO v_scope FROM workspace_private.candidate_session_scopes WHERE session_id=p_session;
@@ -81,6 +100,7 @@ RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog
 DECLARE v_sid text:=auth.jwt()->>'session_id';
 BEGIN
  IF v_sid IS NULL OR v_sid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN NULL; END IF;
+ IF (auth.jwt()->>'aal') IS DISTINCT FROM workspace_private.candidate_session_aal(auth.uid(),v_sid::uuid) THEN RETURN NULL; END IF;
  RETURN workspace_private.candidate_profile_for(auth.uid(),v_sid::uuid);
 END $$;
 REVOKE ALL ON FUNCTION workspace_private.candidate_current_profile() FROM PUBLIC,anon,authenticated,service_role;
@@ -93,7 +113,7 @@ RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalo
 DECLARE v_current uuid;
 BEGIN
  IF p_account IS NULL OR p_source_session IS NULL
- OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_source_session AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now()))
+ OR workspace_private.candidate_session_aal(p_account,p_source_session) IS NULL
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password)
  THEN RETURN NULL; END IF;

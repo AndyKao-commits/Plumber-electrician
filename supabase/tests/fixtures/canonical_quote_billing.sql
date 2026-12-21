@@ -37,7 +37,7 @@ VALUES('f3720000-0000-4000-8000-000000000008',current_setting('ci.canonical_d_or
 -- A owner is a B worker, not a B administrator.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
 DO $$ BEGIN
  IF EXISTS(SELECT 1 FROM public.quotations) OR EXISTS(SELECT 1 FROM public.billing_documents)
  THEN RAISE EXCEPTION 'B worker inherited A quote authority'; END IF;
@@ -46,13 +46,13 @@ DO $$ BEGIN
 END $$;
 -- B owner changes the profile through the existing protected RPC, not a raw UPDATE.
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
 SELECT (public.boss_set_member_access(current_setting('ci.canonical_b_profile')::uuid,NULL,'admin',false)).access_template;
 RESET ROLE;
 UPDATE public.organization_memberships SET role='admin' WHERE user_id='bc720000-0000-4000-8000-000000000001' AND organization_id='ac720000-0000-4000-8000-000000000002';
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
 DO $admin$
 DECLARE b uuid:='ac720000-0000-4000-8000-000000000002'; p uuid:=current_setting('ci.canonical_b_profile')::uuid;
  q uuid:='f3720000-0000-4000-8000-000000000003'; v uuid:='f3720000-0000-4000-8000-000000000009';
@@ -71,14 +71,14 @@ BEGIN
 END $admin$;
 -- B owner changes the profile through the existing protected RPC, not a raw UPDATE.
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
 SELECT (public.boss_set_member_access(current_setting('ci.canonical_b_profile')::uuid,NULL,'member',false)).access_template;
 RESET ROLE;
 UPDATE public.organization_memberships SET role='member' WHERE user_id='bc720000-0000-4000-8000-000000000001' AND organization_id='ac720000-0000-4000-8000-000000000002';
 -- D owner with a non-owner canonical root exercises owner-only APIs and RLS.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000003',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","session_id":"dc720000-0000-4000-8000-000000000007"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000007"}',true);
 DO $owner$
 DECLARE org uuid:=current_setting('ci.canonical_d_org')::uuid; actor uuid:=current_setting('ci.canonical_d_profile')::uuid;
  q uuid:='f3720000-0000-4000-8000-000000000001'; d uuid:='f3720000-0000-4000-8000-000000000006';
@@ -130,7 +130,7 @@ BEGIN
  RAISE EXCEPTION 'D owner read A quote preview'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $owner$;
 -- Same canonical D person, original A member session: no D owner access.
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","session_id":"dc720000-0000-4000-8000-000000000006"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000006"}',true);
 DO $$ BEGIN
  IF public.current_user_is_boss_like() OR EXISTS(SELECT 1 FROM public.quotations) THEN RAISE EXCEPTION 'D owner leaked into A member'; END IF;
  BEGIN PERFORM public.get_quote_delete_preview('f3720000-0000-4000-8000-000000000001');
@@ -138,7 +138,7 @@ DO $$ BEGIN
 END $$;
 -- A owner cannot access D despite sharing team A with the D person.
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
-SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN
  IF (SELECT count(*) FROM public.quotations)<>1 OR EXISTS(SELECT 1 FROM public.quotations WHERE id='f3720000-0000-4000-8000-000000000001')
  THEN RAISE EXCEPTION 'A owner saw foreign quote'; END IF;

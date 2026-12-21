@@ -12,14 +12,23 @@ BEGIN
  OR EXISTS(SELECT 1 FROM auth.users)
  THEN RAISE EXCEPTION 'Only the empty PG17 CI Auth session fixture may be initialized'; END IF;
 END $guard$;
--- Only the five relevant catalog fields, checked against the hosted schema.
+-- Only the session and factor fields needed for CI, checked against the hosted schema.
 CREATE TABLE auth.sessions (
  id uuid PRIMARY KEY,
  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
  created_at timestamptz,
  updated_at timestamptz,
- not_after timestamptz
+ not_after timestamptz,
+ aal text DEFAULT 'aal1',
+ factor_id uuid
 );
+CREATE TABLE auth.mfa_factors (
+ id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ status text NOT NULL, factor_type text NOT NULL
+);
+ALTER TABLE auth.mfa_factors ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON auth.mfa_factors FROM PUBLIC,anon,authenticated,service_role,postgres;
+GRANT SELECT,INSERT,UPDATE,DELETE ON auth.mfa_factors TO postgres;
 ALTER TABLE auth.sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON auth.sessions FROM PUBLIC,anon,authenticated,service_role,postgres;
 GRANT SELECT,INSERT,UPDATE,DELETE ON auth.sessions TO postgres;
