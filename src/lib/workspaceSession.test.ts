@@ -46,6 +46,33 @@ describe('immutable workspace session switch',()=>{
   await expect(switchFormalWorkspace(org)).rejects.toThrow(/中斷/)
   expect(f.invoke).toHaveBeenCalledOnce();expect(f.sourceSignOut).not.toHaveBeenCalled()
  })
+ it('rejects a verified token for another actor and preserves the existing tab session',async()=>{
+  storage.set('active-key','prior-tab-key')
+  f.verify.mockResolvedValue({data:{session:{},user:{id:other}},error:null})
+  await expect(switchFormalWorkspace(org)).rejects.toThrow(/驗證失敗/)
+  expect(f.profile).not.toHaveBeenCalled();expect(f.nextSignOut).toHaveBeenCalled()
+  expect(f.sourceSignOut).not.toHaveBeenCalled();expect(f.pushStop).not.toHaveBeenCalled()
+  expect(storage.get('active-key')).toBe('prior-tab-key');expect(replace).not.toHaveBeenCalled()
+ })
+ it('rejects a verified actor whose organization is not the requested one',async()=>{
+  f.profile.mockResolvedValue({data:{id:actor,organization_id:other,account_status:'active'},error:null})
+  await expect(switchFormalWorkspace(org)).rejects.toThrow()
+  expect(f.nextSignOut).toHaveBeenCalled();expect(f.sourceSignOut).not.toHaveBeenCalled()
+  expect(storage.get('active-key')).toBeUndefined();expect(replace).not.toHaveBeenCalled()
+ })
+ it('does not carry the old team session into the new tab context even after old sign-out transport failure',async()=>{
+  storage.set('active-key','prior-tab-key')
+  f.sourceSignOut.mockRejectedValue(new Error('transport'))
+  await switchFormalWorkspace(org)
+  expect(storage.get('active-key')).toMatch(/^eg-workspace-/)
+  expect(replace).toHaveBeenCalledWith('/')
+ })
+ it('fails closed when old notification cleanup fails',async()=>{
+  f.pushStop.mockRejectedValue(new Error('cleanup'))
+  await expect(switchFormalWorkspace(org)).rejects.toThrow('cleanup')
+  expect(f.nextSignOut).toHaveBeenCalled();expect(f.sourceSignOut).not.toHaveBeenCalled()
+  expect(storage.get('active-key')).toBeUndefined();expect(replace).not.toHaveBeenCalled()
+ })
  it('provisioning submits only explicit invitation code; never a role or actor id',async()=>{
   await expect(provisionWorkspace('join',org)).resolves.toBe(org)
   expect(f.invoke).toHaveBeenCalledWith('workspace-session',{body:{action:'join',code:org}})

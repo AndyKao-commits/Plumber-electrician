@@ -62,3 +62,12 @@ Deno.test('download requires a single authorized logical path and returns binary
  const denied=await handleR2MediaRead(req([path.replace(/1$/,'2')]),deps)
  if(denied.status!==404||reads!==1)throw Error('unauthorized read')
 })
+
+Deno.test('mixed-team batch signs only caller-authorized entries',async()=>{
+ const foreign=path.replace(/^a0000000-0000-4000-8000-000000000001/,'a0000000-0000-4000-8000-000000000002')
+ const f=fixture({[path]:{path,object_key:path}})
+ const r=await handleR2MediaRead(request([foreign,path]),f.deps)
+ const j=await r.json()
+ assert(r.status===200&&j.files.length===1&&j.files[0].path===path)
+ assert(f.calls.includes('locate:'+foreign)&&f.calls.filter(x=>x.startsWith('sign:')).join()==='sign:'+path)
+})

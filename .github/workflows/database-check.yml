@@ -202,6 +202,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/organization_membership_limits.sql
       - name: Team storage totals and private workspace covers
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/workspace_usage_and_personal_cover.sql
+      - name: Cross-team role and populated business-data isolation matrix
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/platform_tenant_boundary_matrix.sql
       - name: Secure cross-team actor and invitation isolation
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/secure_workspace_switch.sql
       - name: R2 quota ledger authorization and object lifecycle
