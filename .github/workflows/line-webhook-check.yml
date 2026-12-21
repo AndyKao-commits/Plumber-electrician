@@ -108,6 +108,27 @@ jobs:
           set +a
           export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
           deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE --allow-net=esm.sh,127.0.0.1:54321,127.0.0.1:18080 supabase/functions/workspace-session/canonical-auth-db_live_test.ts
+      - name: Setup Node for browser fixture
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build isolated browser fixture with locked web SDK
+        run: |
+          npm ci
+          export CANONICAL_BROWSER_DIST="$RUNNER_TEMP/canonical-browser-dist"
+          ./node_modules/.bin/vite build --config supabase/tests/canonical-browser/vite.config.mjs
+      - name: Chromium two-tab and mobile viewport real application API acceptance
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
+          export CANONICAL_BROWSER_DIST="$RUNNER_TEMP/canonical-browser-dist"
+          CANONICAL_CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          export CANONICAL_CHROME_PATH
+          deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE,CANONICAL_BROWSER_DIST,RUNNER_TEMP,CANONICAL_CHROME_PATH,PATH,HOME --allow-run=node --allow-read="$CANONICAL_BROWSER_DIST" --allow-net=esm.sh,127.0.0.1:54321,127.0.0.1:18081 supabase/functions/workspace-session/canonical-browser_live_test.ts
       - name: Remove disposable stack
         if: always()
         run: |
