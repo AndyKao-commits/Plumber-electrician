@@ -59,7 +59,8 @@
 - 在隔離 CI 新增候選 SQL：開通團隊只新增業務 profile、同一 Auth account 各 session 固定團隊、角色/停權/撤權即時查核，並利用既有工地 RLS 和出勤 RPC 進行回滾式驗證。尚非正式 Migration，不更動網站或 LINE 的現行登入方式。
 - Database #606 失敗於裸 PG17 缺少 auth.sessions。僅在既有空白 CI 容器建立五欄 Auth catalog fixture（不模擬真正的 Auth API）；Database #607 的候選步驟已通過，剩餘回歸待 CI。
 - 新增候選 Edge session 發行協調程式與 5 組測試（本機相容測試通過），不接入 production index。DB 綁定同時確認並鎖定 source/fresh session，同一 session 不得重新綁定；新增過期 source、舊 session 重用與 metadata 偽造拒絕測試。
-- 尚須逐項移轉現有授權與 Edge Function、實作可信 Auth adapter，完成真實 Auth、LINE、R2 及手機驗收後才可結案。
+- 上一筆 #608、#730、#570、#71 全部通過；本輪新增候選 service-only 目標 preflight 及 Auth SDK 轉接層，使用 SDK + 模擬 HTTP 驗證（本機 4 組通過），阻擋錯誤 link/JWT、MFA 或未授權團隊、綁定失敗時 local revoke。未接入 production index 或建立真正 Auth session。
+- 尚須逐項移轉現有授權與 Edge Function、驗證真實 Auth 發行競爭、MFA/初始改密及 refresh，完成 LINE、R2 及手機驗收後才可結案。
 
 ### 對外開放阻礙（不得提前標記完成）
 

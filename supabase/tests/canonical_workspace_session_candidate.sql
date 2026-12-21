@@ -45,12 +45,20 @@ DO $$ BEGIN
  OR (SELECT count(*) FROM public.organization_memberships WHERE user_id='bc720000-0000-4000-8000-000000000001')<>2 THEN RAISE EXCEPTION 'not one canonical account'; END IF;
  IF has_function_privilege('authenticated','public.candidate_bind_workspace_session(uuid,uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('anon','public.candidate_bind_workspace_session(uuid,uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.candidate_provision_workspace(uuid,uuid,uuid,text)','EXECUTE')
  OR has_table_privilege('authenticated','workspace_private.candidate_session_scopes','SELECT')
  OR has_table_privilege('service_role','workspace_private.candidate_session_scopes','UPDATE') THEN RAISE EXCEPTION 'scope authority exposed'; END IF;
 END $$;
 SET LOCAL ROLE service_role;
 DO $$ BEGIN
+ IF public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000002')->>'profile_id' IS DISTINCT FROM current_setting('ci.canonical_b_profile')
+ OR public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001',NULL)->>'profile_id' IS DISTINCT FROM 'bc720000-0000-4000-8000-000000000001'
+ OR public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000003') IS NOT NULL
+ OR public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000003',NULL) IS NOT NULL
+ OR public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000004',NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'candidate preflight authorization failed'; END IF;
  IF public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000002')
  IS DISTINCT FROM current_setting('ci.canonical_b_profile')::uuid THEN RAISE EXCEPTION 'wrong B profile'; END IF;
  BEGIN PERFORM public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000001'); RAISE EXCEPTION 'session rebound'; EXCEPTION WHEN unique_violation THEN NULL; END;
@@ -100,7 +108,24 @@ DO $$ DECLARE sid text; BEGIN
  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'metadata session forged'; END IF;
 END $$;
 RESET ROLE;
+-- The primary team cannot lock a person out of their other active team.
+UPDATE public.profiles SET account_status='disabled' WHERE id='bc720000-0000-4000-8000-000000000001';
+SET LOCAL ROLE service_role;
+DO $$ BEGIN
+ IF public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001',NULL)->>'profile_id' IS DISTINCT FROM current_setting('ci.canonical_b_profile')
+ OR public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000001') IS NOT NULL
+ THEN RAISE EXCEPTION 'disabled original team prevented active second team or remained visible'; END IF;
+END $$;
+RESET ROLE;
+UPDATE public.profiles SET account_status='active' WHERE id='bc720000-0000-4000-8000-000000000001';
 UPDATE public.profiles SET account_status='disabled' WHERE id=current_setting('ci.canonical_b_profile')::uuid;
+SET LOCAL ROLE service_role;
+DO $$ BEGIN
+ IF public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002',NULL) IS NOT NULL
+ OR public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000001','ac720000-0000-4000-8000-000000000002') IS NOT NULL
+ THEN RAISE EXCEPTION 'disabled scope preflight accepted'; END IF;
+END $$;
+RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
 DO $$ BEGIN

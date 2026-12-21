@@ -86,6 +86,34 @@ END $$;
 REVOKE ALL ON FUNCTION workspace_private.candidate_current_profile() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION workspace_private.candidate_current_profile() TO authenticated;
 
+-- Service-only preflight before Auth issuance. Binding independently
+-- rechecks the same source and target after issuance; no TOCTOU authority.
+CREATE FUNCTION public.candidate_resolve_workspace(p_account uuid,p_source_session uuid,p_org uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_current uuid;
+BEGIN
+ IF p_account IS NULL OR p_source_session IS NULL
+ OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_source_session AND s.user_id=p_account AND (s.not_after IS NULL OR s.not_after>now()))
+ OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
+ OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password)
+ THEN RETURN NULL; END IF;
+ v_current:=workspace_private.candidate_profile_for(p_account,p_source_session);
+ IF v_current IS NULL AND EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=p_source_session)
+ THEN RETURN NULL; END IF;
+ RETURN (
+  SELECT jsonb_build_object('profile_id',p.id,'organization_id',p.organization_id)
+  FROM public.organization_memberships m
+  LEFT JOIN workspace_private.account_actors a ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+  JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id) AND p.organization_id=m.organization_id
+  WHERE m.user_id=p_account AND (p_org IS NULL OR m.organization_id=p_org)
+   AND p.account_status='active' AND NOT p.must_change_password
+  ORDER BY (p.id=v_current) DESC NULLS LAST, (p.id=p_account) DESC, p.id
+  LIMIT 1
+ );
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_resolve_workspace(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_resolve_workspace(uuid,uuid,uuid) TO service_role;
+
 -- Provisioning now creates only a team profile, never an Auth user. All
 -- invitation/slot changes are atomic and the canonical account is locked.
 CREATE FUNCTION public.candidate_provision_workspace(p_account uuid,p_session uuid,p_invite uuid,p_name text)

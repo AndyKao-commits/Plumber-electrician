@@ -22,6 +22,8 @@ jobs:
         run: deno test supabase/functions/admin-create-member/authorization_test.ts
       - name: Workspace session allowlisted protocol
         run: deno test supabase/functions/workspace-session/protocol_test.ts supabase/functions/workspace-session/canonical-issuer_test.ts
+      - name: Candidate canonical Auth SDK adapter with isolated HTTP fixtures
+        run: deno test --no-check --allow-net=esm.sh supabase/functions/workspace-session/canonical-adapter_test.ts
       - name: Unified LINE menu and safe retirement
         run: deno test supabase/functions/line-rich-menu-admin/unify_test.ts
       - name: R2 private storage transport tests
