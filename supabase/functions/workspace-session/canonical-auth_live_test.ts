@@ -106,7 +106,7 @@ Deno.test('real local Auth: verified TOTP and AAL2 are not downgraded by candida
   check((await adapter.verify(old.access_token))?.accountId===account,'eligible before TOTP enrollment')
   // Enroll while the source and the admin factor preflight were still AAL1.
   // Interpose ONLY in the disposable Auth request, before password reauth.
-  let enrolled=false,aal2Token=''
+  let enrolled=false,aal2Token='',undeliveredRefresh=''
   const racing=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password,fetch:async(input,init)=>{
    const req=new Request(input,init)
    check(new URL(req.url).origin===url,'local MFA URL only')
@@ -121,7 +121,12 @@ Deno.test('real local Auth: verified TOTP and AAL2 are not downgraded by candida
     aal2Token=verified.access_token
     enrolled=true
    }
-   return fetch(req)
+   const response=await fetch(req)
+   if(new URL(req.url).pathname==='/auth/v1/token'&&response.ok){
+    const body=await response.clone().json()
+    if(typeof body.refresh_token==='string')undeliveredRefresh=body.refresh_token
+   }
+   return response
   }})
   let bindCalls=0
   const result=await issue(old.access_token,org,{
@@ -130,6 +135,9 @@ Deno.test('real local Auth: verified TOTP and AAL2 are not downgraded by candida
    async bind(){bindCalls++;return profile},
   })
   check(enrolled&&aal2Token&&result===null&&bindCalls===0,'MFA enrollment race delivered or bound a candidate session')
+  check(undeliveredRefresh,'race issued password session')
+  const revoked=await client().auth.refreshSession({refresh_token:undeliveredRefresh})
+  check(revoked.error,'undelivered MFA race session was not revoked')
   const {data:factors,error:factorError}=await admin.auth.admin.mfa.listFactors({userId:account})
   check(!factorError&&factors?.factors.some(f=>f.status==='verified'),'real verified factor exists')
   const {data:level,error:levelError}=await initial.auth.mfa.getAuthenticatorAssuranceLevel()

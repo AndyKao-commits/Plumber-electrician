@@ -144,5 +144,27 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  const refused=await admin.rpc('candidate_bind_workspace_session',{p_account:alice.id,p_source_session:sid(upgraded.access_token),p_session:sid(lower.data.session.access_token),p_org:B})
  check(refused.error,'real service RPC downgraded MFA')
  await adapter.revokeFresh(lower.data.session.access_token)
+ // Positive candidate path: a fresh password session must complete its own
+ // TOTP challenge before B's scope is bound. Use a new time window so the
+ // test does not depend on whether Auth permits reuse of the previous OTP.
+ // Make the rejected code deterministically different from the current OTP.
+ const actual=await totp(factor.totp.secret)
+ const incorrect=actual==='000000'?'000001':'000000'
+ const wrongMfa=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password,reauthTotp:{factorId:factor.id,code:incorrect}})
+ check(await issue(upgraded.access_token,B,wrongMfa)===null,'incorrect TOTP was accepted')
+ check(await wrongMfa.verify(originalAal1)===null,'old AAL1 admitted to TOTP reauth path')
+ await new Promise(r=>setTimeout(r,30000-Date.now()%30000+150))
+ const mfaAdapter=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password,reauthTotp:{factorId:factor.id,code:await totp(factor.totp.secret)}})
+ const mfaSwitch=await issue(upgraded.access_token,B,mfaAdapter)
+ check(mfaSwitch&&mfaSwitch.profileId===bProfile&&mfaSwitch.organizationId===B,'verified AAL2 team switch failed')
+ const mfaPrincipal=await mfaAdapter.verify(mfaSwitch.accessToken)
+ check(mfaPrincipal?.assurance==='aal2'&&mfaPrincipal.accountId===alice.id&&mfaPrincipal.sessionId!==sid(upgraded.access_token),'fresh switch assurance or identity mismatch')
+ await Promise.all([assertScope(mfaSwitch.accessToken,B,'member',siteB),assertScope(upgraded.access_token,A,'boss',siteA)])
+ const mfaRefresh=await client().auth.refreshSession({refresh_token:mfaSwitch.refreshToken})
+ check(!mfaRefresh.error&&mfaRefresh.data.session,'MFA team refresh denied')
+ await assertScope(mfaRefresh.data.session.access_token,B,'member',siteB)
+ await mfaAdapter.revokeFresh(mfaRefresh.data.session.access_token)
+ await assertScope(mfaRefresh.data.session.access_token,null,null,null)
+ await assertScope(upgraded.access_token,A,'boss',siteA)
  // No production cleanup operation: workflow always destroys the entire stack.
 })
