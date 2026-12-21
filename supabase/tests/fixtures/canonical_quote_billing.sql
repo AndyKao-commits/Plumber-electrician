@@ -44,11 +44,11 @@ DO $$ BEGIN
  BEGIN PERFORM public.manage_billing_record('f3720000-0000-4000-8000-000000000003','f3720000-0000-4000-8000-000000000007','void_document');
  RAISE EXCEPTION 'B worker voided document'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
+-- B owner changes the profile through the existing protected RPC, not a raw UPDATE.
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+SELECT (public.boss_set_member_access(current_setting('ci.canonical_b_profile')::uuid,NULL,'admin',false)).access_template;
 RESET ROLE;
-SELECT set_config('request.jwt.claim.sub','',true);
-SELECT set_config('request.jwt.claims','{}',true);
--- Model an explicit promotion by the B owner, not by the candidate user.
-UPDATE public.profiles SET access_template='admin' WHERE id=current_setting('ci.canonical_b_profile')::uuid;
 UPDATE public.organization_memberships SET role='admin' WHERE user_id='bc720000-0000-4000-8000-000000000001' AND organization_id='ac720000-0000-4000-8000-000000000002';
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
@@ -69,10 +69,11 @@ BEGIN
  THEN RAISE EXCEPTION 'B admin void attributed to root'; END IF;
  BEGIN PERFORM public.get_quote_version_delete_preview(v); RAISE EXCEPTION 'B admin gained owner-only permanent deletion'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $admin$;
+-- B owner changes the profile through the existing protected RPC, not a raw UPDATE.
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+SELECT (public.boss_set_member_access(current_setting('ci.canonical_b_profile')::uuid,NULL,'member',false)).access_template;
 RESET ROLE;
-SELECT set_config('request.jwt.claim.sub','',true);
-SELECT set_config('request.jwt.claims','{}',true);
-UPDATE public.profiles SET access_template='member' WHERE id=current_setting('ci.canonical_b_profile')::uuid;
 UPDATE public.organization_memberships SET role='member' WHERE user_id='bc720000-0000-4000-8000-000000000001' AND organization_id='ac720000-0000-4000-8000-000000000002';
 -- D owner with a non-owner canonical root exercises owner-only APIs and RLS.
 SET LOCAL ROLE authenticated;
