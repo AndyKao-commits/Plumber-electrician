@@ -93,6 +93,7 @@ DO $$ BEGIN
  OR NOT EXISTS(SELECT 1 FROM public.location_checkins WHERE attendance_id=current_setting('ci.canonical_shift_b')::uuid AND user_id=current_setting('ci.canonical_b_profile')::uuid) THEN RAISE EXCEPTION 'B business actor incorrect'; END IF;
 END $$;
 \ir fixtures/canonical_business_domains.sql
+\ir fixtures/canonical_media_domains.sql
 -- A second tab with the same auth.uid() retains its original scope.
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN

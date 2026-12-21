@@ -165,7 +165,11 @@ BEGIN
   'public.cancel_employee_advance_atomic(uuid,text)','public.settle_employee_advances_atomic(uuid[],text)',
   'public.upsert_employee_pay_setting_atomic(uuid,text,numeric,date,text)',
   'public.confirm_salary_statement(uuid,integer,integer)','public.release_salary_statement(uuid)',
-  'public.correct_salary_entry_atomic(uuid,numeric,text,text,boolean,text,timestamptz)'
+  'public.correct_salary_entry_atomic(uuid,numeric,text,text,boolean,text,timestamptz)',
+  'public.photo_path_allowed(text,boolean)','public.photo_site_allowed(uuid)',
+  'private.check_construction_photo_delete(uuid[])','public.prepare_construction_photo_delete(uuid[])',
+  'public.confirm_construction_photo_delete(uuid[])','workspace_private.r2_read_locator(text)',
+  'workspace_private.r2_prepare_web_delete(text)'
  ] LOOP
   SELECT pg_get_functiondef(signature::regprocedure) INTO definition;
   IF position('auth.uid()' IN definition)=0 THEN RAISE EXCEPTION 'candidate dependency changed: %',signature; END IF;
@@ -193,7 +197,8 @@ BEGIN
  ('employee_pay_settings','pay_settings_select_own_or_boss'),
  ('salary_entries','salary_entries_select_own_or_boss'),('salary_entry_corrections','salary_corrections_select_own_or_boss'),
  ('salary_payments','salary_payments_select_own_or_boss'),('salary_statements','salary_statements_read'),
- ('notices','notices_own')
+ ('notices','notices_own'),
+ ('photo_uploads','photo_uploads_insert_guard'),('photo_uploads','photo_uploads_insert_own')
  ) AS targets(rel,pol) LOOP
   SELECT pg_get_expr(polqual,polrelid),pg_get_expr(polwithcheck,polrelid) INTO STRICT old_using,old_check
   FROM pg_policy WHERE polrelid=format('public.%I',p.rel)::regclass AND polname=p.pol;
