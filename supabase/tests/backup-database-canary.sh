@@ -33,6 +33,11 @@ CREATE SCHEMA private;
 CREATE SCHEMA workspace_private;
 CREATE SCHEMA r2_private;
 CREATE SCHEMA supabase_migrations;
+-- Template public has initial ACLs tied to pg_database_owner; the
+-- application uses explicit role grants. Make the canary source explicit
+-- too, so pg_dump must preserve that grant rather than relying on defaults.
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO authenticated;
 CREATE TABLE public.team(id integer PRIMARY KEY);
 INSERT INTO public.team VALUES (1),(2);
 CREATE TABLE auth.users(id integer PRIMARY KEY, encrypted_password text NOT NULL);
@@ -52,6 +57,12 @@ CREATE TABLE storage.objects(id int PRIMARY KEY, name text);
 INSERT INTO storage.objects VALUES(1,'synthetic/cover');
 CREATE TABLE supabase_migrations.schema_migrations(version text PRIMARY KEY);
 INSERT INTO supabase_migrations.schema_migrations VALUES('20261201000000');
+SET ROLE authenticated;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.wages)<>1 OR (SELECT sum(amount) FROM public.wages)<>2000
+ THEN RAISE EXCEPTION 'Source ACL or policy not as expected'; END IF;
+END $$;
+RESET ROLE;
 SQL
 # Use the exact PG17 binary from the isolated service instead of relying on
 # the Ubuntu runner's installed major. The wrapper is local to this CI test.
@@ -88,6 +99,8 @@ DO $$ BEGIN
  OR (SELECT name FROM storage.objects WHERE id=1) IS DISTINCT FROM 'synthetic/cover'
  OR (SELECT data FROM private.history WHERE id=1) IS DISTINCT FROM 'history'
  OR NOT EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261201000000')
+ OR NOT has_schema_privilege('authenticated','public','USAGE')
+ OR has_schema_privilege('anon','public','USAGE')
  THEN RAISE EXCEPTION 'Restored data mismatch'; END IF;
 END $$;
 SET ROLE authenticated;
