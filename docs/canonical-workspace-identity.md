@@ -266,3 +266,11 @@
 - Candidate fixture 最後建立 contract marker 並撤除 legacy workspace prepare/provision/switch 及舊 R2 reserve 的 service role execute；候選 RPC 不依賴被撤除的 public wrappers。新增 marker ACL、舊 RPC 拒絕、設定不符與已簽章 webhook 選路測試。本機相關 20 組 Vitest 與 TypeScript build check 通過；四套完整 CI 以 commit 結果為準。
 - **發布限制：** 此次仍只有 candidate fixture，未轉成正式 migration。必須先完成不可逆舊身分檢查、備份/復原、正式 migration 原子化與 rollback、其他服務（成員建立/停權、通知、LINE API 與資料匯出）契約相容驗收。切換期間須阻擋舊/新入口的混用與在途業務寫入，不能以調回 env `legacy` 代替 DB rollback。未開放多團隊給外部使用者，實體裝置驗收仍集中最後執行。
 - 最新正式唯讀遷移基線（前一輪）：internal actor 0、含 Auth 的 legacy actor 0、雙團隊帳號 0；無 Auth 的 profile 2 筆均停權且仍有 membership、無 LINE 綁定。保留其歷史工資、出勤與帳務，不能以「無 Auth」判斷可刪除；正式遷移前須重查。
+
+### 2026-12-22：既有身分原地切換前置檢查與交易回滾候選
+- 上一筆 `c91573dc74d40f6c8ec797d9e982fe3f1442946a` 四套 CI（Build #757、Database #635、LINE #597、Phone #98）已通過。LINE #597 首次 Chromium 啟動未取得除錯埠，重新執行後成功。
+- 以正式資料庫**純 SELECT 聚合**核實新前置條件：12 個阻擋項均為 0（actor 關聯、內部 Auth email、額外 membership、缺 home membership、有效 profile 缺 Auth、Auth 缺 profile、無 Auth 卻綁 LINE、未完 LINE 草稿／lease／綁定碼、未完 R2 物件／alias）；保留 2 筆無 Auth 的停權 profile。未讀取識別資料或憑證，未寫入正式庫。此為當下觀測而非發布保證。
+- 候選採零 legacy actor 原地啟用方案，新增僅暫存 schema 的 inventory/guard。任何資料異常或未完成操作一律拒絕安裝；不猜測人員配對、不刪 Auth、舊 profile、LINE 或 R2 資料。正式切換前須在停止各寫入入口、排空在途請求並保有一致備份後重查；單靠此檢查不能提供併發寫入隔離。若未來存在 legacy actor，必須另行設計並驗證逐一轉換流程，不能直接套用零 actor 方案。
+- Candidate SQL 由原有 DB rollback 測試或 real-Auth CI 單一交易安裝；新增 populated legacy rehearsal：先建立舊登入、停權歷史人員、出勤、薪資、LINE 完成草稿、R2 stored catalog，檢查問題基線拒絕、安裝後原帳號可讀本隊、異隊隔離、歷史 row 完全不變，再回到安裝前 savepoint，檢查候選物件不存在、legacy RPC 權限與 RLS 恢復。由 CI 執行，尚未證明正式環境遷移或備份還原。
+- **回滾界線：** 此項只處理同一 DB transaction 尚未 commit 的 DDL 回滾，不能用來撤銷已開放寫入的 canonical 資料。正式 commit 前需完整的 SQL schema/ACL 反向更新流程、已驗證的 DB＋Auth＋R2 備份、切換期間一致性維護與正式復原程序。commit 後若已新增跨團隊 profile、session、照片或帳務，停止寫入後須保存新資料並採向前修復／受控復原，不可直接還原舊備份覆蓋新資料。仍無正式 Migration、未改設定、未發布。
+- 備份方向參考 Supabase 官方 https://supabase.com/docs/guides/platform/backups 與 https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore ：不能只備份 public schema；需包含 Auth、私有 schema、Migration ledger、應用自訂 auth/storage DDL，R2 物件與部署設定另行備份。待下一階段落實。

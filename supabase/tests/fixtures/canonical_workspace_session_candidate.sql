@@ -3,6 +3,11 @@
 -- A new Auth session is designated BEFORE its credentials leave the trusted
 -- server. Existing sessions must never be re-designated. No client header or
 -- editable JWT metadata drives authorization.
+-- Stop before even creating the candidate schema on an unsupported legacy
+-- baseline. Callers must run the complete candidate install in one transaction.
+\ir canonical_cutover_preflight.sql
+SELECT pg_temp.assert_canonical_cutover_ready();
+
 CREATE TABLE workspace_private.candidate_session_scopes (
   session_id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
