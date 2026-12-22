@@ -176,7 +176,36 @@ export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,webOther:Sb,i
  const visible=await webB.from('line_flow_drafts').select('id').eq('id',bDraft.data.id)
  const hidden=await webA.from('line_flow_drafts').select('id').eq('id',bDraft.data.id)
  check(!visible.error&&visible.data?.length===1&&!hidden.error&&hidden.data?.length===0,'web draft read not scoped')
- await tap(button(bSites,'cancel'))
+ // Verify the DB authorization boundary, not a simulated LINE upload.
+ // No provider calls: reserve a few bytes, deny stale claims, then release
+ // ONLY the unclaimed reservation once the draft has been cancelled.
+ const bSiteButton=button(bSites,'photo_site',siteB)
+ const photoTypes=await tap(bSiteButton)
+ const photoChoice=button(photoTypes,'photo_type')
+ const receivingReply=await tap(photoChoice)
+ const receiving=await admin.from('line_flow_drafts').select('draft_payload,current_step').eq('id',bDraft.data.id).single()
+ check(!receiving.error&&receiving.data?.current_step==='receiving','B photo receiving draft missing')
+ const payload=receiving.data.draft_payload
+ const mediaScope={p_line:line,p_epoch:new URLSearchParams(bSiteButton).get('ws'),p_batch:payload.batchId,p_photo_type:payload.photoType}
+ const mediaId=crypto.randomUUID()
+ const reserve={...mediaScope,p_id:mediaId,p_org:orgB,p_actor:actorB,p_site:siteB,p_purpose:'line_photo',p_bytes:11,p_type:'image/png',p_sha256:'a'.repeat(64)}
+ check((await webB.rpc('candidate_reserve_line_media',reserve)).error,'browser reserved LINE media')
+ for(const changed of [{p_epoch:aEpoch},{p_batch:crypto.randomUUID()},{p_photo_type:'unclassified'===payload.photoType?'before':'unclassified'},
+  {p_org:orgA,p_actor:account,p_site:siteA},{p_site:siteA},{p_purpose:'receipt'}]){
+  check((await admin.rpc('candidate_reserve_line_media',{...reserve,...changed})).error,'wrong LINE media scope accepted')
+ }
+ const reserved=await admin.rpc('candidate_reserve_line_media',reserve)
+ check(!reserved.error&&reserved.data?.state==='reserved'&&reserved.data.actor_id===actorB&&reserved.data.organization_id===orgB,'valid LINE media reservation failed: '+(reserved.error?.code??''))
+ const claimScope={...mediaScope,p_id:mediaId,p_org:orgB}
+ check((await webB.rpc('candidate_claim_line_media',claimScope)).error,'browser claimed LINE media')
+ check((await admin.rpc('candidate_claim_line_media',{...claimScope,p_epoch:aEpoch})).error,'stale LINE claim accepted')
+ check((await admin.rpc('candidate_register_line_media',{...claimScope,p_message:'ci-unwritten'})).error,'unwritten LINE media registered')
+ await tap(button(receivingReply,'photo_cancel'))
+ check((await admin.rpc('candidate_claim_line_media',claimScope)).error,'cancelled draft claim accepted')
+ check((await admin.rpc('candidate_reserve_line_media',{...reserve,p_id:crypto.randomUUID()})).error,'cancelled draft reserved media')
+ const released=await admin.rpc('r2_transition_media',{p_id:mediaId,p_org:orgB,p_action:'cancel_unclaimed'})
+ check(!released.error&&released.data?.state==='released','unclaimed LINE reservation not released')
+ console.log('Canonical LINE media: verified draft/epoch, service-only reserve and claim, wrong scope, unwritten registration and cancelled draft denied; no provider I/O')
  const singleList=await msg('待辦事項',single)
  check(includes(singleList,'CI LINE single private')&&!includes(singleList,'請選擇工作團隊')&&!includes(singleList,'CI LINE B private'),'single team behavior or actor isolation')
  check(includes(await msg('出勤打卡'),'暫不開啟未驗證團隊'),'unverified LIFF handoff allowed')

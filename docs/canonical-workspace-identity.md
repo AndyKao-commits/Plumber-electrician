@@ -250,3 +250,11 @@
 - 將 LIFF SDK 初始化與 App 動態載入的順序分開，SDK 完成才載入 router/Supabase；未解決 liff.state 或憑證時拒絕進入，不自行解碼 state 導向、不記錄初始化錯誤中的原始憑證。共用 hub 不再挪用綁定其他 endpoint 的專用 ID。SDK 完成後應用登入轉址不保存 liff.referrer/lineAppVersion；候選僅保存合法 epoch，已確認的 hub 子頁及返回連結沿用同 epoch。
 - 本輪新增端點 URL、拒絕不合法設定、SDK 初始化順序及殘留憑證拒絕的程式契約測試。非實際 LINE 裝置驗收；正式 LINE Developers 的 endpoint/ID 配對、實體 LINE 轉址、相同帳號跨頁/定位與回聊天室均留在發布前最終人工驗收。候選單一 Auth 尚未上線，不改 Secrets 或圖文選單。
 - 參考 LINE 官方文件：https://developers.line.biz/en/docs/liff/developing-liff-apps/#important-points-to-consider-when-initializing-the-liff-app 及 https://developers.line.biz/en/docs/liff/opening-liff-app/ 。
+
+- LIFF SDK 入口 commit `f16f7ebea0d5b81892932c457fd50165fce0e9ca` 已確認 Build #755、Database #633、LINE #595、Phone #96 全數通過；不再重跑同等人工／模擬驗收。
+
+### 2026-12-22：候選 LINE 原生照片 R2 授權與現況
+- 正式環境唯讀 SQL 確認 provider mode = `r2`、舊 site-photos catalog 物件數 0、5 個已啟用的搬遷 alias、原生 quota ledger 尚無紀錄；未發現未完成 reservation 或 delete。這是資料庫狀態證據，不是本輪對 Cloudflare 物件的下載／上傳實測。既有 R2 連通及搬遷證據保留於 `docs/r2-migration.md`。
+- 候選已驗證 LINE route 的 epoch 傳入原生照片服務，不再僅憑下載前的 profile 認定授權。預留額度、開始寫入、登記 business photo row 三處核對目前根帳號綁定、選擇 epoch、啟用 team profile、工地、照片類型及正在接收的同一批次草稿；RPC 僅 service role 可用。候選若不是 R2 模式即拒絕，不退回舊儲存。物件操作開始後如撤權或登記失敗，保留已使用或不確定容量供人工核查，禁止自動重試及不確定刪除。
+- 新增實際候選 DB/API 驗收：有效草稿預留、錯團隊／工地／批次／epoch／類型／用途、browser 直接呼叫、未完成物件登記、取消草稿後拒絕 claim 與新預留；只解除已確認未開始的測試預留。不使用 LINE 或 R2 網路，不代表真實照片實機驗收。此輪 CI 結果以 PR 對應 commit 為準；正式 handler 仍未接入 canonical 候選。
+- 剩餘：候選正式部署接合、既有身分遷移及回復、備份復原、團隊生命週期／匯出、條款及發布門檻。真實 LINE、LIFF、GPS、手機及 R2 照片人工操作由使用者集中最終驗收。

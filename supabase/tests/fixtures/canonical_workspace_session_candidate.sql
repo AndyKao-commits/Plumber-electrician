@@ -663,3 +663,74 @@ REVOKE ALL ON FUNCTION public.candidate_reserve_web_media(uuid,uuid,text,uuid,uu
  FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_reserve_web_media(uuid,uuid,text,uuid,uuid,uuid,uuid,text,bigint,text,text)
  TO service_role;
+
+-- Recheck the chat epoch and exact active photo draft after downloading the
+-- LINE content, before reserving/claiming R2, and again before registration.
+-- A scope revoked during external I/O cannot create a business photo row.
+-- An already-started PUT is not canceled or silently released.
+CREATE FUNCTION workspace_private.candidate_assert_line_media(
+ p_line text,p_epoch uuid,p_batch uuid,p_photo_type text,p_org uuid,p_actor uuid,p_site uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF p_line IS NULL OR p_epoch IS NULL OR p_batch IS NULL OR p_site IS NULL OR p_actor IS NULL OR p_org IS NULL
+ OR p_photo_type IS NULL OR p_photo_type NOT IN ('before','during','after','acceptance','unclassified')
+ OR workspace_private.r2_media_mode() IS DISTINCT FROM 'r2'
+ THEN RAISE EXCEPTION 'invalid LINE media scope' USING ERRCODE='42501'; END IF;
+ PERFORM 1 FROM public.profiles WHERE line_user_id=p_line FOR SHARE;
+ PERFORM 1 FROM public.profiles WHERE id=p_actor AND organization_id=p_org FOR SHARE;
+ PERFORM 1 FROM workspace_private.candidate_line_contexts WHERE line_user_id=p_line AND epoch=p_epoch
+ AND profile_id=p_actor AND organization_id=p_org FOR SHARE;
+ IF NOT FOUND OR workspace_private.candidate_line_profile(p_line) IS DISTINCT FROM p_actor
+ THEN RAISE EXCEPTION 'invalid LINE media scope' USING ERRCODE='42501'; END IF;
+ PERFORM 1 FROM public.line_flow_drafts WHERE line_user_id=p_line AND profile_id=p_actor AND organization_id=p_org
+ AND flow_type='photo_upload' AND flow_status='collecting' AND current_step='receiving'
+ AND (expires_at IS NULL OR expires_at>clock_timestamp())
+ AND draft_payload->>'batchId'=p_batch::text AND draft_payload->>'siteId'=p_site::text
+ AND draft_payload->>'photoType'=p_photo_type FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'invalid LINE photo draft' USING ERRCODE='42501'; END IF;
+ PERFORM r2_private.assert_actor(p_actor,p_org,p_site,'line_photo');
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_assert_line_media(text,uuid,uuid,text,uuid,uuid,uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.candidate_reserve_line_media(
+ p_line text,p_epoch uuid,p_batch uuid,p_photo_type text,p_id uuid,p_org uuid,p_actor uuid,
+ p_site uuid,p_purpose text,p_bytes bigint,p_type text,p_sha256 text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF p_purpose IS DISTINCT FROM 'line_photo' THEN RAISE EXCEPTION 'invalid LINE media purpose' USING ERRCODE='42501'; END IF;
+ PERFORM workspace_private.candidate_assert_line_media(p_line,p_epoch,p_batch,p_photo_type,p_org,p_actor,p_site);
+ RETURN r2_private.reserve_media(p_id,p_org,p_actor,p_site,p_purpose,p_bytes,p_type,p_sha256);
+END $$;
+CREATE FUNCTION public.candidate_claim_line_media(
+ p_line text,p_epoch uuid,p_batch uuid,p_photo_type text,p_id uuid,p_org uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v r2_private.media_objects%ROWTYPE;
+BEGIN
+ SELECT * INTO v FROM r2_private.media_objects WHERE id=p_id AND organization_id=p_org AND purpose='line_photo' AND state='reserved';
+ IF NOT FOUND THEN RAISE EXCEPTION 'invalid LINE media reservation' USING ERRCODE='42501'; END IF;
+ PERFORM workspace_private.candidate_assert_line_media(p_line,p_epoch,p_batch,p_photo_type,p_org,v.actor_id,v.site_id);
+ RETURN r2_private.transition_media(p_id,p_org,'claim');
+END $$;
+CREATE FUNCTION public.candidate_register_line_media(
+ p_line text,p_epoch uuid,p_batch uuid,p_photo_type text,p_id uuid,p_org uuid,p_message text)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v r2_private.media_objects%ROWTYPE; registered uuid;
+BEGIN
+ SELECT * INTO v FROM r2_private.media_objects WHERE id=p_id AND organization_id=p_org AND purpose='line_photo' AND state='stored';
+ IF NOT FOUND OR nullif(p_message,'') IS NULL THEN RAISE EXCEPTION 'invalid LINE stored media' USING ERRCODE='42501'; END IF;
+ PERFORM workspace_private.candidate_assert_line_media(p_line,p_epoch,p_batch,p_photo_type,p_org,v.actor_id,v.site_id);
+ -- Ensure deletion cannot transition this object while registering it.
+ PERFORM 1 FROM r2_private.media_objects WHERE id=p_id AND organization_id=p_org AND state='stored' FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'LINE stored media changed' USING ERRCODE='42501'; END IF;
+ INSERT INTO public.photo_uploads(organization_id,uploaded_by,site_id,storage_path,content_type,byte_size,line_message_id,source,status,batch_id,photo_type)
+ VALUES(p_org,v.actor_id,v.site_id,v.object_key,v.content_type,v.byte_size,p_message,'line','pending',p_batch,p_photo_type)
+ RETURNING id INTO registered;
+ RETURN registered;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_reserve_line_media(text,uuid,uuid,text,uuid,uuid,uuid,uuid,text,bigint,text,text),
+ public.candidate_claim_line_media(text,uuid,uuid,text,uuid,uuid),
+ public.candidate_register_line_media(text,uuid,uuid,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_reserve_line_media(text,uuid,uuid,text,uuid,uuid,uuid,uuid,text,bigint,text,text),
+ public.candidate_claim_line_media(text,uuid,uuid,text,uuid,uuid),
+ public.candidate_register_line_media(text,uuid,uuid,text,uuid,uuid,text) TO service_role;

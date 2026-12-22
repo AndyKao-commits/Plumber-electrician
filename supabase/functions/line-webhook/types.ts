@@ -28,6 +28,8 @@ export type Profile = {
   line_user_id: string | null
   role: string | null
   access_template: string | null
+  /** Server-validated candidate scope; never taken from a LINE payload. */
+  canonical_line_epoch?: string
 }
 
 export type FlowType = 'photo_upload' | 'todos' | 'attendance' | 'purchase' | 'location'

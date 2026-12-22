@@ -109,9 +109,10 @@ export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:
  if(route.status==='draft')return [textMsg('仍有其他團隊未完成的操作。請先於原團隊完成或取消，不會移轉任何草稿。')]
  if(route.status==='choose')return selection(route)
  if(route.status!=='ready')return [textMsg('團隊未啟用或無權操作，請重新確認團隊資格。')]
- const team=route.team_name,profile=route.profile,epoch=route.epoch
- if(!team||!profile||!isId(epoch)||profile.line_user_id!==line||!isId(profile.id)||!isId(profile.organization_id)||
-  !choices(route).some(c=>c.organization_id===profile.organization_id&&c.name===team))throw Error('invalid LINE profile scope')
+ const team=route.team_name,resolved=route.profile,epoch=route.epoch
+ if(!team||!resolved||!isId(epoch)||resolved.line_user_id!==line||!isId(resolved.id)||!isId(resolved.organization_id)||
+  !choices(route).some(c=>c.organization_id===resolved.organization_id&&c.name===team))throw Error('invalid LINE profile scope')
+ const profile:Profile={...resolved,canonical_line_epoch:epoch}
  if(select)return [textMsg(`已切換至「${team}」。請重新點選所需功能。`)]
  if(text==='切換團隊'||text==='選擇團隊')return selection(route)
  const entry=Object.hasOwn(handoffEntries,text)?handoffEntries[text]:undefined

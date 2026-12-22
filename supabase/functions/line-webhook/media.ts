@@ -94,16 +94,25 @@ export async function storeLineImage(
 
     const {data:providerMode,error:modeError}=await admin.rpc('r2_media_mode')
     if(modeError||!['legacy','r2'].includes(providerMode))return {ok:false,error:'照片儲存切換中，請稍後重新傳送。'}
+    const epoch=profile.canonical_line_epoch
+    if(epoch&&providerMode!=='r2')return {ok:false,error:'照片儲存尚未就緒，請稍後重新傳送。'}
     if (providerMode==='r2') {
       const { uploadVerifiedR2Media } = await import('../_shared/r2_upload.ts')
       const { createR2 } = await import('../_shared/r2.ts')
       const { validImage } = await import('../r2-media-upload/handler.ts')
       if (!validImage(bytes, contentType)) return { ok: false, error: '收圖失敗：照片格式無效。' }
+      const scope={p_line:profile.line_user_id,p_epoch:epoch,p_batch:meta.batchId,p_photo_type:meta.photoType}
       const result = await uploadVerifiedR2Media({
         id: crypto.randomUUID(), organizationId: profile.organization_id, actorId: profile.id,
         siteId: meta.siteId, purpose: 'line_photo', contentType, bytes,
-      }, (name, args) => admin.rpc(name, args), createR2())
-      const { error: insertError } = await admin.from('photo_uploads').insert({
+      }, (name, args) => epoch && name==='r2_reserve_media'
+        ? admin.rpc('candidate_reserve_line_media',{...args,...scope})
+        : epoch && name==='r2_transition_media' && args.p_action==='claim'
+          ? admin.rpc('candidate_claim_line_media',{p_id:args.p_id,p_org:args.p_org,...scope})
+          : admin.rpc(name, args), createR2())
+      const { error: insertError } = epoch
+        ? await admin.rpc('candidate_register_line_media',{p_id:result.id,p_org:profile.organization_id,p_message:messageId,...scope})
+        : await admin.from('photo_uploads').insert({
         organization_id: profile.organization_id, uploaded_by: profile.id, site_id: meta.siteId,
         storage_path: result.objectKey, content_type: contentType, byte_size: result.byteSize,
         line_message_id: messageId, source: 'line', status: 'pending', batch_id: meta.batchId, photo_type: meta.photoType,
