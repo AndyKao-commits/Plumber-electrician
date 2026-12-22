@@ -249,3 +249,7 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_verified_media_deletion.sql
       - name: R2 final provider switch and legacy alias lifecycle
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_final_provider_cutover.sql
+      - name: Restore full migrated application database and verify populated RLS
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash supabase/tests/backup-application-rehearsal.sh

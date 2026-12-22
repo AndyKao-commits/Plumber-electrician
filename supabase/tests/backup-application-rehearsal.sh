@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# The fully migrated CI database is the source. The destination is a separate,
+# freshly created database in the same disposable PG17 service (shared roles).
+[[ "${GITHUB_ACTIONS:-}" == true && "${CI_POSTGRES_CONTAINER:-}" =~ ^[0-9a-f]{64}$ && "${PGHOST:-}" == 127.0.0.1 && "${PGPORT:-}" == 5432 && "${PGDATABASE:-}" == postgres ]] || {
+  echo 'Only the disposable CI PostgreSQL 17 service is allowed'; exit 1;
+}
+docker port "$CI_POSTGRES_CONTAINER" 5432/tcp | grep -q ':5432$'
+cd "$(dirname "$0")/../.."
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/bin" "$work/backups"
+pg=(docker exec -i --user postgres "$CI_POSTGRES_CONTAINER")
+sql=("${pg[@]}" psql -X -U supabase_admin -v ON_ERROR_STOP=1)
+target=ci_application_restore
+# Ledger records here describe only the baseline and migrations replayed in CI.
+# Do not mistake this synthetic ledger for the production Migration ledger.
+{
+  echo 'BEGIN; CREATE SCHEMA IF NOT EXISTS supabase_migrations; CREATE TABLE IF NOT EXISTS supabase_migrations.schema_migrations(version text PRIMARY KEY);'
+  cutoff=$(node -p "JSON.parse(require('fs').readFileSync('supabase/schema/inventory.json','utf8')).migration.split('_')[0]")
+  for version in "$cutoff" $(for f in supabase/migrations/*.sql; do basename "$f" | cut -d_ -f1; done); do
+    [[ "$version" =~ ^[0-9]{14}$ ]] || exit 1
+    printf "INSERT INTO supabase_migrations.schema_migrations(version) VALUES ('%s') ON CONFLICT DO NOTHING;\n" "$version"
+  done
+  echo 'COMMIT;'
+} | "${sql[@]}" -d postgres
+# Use the existing populated business fixture's setup, not its rollback-only
+# authorization test. Check its expected delimiter to fail if it changes.
+fixture=supabase/tests/platform_tenant_boundary_matrix.sql
+[[ $(grep -c '^SET LOCAL ROLE authenticated;$' "$fixture") == 1 ]]
+{ sed '/^SET LOCAL ROLE authenticated;$/,$d' "$fixture"; cat supabase/tests/backup-application-extra-fixtures.sql; echo 'COMMIT;'; } | "${sql[@]}" -d postgres
+# New target, no existing application tables. Do not restore scheduler or
+# external service configuration. No provider credentials are available.
+"${pg[@]}" createdb -U supabase_admin -T template0 "$target"
+"${sql[@]}" -d "$target" <<'SQL'
+DO $$ BEGIN
+ IF current_database()<>'ci_application_restore'
+ OR EXISTS(SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace)
+ OR EXISTS(SELECT 1 FROM pg_proc WHERE pronamespace='public'::regnamespace)
+ THEN RAISE EXCEPTION 'Expected empty disposable application restore target'; END IF;
+END $$;
+DROP SCHEMA public RESTRICT;
+CREATE SCHEMA extensions;
+SQL
+# The archive is intentionally scoped to seven schemas; prepare known platform
+# dependencies separately, using exactly the source extension versions.
+# Never copy cron schedules, Vault content, or external HTTP configuration.
+"${sql[@]}" -d postgres -At <<'SQL' | "${sql[@]}" -d "$target"
+SELECT format('CREATE EXTENSION %I WITH SCHEMA extensions VERSION %L;', e.extname,e.extversion)
+FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
+WHERE n.nspname='extensions' AND e.extname IN ('pgcrypto','uuid-ossp')
+ORDER BY e.extname;
+SQL
+cat > "$work/bin/pg_dump" <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${CI_POSTGRES_CONTAINER:-}" =~ ^[0-9a-f]{64}$ && "${PGHOST:-}" == 127.0.0.1 && "${PGDATABASE:-}" == postgres ]]
+if [[ "$#" == 1 && "$1" == --version ]]; then
+  exec docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" pg_dump --version
+fi
+exec docker exec -i --user postgres -e PGOPTIONS='-c default_transaction_read_only=on' "$CI_POSTGRES_CONTAINER" pg_dump -U supabase_admin -d postgres "$@"
+WRAPPER
+chmod 700 "$work/bin/pg_dump"
+export PATH="$work/bin:$PATH" PGUSER=supabase_admin
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/key.pem" -out "$work/cert.pem" -subj /CN=CI-application-restore -days 1 >/dev/null 2>&1
+fingerprint=$(openssl x509 -in "$work/cert.pem" -outform DER | sha256sum | cut -d' ' -f1)
+args=(--recipient-cert "$work/cert.pem" --recipient-sha256 "$fingerprint")
+backup=$(python3 scripts/backup-database.py create --directory "$work/backups" "${args[@]}")
+python3 scripts/backup-database.py verify --backup "$backup" --private-key "$work/key.pem" "${args[@]}"
+openssl cms -decrypt -binary -inform DER -in "$backup/database.pgdump.cms" -recip "$work/cert.pem" -inkey "$work/key.pem" > "$work/verified.pgdump"
+"${pg[@]}" pg_restore --exit-on-error --single-transaction -U supabase_admin -d "$target" < "$work/verified.pgdump"
+# Compare actual data + schema security; don't repair rights in the destination.
+for db in postgres "$target"; do
+  "${sql[@]}" -d "$db" -At < supabase/tests/backup-application-fingerprint.sql > "$work/$db.rows"
+  "${sql[@]}" -d "$db" -At < supabase/tests/schema-baseline-fingerprint.sql > "$work/$db.schema"
+done
+diff -u "$work/postgres.rows" "$work/$target.rows"
+diff -u "$work/postgres.schema" "$work/$target.schema"
+# Test the original positive/negative controls against restored rows, not
+# newly inserted replacements. Roll back all attempted updates on target.
+{ echo 'BEGIN;'; sed -n '/^SET LOCAL ROLE authenticated;$/,$p' "$fixture"; } | "${sql[@]}" -d "$target"
+echo 'Migrated application database encrypted backup, restore, content and RLS checks passed'
