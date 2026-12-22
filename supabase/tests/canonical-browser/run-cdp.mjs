@@ -1,5 +1,6 @@
 // No added dependency: private local Chromium DevTools Protocol, synthetic CI only.
 import {spawn} from 'node:child_process'
+import {totp} from '../../functions/workspace-session/canonical-live-totp.ts'
 import {mkdtemp,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
@@ -76,7 +77,7 @@ try{
  }
  async function type(tab,selector,value){
   await cdp('Page.bringToFront',{},tab)
-  await until(tab,'Boolean(document.querySelector('+JSON.stringify(selector)+'))','React input missing')
+  await until(tab,'Boolean(document.querySelector('+JSON.stringify(selector)+')&&!document.querySelector('+JSON.stringify(selector)+').disabled)','React input missing')
   await evaluate(tab,'document.querySelector('+JSON.stringify(selector)+').focus();document.querySelector('+JSON.stringify(selector)+').select()')
   await cdp('Input.insertText',{text:value},tab)
  }
@@ -112,7 +113,45 @@ try{
   await type(tab,'input[name=password]',password)
   await click(tab,entry==='header'?'dialog[open] form button[type=submit]':'.refined-manage-teams form button[type=submit]','React reauthentication submit')
  }
- if(cfg.mode==='react'){
+ if(cfg.mode==='react'&&cfg.secret){
+  const b=await tab(true)
+  await type(b,'#login-account',cfg.email)
+  await type(b,'#login-password',cfg.password)
+  await click(b,'.workspace-login-form button[type=submit]','MFA password login submit')
+  await until(b,'location.pathname==="/login"&&!!document.querySelector("#login-totp")','MFA password-only login not blocked')
+  check(await evaluate(b,'!document.querySelector(".workspace-identity")&&document.querySelector("#login-password").value===""'),'MFA exposed profile or retained password')
+  async function enterMfa(valid){
+   await type(b,'#login-password',cfg.password)
+   const code=await totp(cfg.secret)
+   await type(b,'#login-totp',valid?code:String((Number(code[0])+1)%10)+code.slice(1))
+   await click(b,'.workspace-login-form button[type=submit]','MFA login submit')
+  }
+  await enterMfa(false)
+  await until(b,'location.pathname==="/login"&&document.body.innerText.includes("雙重驗證失敗")','MFA invalid login code not rejected')
+  check(await evaluate(b,'document.querySelector("#login-totp").value===""&&!document.querySelector(".workspace-identity")'),'MFA failed login retained code or profile')
+  await enterMfa(true)
+  await identity(b,'Browser A','團隊老闆')
+  await site(b,'Browser A site')
+  await click(b,'.workspace-team-trigger','MFA switch dialog')
+  await click(b,'dialog[open] button.refined-team-card','MFA switch target')
+  await until(b,'!!document.querySelector("dialog[open] input[name=totp]")','MFA switch input missing')
+  const original=await evaluate(b,'performance.timeOrigin')
+  await type(b,'input[name=password]',cfg.password)
+  const good=await totp(cfg.secret)
+  await type(b,'input[name=totp]',String((Number(good[0])+1)%10)+good.slice(1))
+  await click(b,'dialog[open] form button[type=submit]','MFA invalid switch submit')
+  await until(b,'document.querySelector("dialog[open] [role=alert]")?.innerText.includes("團隊切換驗證失敗")','MFA invalid switch code not rejected')
+  check(await evaluate(b,'performance.timeOrigin==='+original+'&&document.querySelector("input[name=totp]").value===""'),'MFA invalid switch changed document or retained code')
+  await identity(b,'Browser A','團隊老闆')
+  await type(b,'input[name=password]',cfg.password)
+  await type(b,'input[name=totp]',await totp(cfg.secret))
+  await click(b,'dialog[open] form button[type=submit]','MFA valid switch submit')
+  await identity(b,'Browser B','師傅')
+  await go(b,'/sites')
+  await site(b,'Browser B site')
+  check(!unexpectedDialog,'Unexpected MFA browser dialog')
+  console.log('Chromium React MFA: password-only and incorrect OTP denied, AAL2 login and scoped switch passed')
+ }else if(cfg.mode==='react'){
   const a=await tab(),b=await tab(true)
   await reactLogin(a)
   await reactLogin(b)

@@ -1,6 +1,7 @@
 // CI only: actual Chromium plus the installed web SDK, private local GoTrue,
 // PostgREST and the candidate schema. No real account or production data.
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import {totp} from './canonical-live-totp.ts'
 import {createCanonicalSwitchHandler} from './canonical-http.ts'
 function check(v:unknown,label:string):asserts v{if(!v)throw Error(label)}
 const url=Deno.env.get('AUTH_CI_URL')??'',anon=Deno.env.get('AUTH_CI_ANON')??'',serviceKey=Deno.env.get('AUTH_CI_SERVICE')??''
@@ -54,10 +55,10 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   const chrome=Deno.env.get('CANONICAL_CHROME_PATH'),pathEnv=Deno.env.get('PATH'),home=Deno.env.get('HOME')
   check(chrome&&pathEnv&&home,'browser executable configuration')
   // Do not inherit even the isolated service-role key into the browser process.
-  async function runBrowser(mode:'fixture'|'react',proof:string) {
+  async function runBrowser(mode:'fixture'|'react',proof:string,secret?:string) {
    const child=new Deno.Command('node',{args:['supabase/tests/canonical-browser/run-cdp.mjs'],clearEnv:true,env:{GITHUB_ACTIONS:'true',CANONICAL_CHROME_PATH:chrome,PATH:pathEnv,HOME:home},stdin:'piped',stdout:'piped',stderr:'piped'}).spawn()
    const writer=child.stdin.getWriter()
-   await writer.write(new TextEncoder().encode(JSON.stringify({mode,email:a.email,password,account:a.id,A,B,profile:joined.data.profile_id})))
+   await writer.write(new TextEncoder().encode(JSON.stringify({mode,secret,email:a.email,password,account:a.id,A,B,profile:joined.data.profile_id})))
    await writer.close()
    const output=await child.output()
    // Only fixed diagnostic messages; never print browser JS or Auth payloads.
@@ -68,6 +69,12 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   await runBrowser('fixture','Chromium: independent tabs')
   react=true
   await runBrowser('react','Chromium React: login, role-based pages, two team switch entry points, isolation and local logout passed')
+  const enrollment=await a.c.auth.mfa.enroll({factorType:'totp',friendlyName:'CI Browser TOTP'})
+  check(!enrollment.error&&enrollment.data?.totp?.secret,'browser synthetic factor enrollment')
+  const secret=enrollment.data.totp.secret
+  const verified=await a.c.auth.mfa.challengeAndVerify({factorId:enrollment.data.id,code:await totp(secret)})
+  check(!verified.error&&verified.data?.access_token,'browser synthetic factor verification')
+  await runBrowser('react','Chromium React MFA: password-only and incorrect OTP denied, AAL2 login and scoped switch passed',secret)
   const after=await admin.auth.admin.listUsers()
   check(!after.error&&after.data.users.length===before.data.users.length,'browser created extra Auth account')
  }finally{await server.shutdown()}

@@ -8,6 +8,8 @@ import {
 } from '@/components/RequireAuth'
 import { PRODUCT } from '@/domain/rules'
 import { useUser } from '@/hooks/useUser'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
+import { CandidateMfaRequired, type CandidateFactor } from '@/lib/candidateMfa'
 import { isSupabaseConfigured } from '@/lib/supabase'
 
 export function LoginPage() {
@@ -21,6 +23,9 @@ export function LoginPage() {
 
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
+  const candidate = isCanonicalWorkspaceCandidate()
+  const [factors, setFactors] = useState<CandidateFactor[]>([])
+  const [factorId, setFactorId] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const location = useLocation()
   const fromState =
@@ -48,10 +53,24 @@ export function LoginPage() {
 
   if (isError) return <section className="panel stack auth-state-panel" role="alert"><h1>暫時無法確認登入狀態</h1><p>請重新讀取，確認連線後再登入。</p><button className="btn btn-primary" type="button" onClick={()=>void refetch()}>重新讀取</button></section>
 
-  async function onPasswordLogin(event: FormEvent) {
+  async function onPasswordLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError(null)
-    try { await loginWithPassword({ account, password }) } catch { /* mutation error is displayed in the form */ }
+    const codeField = event.currentTarget.elements.namedItem('totp') as HTMLInputElement | null
+    const code = codeField?.value || undefined
+    if (codeField) codeField.value = ''
+    if (candidate) setPassword('')
+    try {
+      await loginWithPassword({ account, password, ...(candidate && code ? { mfa: { code, factorId: factorId || undefined } } : {}) })
+    } catch (error) {
+      if (candidate && error instanceof CandidateMfaRequired) {
+        setFactors(error.factors)
+        setFactorId(error.factors[0]?.id ?? '')
+      } else if (candidate) {
+        setFactors([])
+        setFactorId('')
+      }
+    }
   }
 
   return (
@@ -75,8 +94,9 @@ export function LoginPage() {
                   type="text"
                   placeholder="請輸入帳號"
                   autoComplete="username"
+                  disabled={candidate && isLoggingIn}
                   value={account}
-                  onChange={(e) => setAccount(e.target.value)}
+                  onChange={(e) => { setAccount(e.target.value); setFactors([]); setFactorId('') }}
                   required
                 />
               </div>
@@ -87,11 +107,20 @@ export function LoginPage() {
                   type="password"
                   placeholder="請輸入密碼"
                   autoComplete="current-password"
+                  disabled={candidate && isLoggingIn}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
               </div>
+              {candidate && factors.length > 0 && <div className="field">
+                <label htmlFor="login-factor">驗證器</label>
+                <select id="login-factor" value={factorId} onChange={e=>setFactorId(e.target.value)} disabled={isLoggingIn}>
+                  {factors.map(f=><option key={f.id} value={f.id}>{f.label}</option>)}
+                </select>
+                <label htmlFor="login-totp">雙重驗證碼</label>
+                <input id="login-totp" name="totp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={isLoggingIn}/>
+              </div>}
               {formError ? (
                 <p style={{ color: 'var(--danger)', margin: 0 }}>{formError}</p>
               ) : null}

@@ -203,7 +203,13 @@
 - 候選 root 及切換使用 tab-local Supabase session；沿用原網站的 switchFormalWorkspace 與完整頁面 reload，不撤銷其他分頁可能仍用的舊 session。兩個現有切換入口新增僅候選可見的單次密碼確認欄。候選邀請建立／加入／改密仍封閉，未完成 MFA 登入畫面、原團隊停權後登入、LINE、通知及正式身分遷移／復原驗收。
 - Chromium 測試改為實際網站 auth、teams、sites repository，以及 switchFormalWorkspace；驗證根帳號 A 老闆、B 師傅正確 profile/角色與雙向成員資格、錯密碼不切換、reload、兩分頁、手機 viewport、資料隔離及 local logout。測試入口仍為 CI harness，非完整 React 頁面操作驗收。Commit `6b5fa0febcc06e9ae3c511e1c89b2e35afda58ad` 四套 CI（Build #747、Database #625、LINE #587、Phone #88）通過；此項不再重做同等手動驗收。
 
-### 2026-12-22：實際 React 頁面候選驗收（待 CI）
+### 2026-12-22：實際 React 頁面候選驗收（CI 通過）
 - 以同一隔離 loopback stack 另行建置網站原始 `src/main.tsx`，不使用 mock repository、假登入狀態或替代 React 頁面；保留既有直接 repository harness 作為自動回歸。
 - 新增 Chromium DOM 測試：兩分頁的登入表單、本機手機 viewport、A 老闆／B 師傅顯示、錯密碼確認時不換頁且清除密碼、首頁頂部及管理我的團隊兩個切換入口、工地清單不混入其他團隊、成員帳號管理頁權限拒絕、返回自己團隊、單分頁登出後另一分頁仍能讀取。測試使用僅限 CI 的合成帳號及真實 GoTrue/PostgREST；未新增 Auth 帳號的數量檢查延續。
-- 本機 Vite 實際 React bundle 建置及 CDP 腳本語法檢查通過；本機沒有可運行的 Chromium/隔離 Supabase stack，端到端結果以本輪 GitHub CI 為準，未宣稱通過或正式部署。MFA、改密、LINE 明確路由、實際 Cloudflare R2、舊身分遷移與回復及備份仍是發布門檻。
+- 本機 Vite 實際 React bundle 建置及 CDP 腳本語法檢查通過；本機沒有可運行的 Chromium/隔離 Supabase stack，後續確認 commit `e90c2a5063f6352dbbec409dce224044495325ef` 的 Build #748、Database #626、LINE #588、Phone #89 全數通過；實際 React CI 驗收結案，未正式部署。MFA、改密、LINE 明確路由、實際 Cloudflare R2、舊身分遷移與回復及備份仍是發布門檻。
+
+### 2026-12-22：候選 MFA 登入與切換（待 CI）
+- 僅 loopback 候選啟用：密碼登入成功後確認 Auth factor catalog 與 AAL，若已有驗證器，缺少／錯誤驗證碼不會登入；中間 AAL1 session 在失敗時 local sign-out，資料庫 scope 同樣拒絕未完成 MFA。多個已驗證 TOTP 可明確選擇，不支援的驗證方式或不明狀態拒絕。
+- 登入畫面在需要時顯示驗證器及一次性驗證碼，送出後清除密碼與驗證碼；兩個既有團隊切換入口共用候選 reauth 表單，先讀目前的 factor catalog，再由既有服務驗證密碼、TOTP、相同 Auth 帳號與 AAL。正式環境登入及切換維持原契約。
+- 新增 Chromium 真實 Auth 合成 TOTP 帳號測試：密碼-only / 錯碼登入拒絕、正確驗證碼登入、錯碼切換不換頁、正確驗證碼切換 B 後工地隔離。保留原有非 MFA 測試作 CI 回歸。新增 6 組前端 MFA 單元測試，相關 19 組本機測試通過；完整 CI 結果待確認。
+- 尚未驗證候選初次改密、MFA 註冊與復原操作、LINE 明確路由、實際 R2、舊身分遷移與備份復原；不得開放正式候選。

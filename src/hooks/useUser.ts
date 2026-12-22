@@ -1,6 +1,7 @@
 import { stopPhoneNotificationsOnLogout } from '@/lib/phoneNotifications'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { clearPostLoginRedirect } from '@/components/RequireAuth'
+import type { CandidateMfaInput } from '@/lib/candidateMfa'
 import type { AppUser } from '@/domain/types'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
@@ -27,9 +28,9 @@ export function useUser() {
   })
 
   const loginPassword = useMutation({
-    mutationFn: async (input: { account: string; password: string }) => {
+    mutationFn: async (input: { account: string; password: string; mfa?: CandidateMfaInput }) => {
       if (!formal) throw new Error('系統連線設定異常')
-      return supabaseRepos.signIn(input.account, input.password)
+      return supabaseRepos.signIn(input.account, input.password, input.mfa)
     },
     onSuccess: async (user) => {
       await queryClient.cancelQueries()

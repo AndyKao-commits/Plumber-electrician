@@ -3,6 +3,7 @@ import type { AppUser } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
 import { sb } from './client'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
+import { verifyCandidateLoginMfa, type CandidateMfaInput } from '@/lib/candidateMfa'
 import { readCandidateWorkspace } from '@/lib/candidateWorkspaceSession'
 import { selectProfileRow, mapUser } from './profileRows'
 import type { RepositoryContext } from './context'
@@ -30,7 +31,7 @@ export const authRepos = {
     return mapUser({ ...data, email: data.email ?? auth.user.email ?? null })
   },
 
-  async signIn(account: string, password: string): Promise<AppUser> {
+  async signIn(account: string, password: string, mfa?: CandidateMfaInput): Promise<AppUser> {
     const client = sb()
     let authEmail: string
     try {
@@ -47,6 +48,7 @@ export const authRepos = {
 
     if (isCanonicalWorkspaceCandidate()) {
       try {
+        await verifyCandidateLoginMfa(client.auth, data.user.id, mfa)
         const current = await this.getCurrentUser()
         if (!current) throw new AppError('尚未確認有效團隊身分')
         return current
