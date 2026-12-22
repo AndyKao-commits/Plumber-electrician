@@ -75,12 +75,13 @@ def aws(args, *cmd):
     return json.loads(output)
 
 
-def list_bucket(args):
+def list_bucket(args, transport=None):
+    transport = transport or aws
     rows, seen_tokens = {}, set()
     token = None
     while True:
         extra = ["--continuation-token", token] if token else []
-        page = aws(args, "list-objects-v2", *extra)
+        page = transport(args, "list-objects-v2", *extra)
         require(isinstance(page, dict) and type(page.get("IsTruncated")) is bool
                 and isinstance(page.get("Contents", []), list), "Invalid R2 listing.")
         for row in page.get("Contents", []):

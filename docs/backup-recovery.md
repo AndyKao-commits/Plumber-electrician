@@ -59,11 +59,34 @@ python3 scripts/backup-r2.py verify \
   --private-key "$OFFLINE_PRIVATE_KEY"
 ```
 
-驗證不解壓到磁碟、不寫入 R2：檢查每個 tar member 的大小／SHA-256、內外 manifest 數量及完整 AEAD；必須等 OpenSSL 成功結束才信任結果。不能拿驗證當實際物件還原。外部 manifest 及密文 hash 需依 DB 快照相同方式獨立保存。R2 桶必須專屬此目標清冊；共用桶的非工程管家物件不得自動忽略。Supabase Storage（包含個人背景）只記錄未備份物件數量 **不包含在此加密 R2 archive**；需另建獨立備份、實際還原及 DB／附件共用快照識別。未執行正式 R2 下載或復原，不解除發布閘門。
+驗證不解壓到磁碟、不寫入 R2：檢查每個 tar member 的大小／SHA-256、內外 manifest 數量及完整 AEAD；必須等 OpenSSL 成功結束才信任結果。不能拿驗證當實際物件還原。外部 manifest 及密文 hash 需依 DB 快照相同方式獨立保存。R2 桶必須專屬此目標清冊；共用桶的非工程管家物件不得自動忽略。Supabase Storage（包含個人背景）只記錄未備份物件數量 **不包含在此加密 R2 archive**；另使用下節獨立工具，仍需實際還原及 DB／附件共用快照識別。未執行正式 R2 下載或復原，不解除發布閘門。
 
 本機 5 組 synthetic catalog/AWS transport 測試配合真實 OpenSSL：加密解密、重算外部 hash 後仍拒絕篡改、分頁、目錄不一致、SHA/ETag 錯誤及未確認加密磁碟均 fail closed。Database CI 執行這些測試及在已遷移 PostgreSQL 17 上驗證唯讀清冊 SQL；不是 live R2 驗收。相同 DB 及 R2 維護窗口的一致快照、Storage 獨立備份、實際復原與保存位置仍待確認。
 
 官方參考：https://developers.cloudflare.com/r2/api/s3/api/ 、https://docs.aws.amazon.com/cli/latest/reference/s3api/list-objects-v2.html 。
+
+## 已實作：Supabase Storage 剩餘附件獨立快照（候選）
+
+2026-12-22 正式 catalog 唯讀統計：私人 `personal-workspace-covers` 1 筆、舊 `site-photos` 0 筆；兩個 bucket 均為 STANDARD、versioning DISABLED、private，背景物件有 size、ETag、版本與 JPEG 路徑。這不是下載／復原證據，沒有讀取檔名或照片內容。工具限目前已知的兩個桶，舊照片桶必須為空；遇新桶、版本控制、刪除標記、舊照片或未知物件即停止，不能省略任何物件後宣稱完成。
+
+使用既有已授權專用 Supabase S3 profile（AWS CLI v2，profile 內設定 `s3.addressing_style = path`）、控制台提供的 region，以及與 PG 直接／session pooler 連線相同 project 的標準 `https://<ref>.storage.supabase.co/storage/v1/s3` endpoint。**不為了執行工具任意啟用 S3、建立或更換金鑰**。Supabase S3 access key 為跨 bucket 的全權憑證（bypass RLS），必須只由運維人員保管；本工具固定只呼叫 ListBuckets、ListObjectsV2、GetObject，不是將該憑證限權。若現有 S3 未啟用或無適當憑證，須確認可用的安全備份途徑。使用安全維護窗口與加密磁碟，與 DB、R2 相同保管鏈。
+
+```sh
+AWS_PROFILE="$SUPABASE_STORAGE_BACKUP_PROFILE" python3 scripts/backup-storage.py create \
+  --directory "$BACKUP_DIRECTORY" --endpoint "$SUPABASE_STORAGE_S3_ENDPOINT" \
+  --region "$SUPABASE_STORAGE_REGION" --recipient-cert "$BACKUP_PUBLIC_CERT" \
+  --recipient-sha256 "$VERIFIED_CERT_FINGERPRINT" \
+  --maintenance-window-confirmed --encrypted-scratch-confirmed
+python3 scripts/backup-storage.py verify \
+  --backup "$STORAGE_SNAPSHOT_DIRECTORY" --recipient-cert "$BACKUP_PUBLIC_CERT" \
+  --recipient-sha256 "$VERIFIED_CERT_FINGERPRINT" --private-key "$OFFLINE_PRIVATE_KEY"
+```
+
+比對完整 bucket、SQL catalog、S3 分頁清冊、size／ETag；GET 限制為指定 ETag，逐檔 SHA-256 算出後存入加密 archive，最後重查 catalog 與 R2 相同的 S3 listing 形狀。Storage catalog 沒有已知 SHA-256，因此此處 **SHA-256 是下載後計算的復原基準**，不等同於 R2 ledger 預先保存的 SHA-256；ETag 不假設是內容 MD5。明文每次最多一個 200 KB JPEG 於加密 scratch，成功或失敗皆清理，異常斷電仍需運維處理。verify 全程不解壓、不寫入 cloud；逐檔核對雜湊及完整 AEAD。工具不會自動復原。正式備份前需要一致維護窗口，以免 DB、R2、Storage 先後快照不同；三份正式快照與實際復原均未完成。
+
+新增 5 組 synthetic transport／catalog 測試搭配真實 OpenSSL，包含 key/scope、versioning、ETag mismatch、project binding、清冊變動、加密解密與 tamper。Database CI 在已遷移 PostgreSQL 17 執行清冊 SQL，不代表真實 S3 實測。
+
+官方參考：https://supabase.com/docs/guides/storage/s3/authentication 、https://supabase.com/docs/guides/storage/s3/compatibility 。
 
 ## 實際復原流程與邊界
 
@@ -77,7 +100,7 @@ python3 scripts/backup-r2.py verify \
 
 - 三組本機 CLI/真實 OpenSSL 測試：加密與解密、修改密文且重算 manifest hash 仍拒絕、失敗 dump 不發布、非 TLS／不安全目錄拒絕。這裡的 pg_dump 是 synthetic byte stream，不是資料庫實測。
 - Database CI 加入真正的 PostgreSQL 17 custom dump + CMS encryption + 解密驗證 + distinct disposable DB 的 pg_restore canary。合成資料覆蓋七個 schema、FK、ACL/RLS、Auth/歷史/ledger 資料及錯誤憑證、tamper、truncate 等拒絕。此為備份工具的 DB roundtrip，不是全工程管家正式 schema、真實 GoTrue 或 managed restore 驗收。Database #637 的 CI 啟動參數修正後，#638 已實際生成並驗證加密 dump，還原遇到 template0 既有空 public schema 與 archive CREATE SCHEMA 衝突。僅在明確檢查新建空白 CI target 後 DROP SCHEMA public RESTRICT，再完整 pg_restore；不使用 --clean 或接觸正式環境。Database #639 已還原全部 canary 資料列；authenticated 讀取受限於 template public 初始 ACL 未重建。改在合成來源明確設定 schema USAGE（先撤 PUBLIC，僅授 authenticated，先驗來源 RLS），要求 archive 還原相同 grants，禁止在還原目標額外補權掩蓋備份缺陷。正式流程仍需檢查 managed schema 預設 ACL 及明確 grants 差異。最終結果以該 commit 的 CI 為準。
-- 下一步：以既有完整應用 schema 做恢復演練；完成 Supabase Storage 獨立備份、R2／Storage 真實快照與一致性清冊、部署設定及 secrets 的受保護復原清單，確認實際保存位置／憑證可用性、保留週期與正式快照及復原證據。目前未建立正式備份或啟用付費功能，不可解除發布閘門。
+- 下一步：以既有完整應用 schema 做恢復演練；完成 DB／R2／Storage 真實快照與一致性清冊、部署設定及 secrets 的受保護復原清單，確認實際保存位置／憑證可用性、保留週期與正式快照及復原證據。目前未建立正式備份或啟用付費功能，不可解除發布閘門。
 
 官方參考：
 - https://supabase.com/docs/guides/platform/backups
