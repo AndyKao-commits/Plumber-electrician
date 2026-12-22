@@ -55,3 +55,18 @@ Deno.test('candidate LIFF handoff waits for explicit web scope support',async()=
  const reply=await handleCanonicalLineEvent(admin,'',{...event,message:{type:'text',text:'出勤打卡'}})
  check(JSON.stringify(reply).includes('暫不開啟未驗證團隊')&&calls.length===1,'unverified LIFF handed off')
 })
+
+Deno.test('candidate private challenge returns only the second secret',async()=>{
+ const code='1'.repeat(32),confirmation='2'.repeat(32)
+ const {admin,calls}=adapter({confirmation})
+ const reply=await handleCanonicalLineEvent(admin,'',{...event,message:{type:'text',text:'綁定 '+code}})
+ check(JSON.stringify(reply).includes(confirmation)&&!JSON.stringify(reply).includes(code),'wrong challenge reply')
+ const call=calls[0] as {name:string;args:{p_code:string;p_line:string}}
+ check(calls.length===1&&call.name==='candidate_line_binding_claim'&&call.args.p_code===code&&call.args.p_line===line,'legacy handler or wrong LINE claim')
+ const denied=adapter(null)
+ const refused=await handleCanonicalLineEvent(denied.admin,'',{...event,message:{type:'text',text:'綁定 '+code}})
+ check(!JSON.stringify(refused).includes(code)&&denied.calls.length===1,'invalid secret echoed')
+ const legacy=adapter(ready)
+ await handleCanonicalLineEvent(legacy.admin,'',{...event,message:{type:'text',text:'綁定 ABC123'}})
+ check(legacy.calls.length===0,'legacy binder used')
+})

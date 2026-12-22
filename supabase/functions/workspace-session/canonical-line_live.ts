@@ -21,15 +21,67 @@ function button(messages:LineMessage[],a:string,id?:string){
 }
 function includes(m:LineMessage[],value:string){return JSON.stringify(m).includes(value)}
 
-export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,input:{
+export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,webOther:Sb,input:{
  account:string;other:string;actorB:string;orgA:string;orgB:string;orgC:string;siteA:string;siteB:string
 }){
  const {account,other,actorB,orgA,orgB,orgC,siteA,siteB}=input
  const line='U'+crypto.randomUUID().replace(/-/g,''),single='U'+crypto.randomUUID().replace(/-/g,'')
- const binding=await admin.from('profiles').update({line_user_id:line}).eq('id',account).select('id')
- check(!binding.error&&binding.data?.length===1,'synthetic canonical LINE binding')
- const boundSingle=await admin.from('profiles').update({line_user_id:single}).eq('id',other).select('id')
- check(!boundSingle.error&&boundSingle.data?.length===1,'synthetic single-team LINE binding')
+ const status=async(c:Sb,expected:boolean)=>{
+  const r=await c.rpc('candidate_line_binding_status')
+  check(!r.error&&r.data?.bound===expected&&!('line_user_id' in r.data),'canonical LINE account binding status')
+ }
+ await status(webA,false);await status(webB,false);await status(webOther,false)
+ const rawUpdate=await webA.from('profiles').update({line_user_id:line}).eq('id',account).select('id')
+ check(!!rawUpdate.error,'raw browser LINE binding accepted')
+ const serviceUpdate=await admin.from('profiles').update({line_user_id:line}).eq('id',account)
+ check(!!serviceUpdate.error,'legacy service LINE binding accepted')
+ const legacy=await webA.rpc('create_line_bind_code')
+ check(!!legacy.error,'legacy code issuance accepted')
+ const oldConsume=await admin.rpc('consume_line_bind_code',{p_code:'AAAAAA',p_line_user_id:line})
+ check(!!oldConsume.error,'legacy code consumption accepted')
+ const start=async(c:Sb)=>{
+  const r=await c.rpc('candidate_line_binding_start')
+  check(!r.error&&/^[0-9a-f]{32}$/.test(r.data?.code??''),'candidate web binding issuance')
+  return r.data.code as string
+ }
+ const claim=async(code:string,userId:string,source='user',timestamp=Date.now()+2)=>{
+  const reply=await handleSerializedEvent(admin,'CI-NOT-A-LINE-TOKEN',
+   {type:'message',timestamp,source:{type:source,userId},message:{type:'text',text:'綁定 '+code}},handleCanonicalLineEvent)
+  return {reply,code:JSON.stringify(reply).match(/[0-9a-f]{32}/)?.[0]}
+ }
+ const confirm=async(c:Sb,code:string,expected:boolean)=>{
+  const r=await c.rpc('candidate_line_binding_confirm',{p_confirmation:code})
+  check(!r.error&&r.data===expected,'wrong canonical LINE confirmation result')
+ }
+ const oldCode=await start(webA),freshCode=await start(webB)
+ check(!(await claim(oldCode,line)).code,'superseded challenge accepted')
+ check(!(await claim(freshCode,line,'group')).reply.length,'group challenge accepted')
+ check(!(await claim(freshCode,line,'user',Date.now()-60000)).code,'delayed challenge accepted')
+ const directClaim=await webB.rpc('candidate_line_binding_claim',{p_code:freshCode,p_line:line,p_event_ms:Date.now()})
+ check(!!directClaim.error,'browser could claim arbitrary LINE identity')
+ const claimed=await claim(freshCode,line)
+ check(claimed.code&&claimed.code!==freshCode,'private LINE confirmation missing or echoed challenge')
+ await status(webA,false);await status(webB,false)
+ await confirm(webA,claimed.code,false) // same account, wrong initiating session
+ await confirm(webOther,claimed.code,false)
+ await confirm(webB,'0'.repeat(32),false)
+ check(!(await claim(freshCode,line)).code,'claim replay returned another confirmation')
+ const competingCode=await start(webOther)
+ const competing=await claim(competingCode,line)
+ check(competing.code,'competing pending confirmation fixture')
+ await confirm(webB,claimed.code,true)
+ await confirm(webOther,competing.code,false)
+ await confirm(webB,claimed.code,false)
+ await status(webA,true);await status(webB,true);await status(webOther,false)
+ const auditBind=await admin.from('audit_logs').select('actor_id,organization_id,after_json').eq('action','line.bind').eq('actor_id',actorB).single()
+ check(!auditBind.error&&auditBind.data.organization_id===orgB&&!auditBind.data.after_json,'LINE bind audit attributed to wrong team or secret persisted')
+ const otherCode=await start(webOther)
+ check(!(await claim(otherCode,line)).code,'another account could claim bound LINE identity')
+ const otherClaim=await claim(otherCode,single)
+ check(otherClaim.code,'single-team confirmation missing')
+ await confirm(webOther,otherClaim.code,true)
+ await status(webOther,true)
+ console.log('Canonical LINE binding: private two-channel proof, same-session confirmation, no overwrite, no legacy bypass and shared A/B status passed')
  const actor=await admin.from('profiles').select('line_user_id').eq('id',actorB).single()
  check(!actor.error&&actor.data?.line_user_id===null,'secondary profile duplicated LINE binding')
  const todoA=crypto.randomUUID(),todoB=crypto.randomUUID(),todoSingle=crypto.randomUUID()
@@ -114,6 +166,17 @@ export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,input:{
    const direct=await admin.rpc('complete_line_todo_atomic',{p_id:todoB,p_org:orgB,p_profile:actorB,p_line_user_id:line})
    check(!!direct.error,'disabled LINE native RPC allowed')
    console.log('Canonical LINE: revoked membership denied without fallback')
+   const forbidden=await webB.rpc('candidate_line_binding_unlink')
+   check(!forbidden.error&&forbidden.data===false,'revoked B session unlinked canonical account')
+   const unlink=await webA.rpc('candidate_line_binding_unlink')
+   check(!unlink.error&&unlink.data===true,'canonical unlink failed')
+   await status(webA,false);await status(webOther,true)
+   const after=await msg('待辦事項')
+   check(includes(after,'尚未完成 LINE 帳號綁定')&&!includes(after,'CI LINE A private'),'unlinked LINE still accessed account')
+   const unlinkAudit=await admin.from('audit_logs').select('actor_id,organization_id').eq('action','line.unbind').eq('actor_id',account).single()
+   check(!unlinkAudit.error&&unlinkAudit.data.organization_id===orgA,'unlink audit attribution')
+   console.log('Canonical LINE binding: revoked membership denied unlink, valid unlink invalidates chat and preserves other account')
+
   }
  }
 }

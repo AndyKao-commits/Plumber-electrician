@@ -155,7 +155,7 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  check(!audit.error&&audit.data.actor_id===bProfile&&audit.data.organization_id===B,'audit attributed to wrong actor')
  const hidden=await a.from('expense_reports').select('id').eq('id',expenseId)
  check(!hidden.error&&hidden.data.length===0,'A owner accessed B expense')
- const line=await verifyCanonicalLine(admin,a,worker,{account:alice.id,other:bob.id,actorB:bProfile,orgA:A,orgB:B,orgC:C,siteA,siteB})
+ const line=await verifyCanonicalLine(admin,a,worker,b,{account:alice.id,other:bob.id,actorB:bProfile,orgA:A,orgB:B,orgC:C,siteA,siteB})
  await verifyCanonicalMedia({url,anonKey,serviceKey},{aToken:alice.session.access_token,bToken:switched.accessToken,accountId:alice.id,sessionId:fresh.sessionId,bProfile,orgA:A,orgB:B,siteA,siteB})
  const refreshed=await client().auth.refreshSession({refresh_token:switched.refreshToken})
  check(!refreshed.error&&refreshed.data.session,'refresh of B session failed')
@@ -200,6 +200,15 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  const lower=await client().auth.signInWithPassword({email:userData.user.email,password})
  check(!lower.error&&lower.data.session,'real post-MFA password sign-in')
  await assertScope(lower.data.session.access_token,null,null,null)
+ const lowerLine=scoped(lower.data.session.access_token)
+ const lowerLineStart=await lowerLine.rpc('candidate_line_binding_start')
+ const lowerLineUnlink=await lowerLine.rpc('candidate_line_binding_unlink')
+ check(!!lowerLineStart.error&&!lowerLineUnlink.error&&lowerLineUnlink.data===false,'AAL1 LINE binding mutation accepted')
+ const strongerLineStart=await scoped(upgraded.access_token).rpc('candidate_line_binding_start')
+ check(!strongerLineStart.error&&typeof strongerLineStart.data?.code==='string','AAL2 LINE binding start denied')
+ const cancelLineStart=await scoped(upgraded.access_token).rpc('candidate_line_binding_unlink')
+ check(!cancelLineStart.error&&cancelLineStart.data===true,'AAL2 pending LINE binding cancellation denied')
+
  function sid(token:string):string{
   const base=token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')
   return JSON.parse(atob(base.padEnd(Math.ceil(base.length/4)*4,'='))).session_id

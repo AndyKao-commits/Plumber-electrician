@@ -3,6 +3,8 @@
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {totp} from './canonical-live-totp.ts'
 import {createCanonicalSwitchHandler} from './canonical-http.ts'
+import {handleCanonicalLineEvent} from '../line-webhook/canonical-routing.ts'
+import {handleSerializedEvent} from '../line-webhook/webhook.ts'
 function check(v:unknown,label:string):asserts v{if(!v)throw Error(label)}
 const url=Deno.env.get('AUTH_CI_URL')??'',anon=Deno.env.get('AUTH_CI_ANON')??'',serviceKey=Deno.env.get('AUTH_CI_SERVICE')??''
 const dist=Deno.env.get('CANONICAL_BROWSER_DIST')??'',temp=Deno.env.get('RUNNER_TEMP')??''
@@ -38,14 +40,28 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
  const before=await admin.auth.admin.listUsers()
  check(!before.error,'browser account count before')
  const handler=createCanonicalSwitchHandler({url,anonKey:anon,serviceKey,allowedOrigin:origin})
+ // An isolated test-driver endpoint, not a browser or production API.
+ // The independent Node CDP process passes only the DOM-read challenge;
+ // its private driver token never reaches the browser.
+ const lineDriver=crypto.randomUUID(),lineId='U'+crypto.randomUUID().replace(/-/g,'')
  let react=false
  const server=Deno.serve({hostname:'127.0.0.1',port:18081,onListen:()=>{}},async(req)=>{
   const pathname=new URL(req.url).pathname
   if(pathname==='/switch')return handler(req)
+  if(pathname==='/ci-line-claim'){
+   if(req.method!=='POST'||req.headers.get('X-CI-Line-Driver')!==lineDriver)return new Response(null,{status:403})
+   const body=await req.json()
+   if(typeof body.code!=='string'||!(/^[0-9a-f]{32}$/.test(body.code)))return new Response(null,{status:400})
+   const reply=await handleSerializedEvent(admin,'CI-NOT-A-LINE-TOKEN',{type:'message',timestamp:Date.now()+2,source:{type:'user',userId:lineId},
+    message:{type:'text',text:'綁定 '+body.code}},handleCanonicalLineEvent)
+   const confirmation=JSON.stringify(reply).match(/[0-9a-f]{32}/)?.[0]
+   if(!confirmation||confirmation===body.code)return new Response(null,{status:403})
+   return Response.json({confirmation},{headers:{'Cache-Control':'no-store'}})
+  }
   if(req.method!=='GET')return new Response(null,{status:405})
   if(pathname==='/config')return Response.json({url,anon},{headers:{'Cache-Control':'no-store'}})
   // Only explicit test routes and built assets; no arbitrary file reads.
-  const page=pathname==='/'||pathname==='/login'||pathname==='/sites'||pathname==='/access'||pathname==='/manage-teams'||pathname==='/change-password'
+  const page=pathname==='/'||pathname==='/login'||pathname==='/sites'||pathname==='/access'||pathname==='/manage-teams'||pathname==='/change-password'||pathname==='/profile'
   const name=page?(react?'app.html':'index.html'):pathname.slice(1)
   const types:Record<string,string>={html:'text/html',js:'text/javascript',css:'text/css',png:'image/png',webp:'image/webp',svg:'image/svg+xml'}
   if(!page && !/^assets\/[a-zA-Z0-9._-]+\.(js|css|png|webp|svg)$/.test(name)&&name!=='app-icon-v2-192.png')return new Response(null,{status:404})
@@ -58,7 +74,7 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   async function runBrowser(mode:'fixture'|'react',proof:string,secret?:string,newPassword?:string) {
    const child=new Deno.Command('node',{args:['supabase/tests/canonical-browser/run-cdp.mjs'],clearEnv:true,env:{GITHUB_ACTIONS:'true',CANONICAL_CHROME_PATH:chrome,PATH:pathEnv,HOME:home},stdin:'piped',stdout:'piped',stderr:'piped'}).spawn()
    const writer=child.stdin.getWriter()
-   await writer.write(new TextEncoder().encode(JSON.stringify({mode,secret,newPassword,email:newPassword?pending.email:a.email,password,account:newPassword?pending.id:a.id,A,B,profile:joined.data.profile_id})))
+   await writer.write(new TextEncoder().encode(JSON.stringify({mode,secret,newPassword,lineDriver,email:newPassword?pending.email:a.email,password,account:newPassword?pending.id:a.id,A,B,profile:joined.data.profile_id})))
    await writer.close()
    const output=await child.output()
    // Only fixed diagnostic messages; never print browser JS or Auth payloads.
@@ -69,6 +85,12 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   await runBrowser('fixture','Chromium: independent tabs')
   react=true
   await runBrowser('react','Chromium React: login, role-based pages, two team switch entry points, isolation and local logout passed')
+  const browserBinding=await admin.from('profiles').select('line_user_id').eq('id',a.id).single()
+  check(!browserBinding.error&&browserBinding.data.line_user_id===null,'browser LINE unlink not committed')
+  const lineAudit=await admin.from('audit_logs').select('action,actor_id,organization_id').in('action',['line.bind','line.unbind']).in('actor_id',[a.id,joined.data.profile_id])
+  check(!lineAudit.error&&lineAudit.data?.length===2&&lineAudit.data.some(r=>r.action==='line.bind'&&r.actor_id===joined.data.profile_id&&r.organization_id===B)&&
+   lineAudit.data.some(r=>r.action==='line.unbind'&&r.actor_id===a.id&&r.organization_id===A),'browser LINE audit scope')
+  console.log('Chromium React LINE: B binding, A shared status and unlink, B refresh denial of old binding passed')
   const enrollment=await a.c.auth.mfa.enroll({factorType:'totp',friendlyName:'CI Browser TOTP'})
   check(!enrollment.error&&enrollment.data?.totp?.secret,'browser synthetic factor enrollment')
   const secret=enrollment.data.totp.secret

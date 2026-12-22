@@ -1,3 +1,5 @@
+import { CandidateLineBindingPanel } from '@/components/CandidateLineBindingPanel'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
 import { WorkIcon } from '@/components/WorkIcon'
 import { RefinedTitle, SectionHeading, RefinedDisclosure } from '@/components/RefinedPage'
@@ -235,7 +237,7 @@ export function ProfilePage() {
         {saved ? <p className="muted" style={{ margin: 0 }}>已儲存</p> : null}
       </form>
 
-      {formal ? (
+      {formal && isCanonicalWorkspaceCandidate() ? <CandidateLineBindingPanel key={user.id} profileId={user.id}/> : formal ? (
         <section className="panel stack">
           <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="chat" /></span><span>LINE 帳號</span></strong>
           <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>

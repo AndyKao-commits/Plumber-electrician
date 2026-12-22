@@ -222,9 +222,16 @@
 - 下一缺口：MFA 註冊/復原與停權後登入、LINE 明確團隊路由、真實 R2、舊身分遷移及回復、備份復原、團隊生命週期及匯出、隱私/條款和發布驗收。既有 React/MFA 通過項目只交由 CI 回歸。
 
 
-### 2026-12-22：候選 LINE 原生路由（待 CI）
+### 2026-12-22：候選 LINE 原生路由（CI 通過）
 - 保持正式 webhook 預設 dispatch 與統一圖文選單不變。候選 handler 只接受已驗證的個人 LINE 事件並沿用既有 DB event lease；未接上 production index，也未使用正式 LINE 憑證。
 - 綁定只從 canonical root 取得，透過現行 membership 解析 team profile。雙團隊須明確選擇，單一團隊初次可直接使用；曾選團隊停用/不再有權限後不可默默退回其他團隊。每次重查 membership 與改密狀態，選擇時輪替 epoch，Flex/quick reply 按鈕附上 epoch，拒絕舊按鈕及切換前送出的延遲事件。
 - 候選重用原生待辦與照片流程。資料庫鎖定單一 LINE 使用者的 context、禁止在其他團隊草稿未結束時切換，新增 immutable draft scope 與停權/改密/綁定變更時的 context invalidation；待辦既有 atomic RPC 改為驗證 canonical LINE route，保留當前 profile 及原權限／稽核。未自動取消、重送或移轉任何草稿。
 - 新增 5 組純路由測試（本機以 Node 執行同一 TS 測試，Deno 及隔離 SQL 由 CI 執行），以及真實 GoTrue/PostgREST + DB lease + 既有 native dispatcher 測試：A/B/單團隊、拒絕非成員選擇、舊 epoch、草稿不可改歸屬、B 待辦完成及稽核、照片工地清單及未完成草稿隔離、停權後無自動 fallback。照片案例未實際傳送物件，未使用真實 LINE 網路 API 或實體手機。
-- 限制：未驗證 LIFF/網站 team handoff，因此候選暫不發送直接業務 URI；未驗證 canonical LINE 綁定/解綁、語意/其他原有 LINE flow、舊草稿清理、R2 物件操作及正式遷移。需分段整合並驗收，不可將候選當成已可正式使用。
+- Commit `f09ff2bd892008130294aaeed85b1b53442ce6e1` 四套 CI（Build #751、Database #629、LINE #591、Phone #92）全數通過；LINE isolated-real-auth log 確認原生待辦、照片草稿、舊按鈕及撤權無 fallback。候選原生路由結案。
+- 限制：LIFF/網站 team handoff、語意/其他原有 LINE flow、舊草稿清理、R2 物件操作及正式遷移仍待驗收；候選暫不發送直接業務 URI。
+
+### 2026-12-22：候選 LINE 個人身分綁定（待 CI）
+- 舊六碼 consumption 會先清除另一個 profile 的相同 LINE ID，且舊個人頁可手動寫入原始 ID；候選明確停用舊 RPC、直接 profile 修改與舊網站 callback/repository 操作，不更動正式契約。
+- 候選個人中心發行五分鐘有效、一次性的高熵挑戰，僅簽章驗證後的個人 LINE event 可領取第二個確認碼。原瀏覽器 Auth session、AAL 與 team profile 必須仍有效，並回到同一分頁輸入第二碼；私人表僅存雜湊、過期或重發即使舊碼失效。競爭確認由唯一約束與鎖防止覆蓋對方帳號；不把原始 LINE ID、密碼或兩個碼寫入稽核。
+- 綁定只在 canonical root，A/B 都顯示同一個帳號狀態；解除是全帳號操作，使用當前有效 team profile 歸屬稽核、立即使候選 chat scope/epoch 失效，不清理舊草稿或呼叫正式 LINE API。候選頁面不提供直接 ID、舊 OAuth callback 或同步圖文選單操作。
+- 新增真實隔離 Auth/PostgREST + native dispatcher 及 Chromium 個人中心測試：B 綁定、A/B 狀態、同帳號錯分頁、非成員/錯碼/重播/競爭、不允許舊 RPC、停權解除拒絕、A 解除；SQL 過期及真實 AAL1/AAL2 防護。Chromium 的 LINE 端由 localhost test driver 模擬經過驗證的 private event，不是實體手機／真正 LINE API；不宣稱正式上線。LIFF、正式統一圖文選單銜接與實體 LINE 驗收仍未完成。

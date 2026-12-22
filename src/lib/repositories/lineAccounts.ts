@@ -1,11 +1,13 @@
 import type { AppUser } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { sb } from './client'
 import { mapUser } from './profileRows'
 import type { RepositoryContext } from './context'
 
 export const lineAccountsRepos = {
   async syncLineRichMenu(): Promise<{ message: string; richMenuId: string }> {
+    if (isCanonicalWorkspaceCandidate()) throw new AppError('候選模式不連線正式 LINE 選單')
     const { data, error } = await sb().functions.invoke('line-sync-rich-menu', {
       body: {},
     })
@@ -39,6 +41,7 @@ export const lineAccountsRepos = {
   },
 
   async bindLineUserId(lineUserId: string | null): Promise<AppUser> {
+    if (isCanonicalWorkspaceCandidate()) throw new AppError('請使用個人中心的雙端確認綁定流程')
     const trimmed = lineUserId?.trim() || null
 
     if (!trimmed) {
@@ -92,6 +95,7 @@ export const lineAccountsRepos = {
   },
 
   async createLineBindCode(): Promise<{ code: string; expiresAt: string }> {
+    if (isCanonicalWorkspaceCandidate()) throw new AppError('請使用個人中心的雙端確認綁定流程')
     const { data, error } = await sb().rpc('create_line_bind_code')
     if (error) throw new AppError(toUserMessage(error, '無法產生 LINE 綁定碼'))
     const row = Array.isArray(data) ? data[0] : data

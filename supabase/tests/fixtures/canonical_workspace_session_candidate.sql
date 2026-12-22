@@ -355,6 +355,158 @@ REVOKE ALL ON FUNCTION workspace_private.candidate_invalidate_line_context() FRO
 CREATE TRIGGER candidate_invalidate_line_context AFTER UPDATE OF account_status,must_change_password,line_user_id
  ON public.profiles FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_invalidate_line_context();
 
+-- Candidate account-wide LINE linking. No raw User ID from the browser, no
+-- legacy six-character code, no replacement of another account's binding.
+-- Both one-time secrets are hashed; the second is returned only in the
+-- private signed LINE reply. The initiating, still-authorized web session
+-- must confirm. No personal LINE identifier is exposed by the status RPC.
+CREATE TABLE workspace_private.candidate_line_bind_requests (
+ account_id uuid PRIMARY KEY,
+ session_id uuid NOT NULL,
+ actor_id uuid NOT NULL,
+ aal text NOT NULL,
+ claim_hash bytea UNIQUE NOT NULL,
+ confirm_hash bytea,
+ claimed_line text,
+ created_at timestamptz NOT NULL,
+ expires_at timestamptz NOT NULL,
+ CHECK ((confirm_hash IS NULL)=(claimed_line IS NULL))
+);
+ALTER TABLE workspace_private.candidate_line_bind_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.candidate_line_bind_requests FROM PUBLIC,anon,authenticated,service_role;
+
+-- Old RPCs and direct profile edits do not prove possession of a LINE chat.
+REVOKE EXECUTE ON FUNCTION public.create_line_bind_code() FROM PUBLIC,anon,authenticated,service_role;
+REVOKE EXECUTE ON FUNCTION public.consume_line_bind_code(text,text) FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION workspace_private.candidate_guard_line_binding()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF (TG_OP='INSERT' AND NEW.line_user_id IS NOT NULL OR
+     TG_OP='UPDATE' AND NEW.line_user_id IS DISTINCT FROM OLD.line_user_id)
+ AND (current_user IN ('anon','authenticated','service_role') OR
+      (NEW.line_user_id IS NOT NULL AND EXISTS(SELECT 1 FROM workspace_private.account_actors a WHERE a.actor_id=NEW.id)))
+ THEN RAISE EXCEPTION 'LINE binding requires verified canonical flow' USING ERRCODE='42501'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_guard_line_binding() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER candidate_guard_line_binding BEFORE INSERT OR UPDATE OF line_user_id ON public.profiles
+ FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_guard_line_binding();
+
+CREATE FUNCTION public.candidate_line_binding_status()
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT jsonb_build_object('bound',root.line_user_id IS NOT NULL)
+ FROM public.profiles root
+ WHERE root.id=auth.uid() AND workspace_private.candidate_current_profile() IS NOT NULL
+$$;
+REVOKE ALL ON FUNCTION public.candidate_line_binding_status() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_line_binding_status() TO authenticated;
+
+CREATE FUNCTION public.candidate_line_binding_start()
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_actor uuid; v_root public.profiles%ROWTYPE; v_code text:=replace(gen_random_uuid()::text,'-','');
+ v_now timestamptz:=clock_timestamp(); v_sid uuid;
+BEGIN
+ SELECT * INTO v_root FROM public.profiles WHERE id=auth.uid() FOR UPDATE;
+ v_actor:=workspace_private.candidate_current_profile();
+ IF NOT FOUND OR v_actor IS NULL OR v_root.line_user_id IS NOT NULL
+ THEN RAISE EXCEPTION 'invalid LINE bind scope or already bound' USING ERRCODE='42501'; END IF;
+ v_sid:=(auth.jwt()->>'session_id')::uuid;
+ INSERT INTO workspace_private.candidate_line_bind_requests(account_id,session_id,actor_id,aal,claim_hash,created_at,expires_at)
+ VALUES(v_root.id,v_sid,v_actor,auth.jwt()->>'aal',sha256(convert_to(v_code,'UTF8')),v_now,v_now+interval '5 minutes')
+ ON CONFLICT(account_id) DO UPDATE SET session_id=excluded.session_id,actor_id=excluded.actor_id,aal=excluded.aal,
+ claim_hash=excluded.claim_hash,confirm_hash=NULL,claimed_line=NULL,created_at=excluded.created_at,expires_at=excluded.expires_at;
+ RETURN jsonb_build_object('code',v_code,'expires_at',v_now+interval '5 minutes');
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_line_binding_start() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_line_binding_start() TO authenticated;
+
+CREATE FUNCTION public.candidate_line_binding_claim(p_code text,p_line text,p_event_ms bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_req workspace_private.candidate_line_bind_requests%ROWTYPE; v_root public.profiles%ROWTYPE;
+ v_account uuid; v_confirm text:=replace(gen_random_uuid()::text,'-','');
+ v_hash bytea;
+BEGIN
+ IF p_code IS NULL OR p_code !~ '^[0-9a-f]{32}$' OR p_line IS NULL OR p_line !~ '^U[0-9a-f]{32}$'
+ OR p_event_ms IS NULL OR p_event_ms<=0 OR p_event_ms>(extract(epoch from clock_timestamp())*1000)::bigint+300000
+ THEN RETURN NULL; END IF;
+ v_hash:=sha256(convert_to(p_code,'UTF8'));
+ SELECT account_id INTO v_account FROM workspace_private.candidate_line_bind_requests WHERE claim_hash=v_hash;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO v_root FROM public.profiles WHERE id=v_account FOR UPDATE;
+ IF NOT FOUND OR v_root.line_user_id IS NOT NULL THEN RETURN NULL; END IF;
+ SELECT * INTO v_req FROM workspace_private.candidate_line_bind_requests WHERE account_id=v_account AND claim_hash=v_hash FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ PERFORM 1 FROM auth.sessions WHERE id=v_req.session_id AND user_id=v_account FOR SHARE;
+ IF NOT FOUND OR v_req.confirm_hash IS NOT NULL OR v_req.expires_at<=clock_timestamp()
+ OR p_event_ms<floor(extract(epoch from v_req.created_at)*1000)::bigint
+ OR workspace_private.candidate_profile_for(v_account,v_req.session_id) IS DISTINCT FROM v_req.actor_id
+ OR workspace_private.candidate_session_aal(v_account,v_req.session_id) IS DISTINCT FROM v_req.aal
+ OR EXISTS(SELECT 1 FROM public.profiles p WHERE p.line_user_id=p_line)
+ THEN RETURN NULL; END IF;
+ UPDATE workspace_private.candidate_line_bind_requests SET confirm_hash=sha256(convert_to(v_confirm,'UTF8')),claimed_line=p_line
+ WHERE account_id=v_account;
+ RETURN jsonb_build_object('confirmation',v_confirm);
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_line_binding_claim(text,text,bigint) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_line_binding_claim(text,text,bigint) TO service_role;
+
+CREATE FUNCTION public.candidate_line_binding_confirm(p_confirmation text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_req workspace_private.candidate_line_bind_requests%ROWTYPE; v_root public.profiles%ROWTYPE; v_actor public.profiles%ROWTYPE;
+BEGIN
+ IF p_confirmation IS NULL OR p_confirmation !~ '^[0-9a-f]{32}$' THEN RETURN false; END IF;
+ SELECT * INTO v_root FROM public.profiles WHERE id=auth.uid() FOR UPDATE;
+ IF NOT FOUND OR v_root.line_user_id IS NOT NULL THEN RETURN false; END IF;
+ SELECT * INTO v_req FROM workspace_private.candidate_line_bind_requests WHERE account_id=v_root.id FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ PERFORM 1 FROM auth.sessions WHERE id=v_req.session_id AND user_id=v_root.id FOR SHARE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO v_actor FROM public.profiles WHERE id=v_req.actor_id FOR SHARE;
+ IF NOT FOUND OR v_req.expires_at<=clock_timestamp() OR v_req.confirm_hash IS DISTINCT FROM sha256(convert_to(p_confirmation,'UTF8'))
+ OR v_req.session_id::text IS DISTINCT FROM (auth.jwt()->>'session_id')
+ OR v_req.aal IS DISTINCT FROM (auth.jwt()->>'aal')
+ OR workspace_private.candidate_current_profile() IS DISTINCT FROM v_req.actor_id THEN RETURN false; END IF;
+ -- Serialize competing confirmations for one LINE identity. Never overwrite a
+ -- prior binding or attach drafts left by a different account.
+ PERFORM pg_advisory_xact_lock(hashtextextended(v_req.claimed_line,77311));
+ IF EXISTS(SELECT 1 FROM public.profiles p WHERE p.line_user_id=v_req.claimed_line)
+ OR EXISTS(SELECT 1 FROM public.line_flow_drafts d WHERE d.line_user_id=v_req.claimed_line
+  AND d.flow_status IN ('collecting','awaiting_confirmation','processing','paused')
+  AND workspace_private.account_for(d.profile_id) IS DISTINCT FROM v_root.id)
+ THEN RETURN false; END IF;
+ UPDATE public.profiles SET line_user_id=v_req.claimed_line WHERE id=v_root.id;
+ INSERT INTO workspace_private.candidate_line_contexts(line_user_id,account_id,selected_event_ms)
+ VALUES(v_req.claimed_line,v_root.id,(extract(epoch from clock_timestamp())*1000)::bigint)
+ ON CONFLICT(line_user_id) DO UPDATE SET account_id=excluded.account_id,profile_id=NULL,organization_id=NULL,
+  explicit_choice=false,epoch=gen_random_uuid(),selected_event_ms=greatest(candidate_line_contexts.selected_event_ms,excluded.selected_event_ms);
+ DELETE FROM workspace_private.candidate_line_bind_requests WHERE account_id=v_root.id;
+ INSERT INTO public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,result)
+ VALUES(v_actor.organization_id,'line.bind',v_actor.id,v_actor.name,'profile',v_actor.id::text,'ok');
+ RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_line_binding_confirm(text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_line_binding_confirm(text) TO authenticated;
+
+CREATE FUNCTION public.candidate_line_binding_unlink()
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_root public.profiles%ROWTYPE; v_actor public.profiles%ROWTYPE;
+BEGIN
+ SELECT * INTO v_root FROM public.profiles WHERE id=auth.uid() FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO v_actor FROM public.profiles WHERE id=workspace_private.candidate_current_profile() FOR SHARE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ DELETE FROM workspace_private.candidate_line_bind_requests WHERE account_id=v_root.id;
+ IF v_root.line_user_id IS NULL THEN RETURN true; END IF;
+ -- Existing context invalidation rotates epoch atomically. Preserve unfinished
+ -- drafts and all history. No messaging API network call or background retry.
+ UPDATE public.profiles SET line_user_id=NULL WHERE id=v_root.id;
+ INSERT INTO public.audit_logs(organization_id,action,actor_id,actor_name,target_type,target_id,result)
+ VALUES(v_actor.organization_id,'line.unbind',v_actor.id,v_actor.name,'profile',v_actor.id::text,'ok');
+ RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_line_binding_unlink() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_line_binding_unlink() TO authenticated;
+
 -- Do not rely on an earlier Edge lookup for draft writes. Bind each draft
 -- to the selected current team; immutable ownership also protects a draft
 -- when an account switches or is suspended mid-operation.

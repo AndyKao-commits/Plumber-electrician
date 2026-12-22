@@ -80,8 +80,16 @@ export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:
  if(event.type==='postback'&&!p)return invalid()
  const select=p?.get('a')==='workspace_select'
  if(select&&(!isId(p?.get('org'))||!isId(p?.get('ws'))||[...p!.keys()].some(k=>!['a','org','ws'].includes(k))))return invalid()
- // Bind code handling is deliberately not delegated to the old per-profile
- // binder; the canonical bind/unbind lifecycle is a separate release gate.
+ // Candidate binding needs a high-entropy web challenge AND a second secret
+ // delivered only to this verified private LINE chat. Never echo the first
+ // code or identify the account before web confirmation.
+ const binding=text.match(/^綁定\s+([0-9a-f]{32})$/i)
+ if(binding){
+  const {data,error}=await admin.rpc('candidate_line_binding_claim',{p_code:binding[1].toLowerCase(),p_line:line,p_event_ms:event.timestamp})
+  if(error||typeof data?.confirmation!=='string'||!(/^[0-9a-f]{32}$/.test(data.confirmation)))
+   return [textMsg('綁定碼無效、已使用或無法綁定。請回網站重新確認。')]
+  return [textMsg('請將以下確認碼貼回原來的工程管家個人中心，完成綁定。勿轉傳給他人。\n'+data.confirmation)]
+ }
  if(text&&extractBindCode(text))return [textMsg('請在工程管家的個人中心完成帳號綁定。')]
  if(text&&handleVisitorText(text))return [textMsg(handleVisitorText(text)!)]
  const {data,error}=await admin.rpc('candidate_line_route',{p_line:line,p_event_ms:event.timestamp,

@@ -183,4 +183,20 @@ DO $$ BEGIN
  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'removed factor retained AAL2 access'; END IF;
 END $$;
 RESET ROLE;
+-- Candidate LINE request expiry is tested using synthetic CI time only.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+DO $$ BEGIN
+ PERFORM set_config('ci.line_expiry_code',public.candidate_line_binding_start()->>'code',true);
+END $$;
+RESET ROLE;
+UPDATE workspace_private.candidate_line_bind_requests SET expires_at=clock_timestamp()-interval '1 second'
+ WHERE account_id='bc720000-0000-4000-8000-000000000002';
+SET LOCAL ROLE service_role;
+DO $$ BEGIN
+ IF public.candidate_line_binding_claim(current_setting('ci.line_expiry_code'),'U'||repeat('a',32),(extract(epoch from clock_timestamp())*1000)::bigint) IS NOT NULL
+ THEN RAISE EXCEPTION 'expired LINE challenge accepted'; END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;
