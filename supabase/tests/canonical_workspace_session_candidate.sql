@@ -49,6 +49,10 @@ DO $$ BEGIN
  OR has_function_privilege('authenticated','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('anon','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.candidate_provision_workspace(uuid,uuid,uuid,text)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_liff_scope(uuid)','EXECUTE')
+ OR has_function_privilege('service_role','public.candidate_liff_scope(uuid)','EXECUTE')
+ OR NOT has_function_privilege('authenticated','public.candidate_liff_scope(uuid)','EXECUTE')
+ OR has_table_privilege('authenticated','workspace_private.candidate_line_contexts','SELECT')
  OR has_table_privilege('authenticated','workspace_private.candidate_session_scopes','SELECT')
  OR has_table_privilege('service_role','workspace_private.candidate_session_scopes','UPDATE') THEN RAISE EXCEPTION 'scope authority exposed'; END IF;
 END $$;

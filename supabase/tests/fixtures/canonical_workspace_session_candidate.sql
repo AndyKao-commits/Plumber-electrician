@@ -335,6 +335,28 @@ END $$;
 REVOKE ALL ON FUNCTION public.candidate_line_route(text,bigint,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_line_route(text,bigint,uuid,uuid) TO service_role;
 
+-- Read-only handoff assertion: the chat epoch is an anti-stale scope
+-- marker, NOT a credential. Auth session, AAL, active membership and the
+-- bound LINE identity must independently resolve to the same team profile.
+-- Static rich-menu routes omit the epoch, but still require an active chat
+-- selection and explicit confirmation on the web; never select a team here.
+CREATE FUNCTION public.candidate_liff_scope(p_epoch uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT jsonb_build_object('profile_id',c.profile_id,'organization_id',c.organization_id,
+   'team_name',o.name,'epoch',c.epoch)
+ FROM workspace_private.candidate_line_contexts c
+ JOIN public.profiles root ON root.id=c.account_id AND root.line_user_id=c.line_user_id
+ JOIN public.organizations o ON o.id=c.organization_id
+ WHERE c.account_id=auth.uid()
+ AND c.profile_id=workspace_private.candidate_current_profile()
+ AND c.profile_id=workspace_private.candidate_line_profile(c.line_user_id)
+ AND (p_epoch IS NULL OR c.epoch=p_epoch)
+ AND NOT EXISTS(SELECT 1 FROM public.line_flow_drafts d WHERE d.line_user_id=c.line_user_id
+   AND d.flow_status IN ('collecting','awaiting_confirmation','processing','paused'))
+$$;
+REVOKE ALL ON FUNCTION public.candidate_liff_scope(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_liff_scope(uuid) TO authenticated;
+
 -- Invalidate on team suspension or root credential/binding changes, even
 -- when no LINE event arrives during the suspension. Never delete drafts.
 CREATE FUNCTION workspace_private.candidate_invalidate_line_context()

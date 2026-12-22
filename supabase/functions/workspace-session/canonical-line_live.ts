@@ -1,7 +1,7 @@
 // Real local application DB, existing native LINE dispatch and DB event lease.
 // No external LINE/R2 request; the synthetic LINE identity has no real account.
 import type {Sb,LineEvent,LineMessage} from '../line-webhook/types.ts'
-import {handleCanonicalLineEvent} from '../line-webhook/canonical-routing.ts'
+import {handleCanonicalLineEvent,canonicalLiffTestOrigin} from '../line-webhook/canonical-routing.ts'
 import {handleSerializedEvent} from '../line-webhook/webhook.ts'
 
 function check(v:unknown,label:string):asserts v{if(!v)throw Error(label)}
@@ -98,6 +98,26 @@ export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,webOther:Sb,i
  }
  const msg=(text:string,userId=line)=>send({type:'message',message:{type:'text',text}},userId)
  const tap=(data:string)=>send({type:'postback',postback:{data}})
+ const handoff=(text:string)=>handleSerializedEvent(admin,'CI-NOT-A-LINE-TOKEN',
+  {timestamp:time(),source:{type:'user',userId:line},type:'message',message:{type:'text',text}},
+  (a,t,e)=>handleCanonicalLineEvent(a,t,e,{origin:canonicalLiffTestOrigin}))
+ const scope=async(c:Sb,epoch:string|null,profile?:string,org?:string)=>{
+  const result=await c.rpc('candidate_liff_scope',{p_epoch:epoch})
+  check(!result.error,'LIFF scope RPC error')
+  if(profile&&org)check(result.data?.profile_id===profile&&result.data?.organization_id===org&&
+   (!epoch||result.data.epoch===epoch)&&typeof result.data.team_name==='string'&&
+   !('line_user_id' in result.data),'LIFF scope identity mismatch')
+  else check(result.data===null,'unauthorized LIFF scope exposed')
+ }
+ const href=(reply:LineMessage[],path:string)=>{
+  const found=JSON.stringify(reply).match(/"uri":"([^"]+)"/)?.[1]
+  check(found,'candidate handoff URI missing')
+  const u=new URL(found)
+  check(u.origin===canonicalLiffTestOrigin&&u.pathname===path&&[...u.searchParams.keys()].join(',')==='ws','unexpected LIFF handoff URL')
+  const value=u.searchParams.get('ws')
+  check(value,'LIFF handoff epoch missing')
+  return value
+ }
  const group=await send({type:'message',source:{type:'group',userId:line},message:{type:'text',text:'待辦事項'}})
  check(group.length===0,'group disclosed LINE data')
  const direct=await webA.rpc('candidate_line_route',{p_line:line,p_event_ms:time(),p_org:null,p_epoch:null})
@@ -115,11 +135,16 @@ export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,webOther:Sb,i
  const oldTodo=button(aList,'todo_done',todoA)
  const forged=new URLSearchParams(oldTodo);forged.set('id',todoB)
  check(!includes(await tap(forged.toString()),'已完成：'),'A completed B todo')
+ const aEpoch=href(await handoff('出勤打卡'),'/liff/attendance')
+ await scope(webA,aEpoch,account,orgA)
+ await scope(webB,aEpoch)
  const aSites=await msg('上傳照片')
  check(includes(aSites,'CI A site')&&!includes(aSites,'CI B site'),'A photo site isolation')
  const oldSite=button(aSites,'photo_site',siteA)
  const aDraft=await admin.from('line_flow_drafts').select('id,profile_id,organization_id,flow_status').eq('line_user_id',line).eq('flow_status','collecting').single()
  check(!aDraft.error&&aDraft.data?.profile_id===account&&aDraft.data.organization_id===orgA,'A draft ownership')
+ check(!includes(await handoff('記帳'),'"type":"uri"'),'handoff allowed during native draft')
+ await scope(webA,aEpoch)
  const menu=await msg('切換團隊')
  const targetB=button(menu,'workspace_select',orgB)
  check(includes(await tap(targetB),'未完成'),'switched while A draft active')
@@ -155,9 +180,18 @@ export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,webOther:Sb,i
  const singleList=await msg('待辦事項',single)
  check(includes(singleList,'CI LINE single private')&&!includes(singleList,'請選擇工作團隊')&&!includes(singleList,'CI LINE B private'),'single team behavior or actor isolation')
  check(includes(await msg('出勤打卡'),'暫不開啟未驗證團隊'),'unverified LIFF handoff allowed')
+ const bEpoch=href(await handoff('記帳'),'/liff/expense')
+ check(bEpoch!==aEpoch,'old epoch retained on switch')
+ check(href(await handoff('紀錄地點'),'/liff/location')===bEpoch&&href(await handoff('出勤打卡'),'/liff/attendance')===bEpoch&&href(await handoff('進入網站'),'/liff')===bEpoch,'wrong explicit handoff scope')
+ await scope(webB,bEpoch,actorB,orgB)
+ await scope(webB,null,actorB,orgB)
+ await scope(webA,null);await scope(webA,bEpoch);await scope(webOther,bEpoch)
+ await scope(webB,aEpoch);await scope(webB,crypto.randomUUID())
+ console.log('Canonical LIFF scope: scoped and static entries, previous epoch, wrong team/account and active draft denial passed')
  console.log('Canonical LINE: explicit dual-team route, native todo/audit and photo draft isolation, stale buttons and single-team path passed')
  return {
   async assertRevoked(){
+   await scope(webB,bEpoch);await scope(webA,bEpoch)
    const rejected=await msg('待辦事項')
    check(includes(rejected,'請選擇工作團隊')&&!includes(rejected,'CI LINE A private')&&!includes(rejected,'CI LINE B private'),'revoked LINE selection silently fell back')
    check(!actions(rejected).some(d=>new URLSearchParams(d).get('org')===orgB),'disabled team offered')
@@ -171,6 +205,7 @@ export async function verifyCanonicalLine(admin:Sb,webA:Sb,webB:Sb,webOther:Sb,i
    const unlink=await webA.rpc('candidate_line_binding_unlink')
    check(!unlink.error&&unlink.data===true,'canonical unlink failed')
    await status(webA,false);await status(webOther,true)
+   await scope(webA,null);await scope(webB,bEpoch)
    const after=await msg('待辦事項')
    check(includes(after,'尚未完成 LINE 帳號綁定')&&!includes(after,'CI LINE A private'),'unlinked LINE still accessed account')
    const unlinkAudit=await admin.from('audit_logs').select('actor_id,organization_id').eq('action','line.unbind').eq('actor_id',account).single()

@@ -1,4 +1,4 @@
-import {handleCanonicalLineEvent,scopeLineReply} from './canonical-routing.ts'
+import {handleCanonicalLineEvent,scopeLineReply,canonicalLiffTestOrigin} from './canonical-routing.ts'
 import type {LineEvent,Sb} from './types.ts'
 function check(v:unknown,label:string):asserts v{if(!v)throw Error(label)}
 const A='00000000-0000-4000-8000-000000000001',B='00000000-0000-4000-8000-000000000002',epoch='00000000-0000-4000-8000-000000000003'
@@ -69,4 +69,19 @@ Deno.test('candidate private challenge returns only the second secret',async()=>
  const legacy=adapter(ready)
  await handleCanonicalLineEvent(legacy.admin,'',{...event,message:{type:'text',text:'綁定 ABC123'}})
  check(legacy.calls.length===0,'legacy binder used')
+})
+
+
+Deno.test('candidate only links explicit entries to fixed loopback scope, not arbitrary or draft routes',async()=>{
+ for(const [text,path] of [['出勤打卡','attendance'],['紀錄地點','location'],['記帳','expense'],['進入網站','']]){
+  const {admin,calls}=adapter(ready)
+  const result=await handleCanonicalLineEvent(admin,'',{...event,message:{type:'text',text}},{origin:canonicalLiffTestOrigin})
+  const expected=canonicalLiffTestOrigin+'/liff'+(path?'/'+path:'')+'?ws='+epoch
+  check(JSON.stringify(result).includes(expected)&&calls.length===1,'explicit scoped link missing')
+ }
+ for(const [route,origin] of [[ready,'https://attacker.invalid'],[{...ready,draft_type:'photo_upload'},canonicalLiffTestOrigin]] as const){
+  const {admin}=adapter(route)
+  const result=await handleCanonicalLineEvent(admin,'',{...event,message:{type:'text',text:'記帳'}},{origin})
+  check(!JSON.stringify(result).includes('"type":"uri"'),'unsafe URI emitted')
+ }
 })

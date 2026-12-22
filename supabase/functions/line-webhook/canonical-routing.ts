@@ -13,6 +13,13 @@ type Route={status:string;epoch?:string;choices?:Choice[];team_name?:string;draf
 const invalid=()=>[textMsg('原操作按鈕已失效，請從目前團隊重新開始。')]
 const nativeActions=new Set(['photo_start','photo_page','photo_site','photo_type','photo_done','photo_cancel',
  'todo_done','todo_view','quote_view','cancel','resume','switch','web_confirm'])
+// Only explicit commands may generate a new scope marker. A URI received
+// from a legacy native reply is still never trusted or forwarded.
+const handoffEntries:Readonly<Record<string,string>>=Object.freeze({
+ '出勤打卡':'/liff/attendance','紀錄地點':'/liff/location','記錄地點':'/liff/location',
+ '記帳':'/liff/expense','進入網站':'/liff','主頁':'/liff',
+})
+export const canonicalLiffTestOrigin='http://127.0.0.1:18081'
 const nativeFlow=new Set(['photo_upload','todos'])
 function params(data:string):URLSearchParams|null{
  if(!data||data.length>300)return null
@@ -68,7 +75,7 @@ export function scopeLineReply(messages:LineMessage[],epoch:string,team:string):
  return scoped
 }
 
-export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:LineEvent):Promise<LineMessage[]>{
+export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:LineEvent,handoff?:{origin:string}):Promise<LineMessage[]>{
  const line=event.source?.userId
  if(event.source?.type!=='user'||!line)return []
  if(event.type==='follow')return [textMsg('歡迎加入工程管家，請先於網站完成帳號綁定。')]
@@ -106,6 +113,13 @@ export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:
   !choices(route).some(c=>c.organization_id===profile.organization_id&&c.name===team))throw Error('invalid LINE profile scope')
  if(select)return [textMsg(`已切換至「${team}」。請重新點選所需功能。`)]
  if(text==='切換團隊'||text==='選擇團隊')return selection(route)
+ const entry=Object.hasOwn(handoffEntries,text)?handoffEntries[text]:undefined
+ if(entry&&handoff?.origin===canonicalLiffTestOrigin){
+  if(route.draft_type)return [textMsg('仍有尚未完成的操作，請先於目前團隊完成或取消。')]
+  return [flexMenu({altText:team+'：確認網站團隊',eyebrow:'網站操作',title:text,
+   body:'目前團隊：'+team+'\n請登入工程管家並確認相同團隊，才可操作。',
+   buttons:[{label:'確認團隊並開啟',uri:canonicalLiffTestOrigin+entry+'?ws='+epoch}],profile})]
+ }
  if(text&&isAccountCommand(text))return webNotice(team)
  if(route.draft_type&&!nativeFlow.has(route.draft_type))return [textMsg('仍有尚未完成的舊操作，請先完成原團隊的處理。')]
  if(p){

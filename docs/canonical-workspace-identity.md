@@ -230,8 +230,15 @@
 - Commit `f09ff2bd892008130294aaeed85b1b53442ce6e1` 四套 CI（Build #751、Database #629、LINE #591、Phone #92）全數通過；LINE isolated-real-auth log 確認原生待辦、照片草稿、舊按鈕及撤權無 fallback。候選原生路由結案。
 - 限制：LIFF/網站 team handoff、語意/其他原有 LINE flow、舊草稿清理、R2 物件操作及正式遷移仍待驗收；候選暫不發送直接業務 URI。
 
-### 2026-12-22：候選 LINE 個人身分綁定（待 CI）
+### 2026-12-22：候選 LINE 個人身分綁定（CI 通過）
 - 舊六碼 consumption 會先清除另一個 profile 的相同 LINE ID，且舊個人頁可手動寫入原始 ID；候選明確停用舊 RPC、直接 profile 修改與舊網站 callback/repository 操作，不更動正式契約。
 - 候選個人中心發行五分鐘有效、一次性的高熵挑戰，僅簽章驗證後的個人 LINE event 可領取第二個確認碼。原瀏覽器 Auth session、AAL 與 team profile 必須仍有效，並回到同一分頁輸入第二碼；私人表僅存雜湊、過期或重發即使舊碼失效。競爭確認由唯一約束與鎖防止覆蓋對方帳號；不把原始 LINE ID、密碼或兩個碼寫入稽核。
 - 綁定只在 canonical root，A/B 都顯示同一個帳號狀態；解除是全帳號操作，使用當前有效 team profile 歸屬稽核、立即使候選 chat scope/epoch 失效，不清理舊草稿或呼叫正式 LINE API。候選頁面不提供直接 ID、舊 OAuth callback 或同步圖文選單操作。
 - 新增真實隔離 Auth/PostgREST + native dispatcher 及 Chromium 個人中心測試：B 綁定、A/B 狀態、同帳號錯分頁、非成員/錯碼/重播/競爭、不允許舊 RPC、停權解除拒絕、A 解除；SQL 過期及真實 AAL1/AAL2 防護。Chromium 的 LINE 端由 localhost test driver 模擬經過驗證的 private event，不是實體手機／真正 LINE API；不宣稱正式上線。LIFF、正式統一圖文選單銜接與實體 LINE 驗收仍未完成。
+
+- Commit `35fc2e3417739e20d18eb6c3f2fef990025621d4` 四套 CI（Build #753、Database #631、LINE #593、Phone #94）通過。Chromium 確認個人中心 B 綁定、A 共享狀態及解除、B 更新後舊綁定失效；此候選項目結案。
+
+### 2026-12-22：候選 LIFF 工作頁面團隊交接
+- 明確 LINE 指令才可產生候選打卡、地點、記帳及工作選單 URI，固定 localhost 測試入口，預設 dispatcher 仍不發送候選連結。舊 native URI 仍保守替換；不改正式圖文選單、不存取真實 LINE API。
+- URL 的選擇 epoch 不是登入憑證。唯讀 RPC 同時要求現有有效 Auth/AAL、同帳號 LINE 綁定及同一有效 team profile，拒絕未選擇、停權、解除、錯團隊、錯帳號、舊 epoch 與現行未完成 LINE 草稿。固定入口無 epoch 仍要相同驗證。前端先確認團隊，再由使用者確認進入並重新核對 epoch；業務頁在成功前不 mount，不讀取業務資料、不要求定位、不自動換團隊。已開啟的頁面保留 immutable web scope，並非聊天室一切換就轉移現有資料。
+- 加入 CI 新增的 DB/API 權限與指令測試；實體手機內 LIFF SDK redirect、實際 GPS 與 LINE 圖文選單操作由使用者最後親自驗收，不以瀏覽器尺寸模擬替代。候選未接入正式 webhook，未啟用正式域名、未執行正式 Migration。真實 R2、舊身分遷移復原、備份及發布檢查仍待完成。
