@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { isPreviewReadOnly, resolveSupabaseAnonKey, resolveSupabaseUrl } from './supabaseConfig'
+import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, resolveSupabaseAnonKey, resolveSupabaseUrl } from './supabaseConfig'
 
 /** Limit preview mutations to manager-controlled NLP tables; RLS remains authoritative. */
 export function previewReadOnlyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -37,7 +37,17 @@ export function createWorkspaceClient(key:string):SupabaseClient {
   if (!url || !anonKey || !sessionKeyPattern.test(key) || isPreviewReadOnly()) throw new Error('無法建立團隊工作階段')
   return createClient(url,anonKey,{auth:{storage:sessionStorage,storageKey:key,detectSessionInUrl:false}})
 }
-const activeTabKey=isPreviewReadOnly()?null:tabKey()
+const candidate = isCanonicalWorkspaceCandidate()
+function candidateTabKey(): string {
+  const existing=tabKey()
+  if(existing)return existing
+  const key='eg-workspace-'+crypto.randomUUID()
+  // In candidate mode, root and switched sessions are both tab-local.
+  // No fallback to default shared localStorage on storage failure.
+  sessionStorage.setItem(WORKSPACE_SESSION_KEY,key)
+  return key
+}
+const activeTabKey=isPreviewReadOnly()?null:candidate&&isSupabaseConfigured?candidateTabKey():tabKey()
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? activeTabKey ? createWorkspaceClient(activeTabKey) : createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
   : null

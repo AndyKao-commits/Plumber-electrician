@@ -1,11 +1,14 @@
 import { supabase, createWorkspaceClient, WORKSPACE_SESSION_KEY } from './supabase'
 import { runOnlineOperation } from './onlineOperation'
 import { stopPhoneNotificationsOnLogout } from './phoneNotifications'
-import { isPreviewReadOnly } from './supabaseConfig'
+import { isCanonicalWorkspaceCandidate, isPreviewReadOnly } from './supabaseConfig'
+import { adoptCandidateWorkspace } from './candidateWorkspaceSession'
+
+export type WorkspaceReauth = {password:string;totp?:{factorId:string;code:string}}
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 async function requestWorkspace(body:Record<string,unknown>) {
-  if (!supabase || isPreviewReadOnly()) throw new Error('正式團隊服務尚未開放')
+  if (!supabase || isPreviewReadOnly() || isCanonicalWorkspaceCandidate()) throw new Error('正式團隊服務尚未開放')
   const {data,error}=await supabase.functions.invoke('workspace-session',{body})
   if (error) {
     const response=(error as {context?:Response}).context
@@ -16,7 +19,7 @@ async function requestWorkspace(body:Record<string,unknown>) {
   return data
 }
 export async function createWorkspaceInvite(role:'admin'|'member') {
-  if (!supabase || isPreviewReadOnly()) throw new Error('正式團隊服務尚未開放')
+  if (!supabase || isPreviewReadOnly() || isCanonicalWorkspaceCandidate()) throw new Error('正式團隊服務尚未開放')
   return runOnlineOperation(async check=>{
     const {data,error}=await supabase!.rpc('workspace_create_invite',{p_role:role})
     check()
@@ -36,7 +39,33 @@ export async function provisionWorkspace(action:'create'|'join',value:string):Pr
 /** Execute switch using a fresh tab-local session and full document reload.
  * No query cache, previous actor token or pending UI mutation is re-scoped.
  */
-export async function switchFormalWorkspace(organizationId:string|null):Promise<void> {
+export async function switchFormalWorkspace(organizationId:string|null,reauth?:WorkspaceReauth):Promise<void> {
+  if (isCanonicalWorkspaceCandidate()) {
+    if(!supabase || !reauth?.password) throw new Error('請重新驗證密碼')
+    const source=supabase
+    const key='eg-workspace-'+crypto.randomUUID()
+    const previousKey=sessionStorage.getItem(WORKSPACE_SESSION_KEY)
+    await runOnlineOperation(async check=>{
+      await adoptCandidateWorkspace({
+        source,organizationId,reauth,assertConnected:check,
+        async request(token,body){
+          const response=await fetch('/switch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'})
+          if(!response.ok)throw new Error('團隊切換驗證失敗')
+          return response.json()
+        },
+        createNext:()=>createWorkspaceClient(key),
+        beforeCommit:stopPhoneNotificationsOnLogout,
+        commit(){sessionStorage.setItem(WORKSPACE_SESSION_KEY,key)},
+        discard(){sessionStorage.removeItem(key)},
+      })
+      // Don't revoke an old session another tab may still be using.
+      // Remove only this tab's previous credentials after the new key commits.
+      try {await source.auth.stopAutoRefresh()}catch{/* committed */ }
+      try {if(previousKey&&previousKey!==key)sessionStorage.removeItem(previousKey)}catch{/* committed */}
+      window.location.replace('/')
+    })
+    return
+  }
   if (!supabase || (organizationId!==null && !uuid.test(organizationId))) throw new Error('無法確認團隊')
   await runOnlineOperation(async check=>{
     const source=supabase!

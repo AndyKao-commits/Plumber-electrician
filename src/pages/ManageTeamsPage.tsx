@@ -1,3 +1,6 @@
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
+import { CandidateWorkspaceReauth } from '@/components/CandidateWorkspaceReauth'
+import type { WorkspaceReauth } from '@/lib/workspaceSession'
 import { createWorkspaceInvite, provisionWorkspace, switchFormalWorkspace } from '@/lib/workspaceSession'
 import { TeamStorageUsage } from '@/components/TeamStorageUsage'
 import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
@@ -18,6 +21,8 @@ export function ManageTeamsPage() {
   const owner = isBossLike(user)
   const [switchError, setSwitchError] = useState('')
   const [switching,setSwitching]=useState(false)
+  const [candidateTarget,setCandidateTarget]=useState<string|null>(null)
+  const candidate=isCanonicalWorkspaceCandidate()
   const [busy,setBusy]=useState(false)
   const [inviteRole,setInviteRole]=useState<'admin'|'member'>('member')
   const [inviteCode,setInviteCode]=useState('')
@@ -36,10 +41,11 @@ export function ManageTeamsPage() {
   if (!user) return <div className="empty">請先登入</div>
   const name = org.data?.name || '目前團隊'
   const mark = workspaceMark(name)
-  const selectTeam = async (id: string) => {
+  const selectTeam = async (id: string, reauth?: WorkspaceReauth) => {
     if(switching || busy) return
-    if (!window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
-    try { setSwitching(true); setSwitchError(''); await switchFormalWorkspace(id) }
+    if (!reauth && !window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
+    if(candidate&&!reauth){setCandidateTarget(id);setSwitchError('');return}
+    try { setSwitching(true); setSwitchError(''); await switchFormalWorkspace(id,reauth) }
     catch (error) { setSwitchError(error instanceof Error ? error.message : '無法切換團隊'); setSwitching(false) }
   }
   const actualOwner=formal && user.role==='boss'
@@ -69,7 +75,8 @@ export function ManageTeamsPage() {
       <Link className="refined-team-card is-current" to={owner?'/settings':'/profile'}><span className="workspace-mark">{mark}</span><span><strong>{name}</strong><small>{roleLevelNameOf(user)}</small></span><WorkIcon name="chevron" /></Link>
       {org.error && <small role="alert">無法讀取團隊名稱</small>}
     </section>
-    {switching && <p role="status">正在安全切換團隊…</p>}
+    {candidate && candidateTarget && <CandidateWorkspaceReauth busy={switching} onCancel={()=>setCandidateTarget(null)} onSubmit={reauth=>void selectTeam(candidateTarget,reauth)}/>}
+          {switching && <p role="status">正在安全切換團隊…</p>}
     {switchError && <p role="alert" className="operation-feedback is-error">{switchError}</p>}
 
     {formal && <section className="panel stack"><SectionHeading icon="team">團隊成員資格</SectionHeading>
@@ -80,13 +87,13 @@ export function ManageTeamsPage() {
       </>}
     </section>}
     {canViewDirectory && <section className="panel stack"><Link className="btn btn-primary" to="/access"><WorkIcon name="team" /> 管理成員／開通帳號</Link></section>}
-    {actualOwner && membershipQuery.isSuccess && <section className="panel stack"><SectionHeading icon="team">邀請既有帳號加入</SectionHeading>
+    {!candidate && actualOwner && membershipQuery.isSuccess && <section className="panel stack"><SectionHeading icon="team">邀請既有帳號加入</SectionHeading>
       <label htmlFor="invite-role">成員身分</label><select id="invite-role" value={inviteRole} onChange={e=>{setInviteRole(e.target.value==='admin'?'admin':'member');setInviteCode('')}} disabled={busy||switching}><option value="member">師傅</option><option value="admin">管理員</option></select>
       <button type="button" className="btn btn-primary" disabled={busy||switching} onClick={()=>void invite()}>產生一次性邀請碼</button>
       {inviteCode && <><label htmlFor="invite-code">邀請碼（24 小時有效）</label><input id="invite-code" readOnly value={inviteCode} onFocus={e=>e.currentTarget.select()}/><button type="button" className="btn btn-ghost" onClick={()=>void navigator.clipboard.writeText(inviteCode).then(()=>setFeedback('邀請碼已複製')).catch(()=>setFeedback('請選取邀請碼後手動複製'))}>複製邀請碼</button></>}
     </section>}
-    {canJoin && <section className="panel stack"><SectionHeading icon="team">加入其他團隊</SectionHeading><label htmlFor="join-code">團隊邀請碼</label><input id="join-code" value={joinCode} onChange={e=>setJoinCode(e.target.value)} placeholder="貼上團隊老闆提供的邀請碼" maxLength={64}/><button type="button" className="btn btn-primary" disabled={busy||switching||!joinCode.trim()} onClick={()=>void provision('join',joinCode)}>接受邀請</button></section>}
-    {canCreate && <section className="panel stack"><SectionHeading icon="team">建立自己的團隊</SectionHeading><label htmlFor="new-team-name">團隊名稱</label><input id="new-team-name" value={teamName} onChange={e=>setTeamName(e.target.value)} placeholder="輸入團隊名稱" maxLength={50}/><button type="button" className="btn btn-primary" disabled={busy||switching||teamName.trim().length<2} onClick={()=>void provision('create',teamName)}>建立團隊</button></section>}
+    {!candidate && canJoin && <section className="panel stack"><SectionHeading icon="team">加入其他團隊</SectionHeading><label htmlFor="join-code">團隊邀請碼</label><input id="join-code" value={joinCode} onChange={e=>setJoinCode(e.target.value)} placeholder="貼上團隊老闆提供的邀請碼" maxLength={64}/><button type="button" className="btn btn-primary" disabled={busy||switching||!joinCode.trim()} onClick={()=>void provision('join',joinCode)}>接受邀請</button></section>}
+    {!candidate && canCreate && <section className="panel stack"><SectionHeading icon="team">建立自己的團隊</SectionHeading><label htmlFor="new-team-name">團隊名稱</label><input id="new-team-name" value={teamName} onChange={e=>setTeamName(e.target.value)} placeholder="輸入團隊名稱" maxLength={50}/><button type="button" className="btn btn-primary" disabled={busy||switching||teamName.trim().length<2} onClick={()=>void provision('create',teamName)}>建立團隊</button></section>}
     {feedback && <p role="status">{feedback}</p>}
     <div className="grid-2">
       {canViewDirectory && <Link className="panel refined-team-metric" to="/access"><span><WorkIcon name="team" /> 團隊成員</span><strong>{members.isLoading||members.error?'—':members.data?.filter(m=>!m.name.includes('（已刪除）')).length??'—'} <small>人</small><WorkIcon name="chevron" /></strong></Link>}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { backendConfigState, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
+import { backendConfigState, canonicalCandidateAllowed, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
 
 describe('backend environment guard', () => {
   it('ignores obsolete demo opt-in and fails closed without a backend', () => {
@@ -10,6 +10,20 @@ describe('backend environment guard', () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+  it('only enables the canonical candidate on the exact disposable origin and backend', () => {
+    const config={enabled:'true',deployment:'ci-canonical',url:'http://127.0.0.1:54321',origin:'http://127.0.0.1:18081'}
+    expect(canonicalCandidateAllowed(config)).toBe(true)
+    for(const change of [{enabled:'false'},{deployment:'production'},{url:DEFAULT_SUPABASE_URL},{origin:'https://example.com'},{url:'http://127.0.0.1:54321/'},{origin:'http://localhost:18081'}]){
+      expect(canonicalCandidateAllowed({...config,...change})).toBe(false)
+    }
+    try {
+      vi.stubEnv('VITE_CANONICAL_WORKSPACE_CI','true')
+      vi.stubEnv('VITE_DEPLOYMENT_ENV','production')
+      vi.stubEnv('VITE_SUPABASE_URL',DEFAULT_SUPABASE_URL)
+      vi.stubEnv('VITE_SUPABASE_ANON_KEY','fixture')
+      expect(backendConfigState()).toBe('blocked')
+    } finally {vi.unstubAllEnvs()}
   })
   it('blocks absent URL or key', () => {
     expect(validateBackendConfig({ deployment: 'preview', anonKey: 'fixture' })).toBe('blocked')

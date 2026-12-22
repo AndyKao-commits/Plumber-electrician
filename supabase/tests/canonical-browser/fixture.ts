@@ -1,33 +1,30 @@
-import {createClient} from '@supabase/supabase-js'
-import {adoptCandidateWorkspace,readCandidateWorkspace} from '../../../src/lib/candidateWorkspaceSession.ts'
-import {beginOnlineOperation} from '../../../src/lib/onlineOperation.ts'
-const key='ci.active.workspace'
-const cfg=await fetch('/config',{cache:'no-store'}).then(r=>r.json())
-if(cfg.url!=='http://127.0.0.1:54321'||location.origin!=='http://127.0.0.1:18081')throw Error('isolated browser only')
-function make(k:string){return createClient(cfg.url,cfg.anon,{auth:{storage:sessionStorage,storageKey:k,persistSession:true,autoRefreshToken:false,detectSessionInUrl:false}})}
-let active=sessionStorage.getItem(key)
-if(!active){active='ci.tab.'+crypto.randomUUID();sessionStorage.setItem(key,active)}
-let client=make(active)
+import {supabase,WORKSPACE_SESSION_KEY} from '../../../src/lib/supabase.ts'
+import {isCanonicalWorkspaceCandidate} from '../../../src/lib/supabaseConfig.ts'
+import {supabaseRepos} from '../../../src/lib/supabaseRepos.ts'
+import {switchFormalWorkspace} from '../../../src/lib/workspaceSession.ts'
+import {readCandidateWorkspace} from '../../../src/lib/candidateWorkspaceSession.ts'
+import {roleLevelNameOf} from '../../../src/domain/roleGroups.ts'
+
+if(!isCanonicalWorkspaceCandidate()||!supabase)throw Error('isolated browser only')
+const client=supabase
 const api={
- async login(email:string,password:string){const r=await client.auth.signInWithPassword({email,password});if(r.error||!r.data.session)throw Error('fixture login');return api.scope()},
+ async login(email:string,password:string){await supabaseRepos.signIn(email,password);return api.scope()},
  async scope(){return readCandidateWorkspace(client)},
- async sites(){const r=await client.from('sites').select('id,organization_id');if(r.error)throw Error('fixture sites');return r.data},
- async switch(organizationId:string,password:string){
-  const guard=beginOnlineOperation()
-  const freshKey='ci.tab.'+crypto.randomUUID()
-  let next:ReturnType<typeof make>|undefined
-  try{
-   const scope=await adoptCandidateWorkspace({source:client,organizationId,reauth:{password},assertConnected:guard.assertConnected,
-    async request(token,body){const r=await fetch('/switch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('fixture switch');return r.json()},
-    createNext:()=>next=make(freshKey),commit(){sessionStorage.setItem(key,freshKey)},discard(){sessionStorage.removeItem(freshKey)},
-   })
-   if(!next)throw Error('fixture next client')
-   client=next
-   return scope
-  }finally{guard.dispose()}
+ async actualProfile(){
+  const me=await supabaseRepos.getCurrentUser()
+  if(!me)return null
+  const organization=await supabaseRepos.getCurrentOrganization()
+  const teams=await supabaseRepos.listOwnWorkspaceMemberships(me)
+  return {id:me.id,organizationId:me.organizationId,role:roleLevelNameOf(me),organization,teams}
  },
+ async sites(){
+  const me=await supabaseRepos.getCurrentUser()
+  if(!me)throw Error('fixture no user')
+  return (await supabaseRepos.listSites(me)).map(s=>({id:s.id,organization_id:s.organizationId}))
+ },
+ async switch(organizationId:string,password:string){await switchFormalWorkspace(organizationId,{password});return true},
  async refresh(){const r=await client.auth.refreshSession();if(r.error||!r.data.session)throw Error('fixture refresh');return api.scope()},
- async logout(){const r=await client.auth.signOut({scope:'local'});if(r.error)throw Error('fixture logout');return true},
- localOnly(){return localStorage.length===0&&sessionStorage.getItem(key)!==null},
+ async logout(){await supabaseRepos.signOut();return true},
+ localOnly(){return localStorage.length===0&&sessionStorage.getItem(WORKSPACE_SESSION_KEY)!==null},
 }
 Object.assign(window,{ciBrowser:api,ciBoot:crypto.randomUUID()})

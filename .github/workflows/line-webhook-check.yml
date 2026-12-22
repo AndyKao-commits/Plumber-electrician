@@ -116,7 +116,14 @@ jobs:
       - name: Build isolated browser fixture with locked web SDK
         run: |
           npm ci
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          [[ "$API_URL" == http://127.0.0.1:54321 && -n "$ANON_KEY" ]]
           export CANONICAL_BROWSER_DIST="$RUNNER_TEMP/canonical-browser-dist"
+          # Only public anon key may be embedded in the browser bundle.
+          export VITE_CANONICAL_WORKSPACE_CI=true VITE_DEPLOYMENT_ENV=ci-canonical VITE_SUPABASE_URL="$API_URL" VITE_SUPABASE_ANON_KEY="$ANON_KEY"
           ./node_modules/.bin/vite build --config supabase/tests/canonical-browser/vite.config.mjs
       - name: Chromium two-tab and mobile viewport real application API acceptance
         run: |

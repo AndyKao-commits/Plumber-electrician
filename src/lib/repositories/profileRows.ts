@@ -13,13 +13,14 @@ export function isPurgedDirectoryMember(m: AppUser): boolean {
   return false
 }
 
-export async function selectProfileRow(userId: string) {
+export async function selectProfileRow(userId: string, strict = false) {
   const client = sb()
   const full = await client
     .from('profiles')
     .select(PROFILE_SELECT)
     .eq('id', userId)
     .maybeSingle()
+  if (strict) return full
   if (
     full.error &&
     /role_group_name|access_template|login_id|must_change_password|column/i.test(

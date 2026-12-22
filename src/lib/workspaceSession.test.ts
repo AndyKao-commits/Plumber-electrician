@@ -3,7 +3,7 @@ import { switchFormalWorkspace,provisionWorkspace } from './workspaceSession'
 const f=vi.hoisted(()=>({invoke:vi.fn(),verify:vi.fn(),profile:vi.fn(),sourceSignOut:vi.fn(),nextSignOut:vi.fn(),stop:vi.fn(),client:vi.fn(),pushStop:vi.fn(),online:true}))
 vi.mock('./supabase',()=>({supabase:{functions:{invoke:f.invoke},auth:{signOut:f.sourceSignOut}},createWorkspaceClient:f.client,WORKSPACE_SESSION_KEY:'active-key'}))
 vi.mock('./phoneNotifications',()=>({stopPhoneNotificationsOnLogout:f.pushStop}))
-vi.mock('./supabaseConfig',()=>({isPreviewReadOnly:()=>false}))
+vi.mock('./supabaseConfig',()=>({isPreviewReadOnly:()=>false,isCanonicalWorkspaceCandidate:()=>false}))
 vi.mock('@/lib/connectivity',()=>({isBrowserOnline:()=>f.online}))
 const actor='00000000-0000-4000-8000-000000000011',org='00000000-0000-4000-8000-000000000012',other='00000000-0000-4000-8000-000000000013'
 const target={actor_id:actor,organization_id:org,token_hash:'one-time-token'}

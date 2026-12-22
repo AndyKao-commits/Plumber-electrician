@@ -50,20 +50,31 @@ try{
  const a=await tab(),b=await tab(true)
  const [aRoot,bRoot]=await Promise.all([call(a,'login',[cfg.email,cfg.password]),call(b,'login',[cfg.email,cfg.password])])
  check(aRoot?.accountId===cfg.account&&bRoot?.accountId===cfg.account&&aRoot.organizationId===cfg.A&&bRoot.organizationId===cfg.A,'two root tab logins')
- const switched=await call(b,'switch',[cfg.B,cfg.password])
- check(switched?.profileId===cfg.profile&&switched.organizationId===cfg.B,'mobile tab switch')
+ const root=await call(a,'actualProfile')
+ check(root?.id===cfg.account&&root.role==='團隊老闆'&&root.teams.length===2&&root.teams.some(t=>t.id===cfg.B&&t.role==='師傅'&&t.switchable),'root repository membership')
  const boot=await evaluate(b,'window.ciBoot')
- await cdp('Page.reload',{ignoreCache:true},b)
+ // Wrong password must leave current document and business scope intact.
+ try{await call(b,'switch',[cfg.B,cfg.password+'wrong']);throw Error('incorrect password accepted')}catch(e){if(e.message==='incorrect password accepted')throw e}
+ check(await evaluate(b,'window.ciBoot')===boot&&(await call(b,'actualProfile'))?.id===cfg.account,'failed switch changed scope')
+ // Actual application switch replaces the document itself. CDP can lose the
+ // execution context during navigation; the new boot and scope prove success.
+ try{await call(b,'switch',[cfg.B,cfg.password])}catch{}
+
  let reloaded=false
  for(let i=0;i<100;i++){try{const current=await evaluate(b,'window.ciBoot');if(current&&current!==boot){reloaded=true;break}}catch{}await sleep(100)}
  check(reloaded,'new mobile document not loaded')
  const [sa,sb]=await Promise.all([call(a,'scope'),call(b,'scope')])
  check(sa?.organizationId===cfg.A&&sb?.organizationId===cfg.B&&sb.profileId===cfg.profile,'reloaded independent tabs')
+ const [ap,bp]=await Promise.all([call(a,'actualProfile'),call(b,'actualProfile')])
+ check(ap?.id===cfg.account&&ap.role==='團隊老闆'&&ap.organization.id===cfg.A&&ap.organization.name==='Browser A','A application identity')
+ check(bp?.id===cfg.profile&&bp.role==='師傅'&&bp.organization.id===cfg.B&&bp.organization.name==='Browser B'&&bp.teams.length===2&&bp.teams.some(t=>t.id===cfg.A&&t.role==='團隊老闆'&&t.switchable),'B application identity and return membership')
+
  const [aa,bb]=await Promise.all([call(a,'sites'),call(b,'sites')])
  check(aa.length===1&&aa[0].organization_id===cfg.A&&bb.length===1&&bb[0].organization_id===cfg.B,'real browser RLS sites')
  check(await call(a,'localOnly')&&await call(b,'localOnly'),'tab session storage only')
  check((await call(b,'refresh'))?.organizationId===cfg.B,'mobile scoped refresh')
  await call(b,'logout')
+ check(await call(b,'actualProfile')===null,'local application logout did not clear profile')
  check((await call(a,'refresh'))?.organizationId===cfg.A,'other tab lost session after logout')
  console.log('Chromium: independent tabs, mobile viewport, reload, RLS, refresh, local logout passed')
 }finally{

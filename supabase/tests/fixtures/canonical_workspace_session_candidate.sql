@@ -186,6 +186,7 @@ BEGIN
  FOREACH signature IN ARRAY ARRAY[
   'public.current_user_org_id()','public.current_user_role()','public.current_user_is_boss_like()',
   'public.current_user_feature_enabled(text)','workspace_private.is_platform_operator()',
+  'workspace_private.list_my_workspaces()',
   'public.clock_in_with_address_atomic(double precision,double precision,text,text)',
   'public.clock_out_with_address_atomic(double precision,double precision,text,text)',
   'public.audit_authenticated_field_finance()','public.audit_authenticated_salary_write()','public.audit_own_todo_completion()',

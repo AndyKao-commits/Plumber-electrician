@@ -2,6 +2,8 @@ import { accountToAuthEmail } from '@/domain/loginIdentity'
 import type { AppUser } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
 import { sb } from './client'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
+import { readCandidateWorkspace } from '@/lib/candidateWorkspaceSession'
 import { selectProfileRow, mapUser } from './profileRows'
 import type { RepositoryContext } from './context'
 
@@ -17,9 +19,14 @@ export const authRepos = {
     }
     if (!auth.user) return null
 
-    const { data, error } = await selectProfileRow(auth.user.id)
+    const candidate = isCanonicalWorkspaceCandidate()
+    const scope = candidate ? await readCandidateWorkspace(client) : null
+    if (candidate && !scope) return null
+    if (scope && scope.accountId !== auth.user.id) throw new AppError('登入與團隊身分不符')
+    const { data, error } = await selectProfileRow(scope?.profileId ?? auth.user.id, candidate)
     if (error) throw new AppError(toUserMessage(error, '無法讀取個人資料'))
     if (!data || data.account_status === 'disabled') return null
+    if (scope && (data.id !== scope.profileId || data.organization_id !== scope.organizationId || data.account_status !== 'active' || !('must_change_password' in data) || data.must_change_password !== false)) throw new AppError('團隊資料與驗證身分不符')
     return mapUser({ ...data, email: data.email ?? auth.user.email ?? null })
   },
 
@@ -37,6 +44,17 @@ export const authRepos = {
     })
     if (error) throw new AppError(toUserMessage(error, '登入失敗'))
     if (!data.user) throw new AppError('登入失敗')
+
+    if (isCanonicalWorkspaceCandidate()) {
+      try {
+        const current = await this.getCurrentUser()
+        if (!current) throw new AppError('尚未確認有效團隊身分')
+        return current
+      } catch (e) {
+        await client.auth.signOut({scope:'local'})
+        throw e
+      }
+    }
 
     const { data: profile, error: profileError } = await selectProfileRow(
       data.user.id,
@@ -70,7 +88,7 @@ export const authRepos = {
   },
 
   async signOut(): Promise<void> {
-    const { error } = await sb().auth.signOut()
+    const { error } = isCanonicalWorkspaceCandidate() ? await sb().auth.signOut({scope:'local'}) : await sb().auth.signOut()
     // Already signed out / missing session is fine.
     if (error && !/session|not authenticated|jwt/i.test(error.message)) {
       throw new AppError(toUserMessage(error, '登出失敗'))
@@ -78,6 +96,7 @@ export const authRepos = {
   },
 
   async changeOwnPassword(newPassword: string): Promise<AppUser> {
+    if (isCanonicalWorkspaceCandidate()) throw new AppError('候選模式尚未驗證改密流程')
     if (newPassword.length < 6) throw new AppError('新密碼至少 6 碼')
     const client = sb()
     const { error } = await client.auth.updateUser({ password: newPassword })

@@ -1,4 +1,4 @@
-// Candidate browser handoff only; not imported by the production application.
+// Candidate browser handoff only; enabled by the application on isolated CI loopback.
 // The active client is NEVER mutated, and its session is not revoked (it may
 // still be in use by another tab). The caller publishes a fresh tab key only
 // after this function has independently checked the Auth and business scope.
@@ -50,7 +50,7 @@ export async function adoptCandidateWorkspace(options:{
  source:Client;organizationId:string|null;reauth:Reauth;
  request:(token:string,body:Reauth&{action:'switch';organizationId:string|null})=>Promise<unknown>;
  createNext:()=>Client;assertConnected:()=>void;
- commit:(scope:Scope)=>void;discard:()=>void;
+ beforeCommit?:()=>Promise<void>;commit:(scope:Scope)=>void;discard:()=>void;
 }):Promise<Scope>{
  const {source,organizationId,reauth,assertConnected}=options
  if(organizationId!==null&&!id(organizationId))throw Error('無法確認團隊')
@@ -85,6 +85,7 @@ export async function adoptCandidateWorkspace(options:{
   const scope=await readCandidateWorkspace(next)
   assertConnected()
   if(!scope||scope.accountId!==original.accountId||scope.profileId!==response.profileId||scope.organizationId!==response.organizationId)throw Error('團隊業務身分不符')
+  if(options.beforeCommit){await options.beforeCommit();assertConnected()}
   options.commit(scope)
   committed=true
   return scope
