@@ -238,7 +238,15 @@
 
 - Commit `35fc2e3417739e20d18eb6c3f2fef990025621d4` 四套 CI（Build #753、Database #631、LINE #593、Phone #94）通過。Chromium 確認個人中心 B 綁定、A 共享狀態及解除、B 更新後舊綁定失效；此候選項目結案。
 
-### 2026-12-22：候選 LIFF 工作頁面團隊交接
+### 2026-12-22：候選 LIFF 工作頁面團隊交接（CI 通過）
 - 明確 LINE 指令才可產生候選打卡、地點、記帳及工作選單 URI，固定 localhost 測試入口，預設 dispatcher 仍不發送候選連結。舊 native URI 仍保守替換；不改正式圖文選單、不存取真實 LINE API。
 - URL 的選擇 epoch 不是登入憑證。唯讀 RPC 同時要求現有有效 Auth/AAL、同帳號 LINE 綁定及同一有效 team profile，拒絕未選擇、停權、解除、錯團隊、錯帳號、舊 epoch 與現行未完成 LINE 草稿。固定入口無 epoch 仍要相同驗證。前端先確認團隊，再由使用者確認進入並重新核對 epoch；業務頁在成功前不 mount，不讀取業務資料、不要求定位、不自動換團隊。已開啟的頁面保留 immutable web scope，並非聊天室一切換就轉移現有資料。
 - 加入 CI 新增的 DB/API 權限與指令測試；實體手機內 LIFF SDK redirect、實際 GPS 與 LINE 圖文選單操作由使用者最後親自驗收，不以瀏覽器尺寸模擬替代。候選未接入正式 webhook，未啟用正式域名、未執行正式 Migration。真實 R2、舊身分遷移復原、備份及發布檢查仍待完成。
+
+- Commit `942bc6b8f01aca5c0dc227d0ae48104f9a404406` 四套 CI（Build #754、Database #632、LINE #594、Phone #95）通過。LINE job 證據確認固定/帶 epoch 入口、上一個 epoch、錯團隊/帳號與未完成草稿拒絕。此 DB/API 交接不再重測同等情境。
+
+### 2026-12-22：LIFF SDK 入口與正式端點連結準備
+- 依 LINE 官方 LIFF 開啟流程，專用 ID 搭配原本對應的三個工作頁、共用 ID 搭配 /liff 路徑；候選 dispatcher 可由可信部署 config 傳入明確 ID，僅生成 liff.line.me 白名單入口及 epoch。沒有 ID 或不合法 ID 時不輸出業務 URI，不使用使用者輸入的任意網址。正式 dispatcher 尚未啟用候選，統一選單及原生照片照舊。
+- 將 LIFF SDK 初始化與 App 動態載入的順序分開，SDK 完成才載入 router/Supabase；未解決 liff.state 或憑證時拒絕進入，不自行解碼 state 導向、不記錄初始化錯誤中的原始憑證。共用 hub 不再挪用綁定其他 endpoint 的專用 ID。SDK 完成後應用登入轉址不保存 liff.referrer/lineAppVersion；候選僅保存合法 epoch，已確認的 hub 子頁及返回連結沿用同 epoch。
+- 本輪新增端點 URL、拒絕不合法設定、SDK 初始化順序及殘留憑證拒絕的程式契約測試。非實際 LINE 裝置驗收；正式 LINE Developers 的 endpoint/ID 配對、實體 LINE 轉址、相同帳號跨頁/定位與回聊天室均留在發布前最終人工驗收。候選單一 Auth 尚未上線，不改 Secrets 或圖文選單。
+- 參考 LINE 官方文件：https://developers.line.biz/en/docs/liff/developing-liff-apps/#important-points-to-consider-when-initializing-the-liff-app 及 https://developers.line.biz/en/docs/liff/opening-liff-app/ 。

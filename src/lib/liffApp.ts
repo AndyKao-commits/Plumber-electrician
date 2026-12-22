@@ -1,6 +1,8 @@
 /** LIFF helpers — prefer one LIFF app per page (no path hop / double redirect). */
 
 import liff from '@line/liff'
+import {liffEntryForPath,liffApplicationSearch,unresolvedLiffRedirect,type LiffEntry} from './liffEntry'
+export type {LiffEntry} from './liffEntry'
 
 const LIFF_ID = (import.meta.env.VITE_LIFF_ID as string | undefined)?.trim() || ''
 const LIFF_ID_ATTENDANCE =
@@ -9,8 +11,6 @@ const LIFF_ID_LOCATION =
   (import.meta.env.VITE_LIFF_ID_LOCATION as string | undefined)?.trim() || ''
 const LIFF_ID_EXPENSE =
   (import.meta.env.VITE_LIFF_ID_EXPENSE as string | undefined)?.trim() || ''
-
-export type LiffEntry = 'attendance' | 'location' | 'expense' | 'hub'
 
 export const LIFF_PATHS = {
   hub: '/liff',
@@ -25,13 +25,9 @@ export function getLiffIdFor(entry: LiffEntry = 'hub'): string | null {
   if (entry === 'attendance') return LIFF_ID_ATTENDANCE || LIFF_ID || null
   if (entry === 'location') return LIFF_ID_LOCATION || LIFF_ID || null
   if (entry === 'expense') return LIFF_ID_EXPENSE || LIFF_ID || null
-  return (
-    LIFF_ID ||
-    LIFF_ID_ATTENDANCE ||
-    LIFF_ID_LOCATION ||
-    LIFF_ID_EXPENSE ||
-    null
-  )
+  // Dedicated apps have different endpoint paths; cannot initialize them
+  // on the shared hub.
+  return LIFF_ID || null
 }
 
 export function isLiffConfigured(entry?: LiffEntry): boolean {
@@ -62,14 +58,33 @@ export async function ensureLiffReady(
       try {
         await liff.init({ liffId: id })
         return true
-      } catch (err) {
-        console.warn('[liff] init failed', id, err)
+      } catch {
+        // SDK failures can include redirect URL credentials; never log them.
         return false
       }
     })()
     initById.set(id, pending)
   }
   return pending
+}
+
+let initializedEntryDocument=false
+
+/** Run before the router or Supabase client loads, on both LINE redirects. */
+export async function bootstrapLiffEntry():Promise<boolean>{
+ const entry=liffEntryForPath(window.location.pathname)
+ if(!entry)return true
+ const pending=unresolvedLiffRedirect(window.location.search,window.location.hash)
+ if(!isLiffConfigured(entry))return !pending
+ if(!await ensureLiffReady(entry))return false
+ // The LINE SDK owns the primary redirect. If it has not resolved the
+ // credential/state parameters, do not render, persist them, or rewrite URL.
+ if(unresolvedLiffRedirect(window.location.search,window.location.hash))return false
+ initializedEntryDocument=true
+ return true
+}
+export function currentLiffApplicationSearch(search:string):string{
+ return liffApplicationSearch(search,initializedEntryDocument)
 }
 
 /** Close LIFF and return to LINE chat. No-op outside LIFF. */

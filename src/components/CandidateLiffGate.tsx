@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { currentLiffApplicationSearch } from '@/lib/liffApp'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useUser } from '@/hooks/useUser'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { candidateLiffEpoch, confirmCandidateLiffScope, type LiffScope } from '@/lib/candidateLiffScope'
+
+const verifiedEpochContext=createContext<string|null>(null)
+export function useVerifiedLiffEpoch(){return useContext(verifiedEpochContext)}
 
 function ConfirmGate({profileId,organizationId,search,children}:{
  profileId:string;organizationId:string;search:string;children:ReactNode
@@ -39,7 +43,7 @@ function ConfirmGate({profileId,organizationId,search,children}:{
    setMessage('無法確認目前團隊，請回 LINE 選擇團隊並重新開啟；也可回網站切換至相同團隊。')
   }finally{if(attempt===generation.current)setBusy(false)}
  }
- if(confirmed)return children
+ if(confirmed&&scope)return <verifiedEpochContext.Provider value={scope.epoch}>{children}</verifiedEpochContext.Provider>
  return <main className="liff-shell liff-refined"><section id="candidate-liff-gate" className="panel stack" style={{margin:16}}>
   <h1>確認 LINE 工作團隊</h1>
   <p>網站與聊天室必須使用同一個團隊，確認後才會開啟工作頁面。</p>
@@ -59,5 +63,5 @@ export function CandidateLiffGate({children}:{children:ReactNode}){
  if(!isCanonicalWorkspaceCandidate())return children
  if(!user?.id||!user.organizationId)return null
  return <ConfirmGate key={location.key+':'+user.id+':'+user.organizationId}
-  profileId={user.id} organizationId={user.organizationId} search={location.search}>{children}</ConfirmGate>
+  profileId={user.id} organizationId={user.organizationId} search={currentLiffApplicationSearch(location.search)}>{children}</ConfirmGate>
 }

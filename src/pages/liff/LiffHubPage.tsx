@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { useVerifiedLiffEpoch } from '@/components/CandidateLiffGate'
 import { LiffFrame } from '@/components/LiffFrame'
 import { WorkIcon } from '@/components/WorkIcon'
 import { liffMenuItems } from '@/domain/liffMenu'
@@ -10,13 +11,14 @@ import { formatTaipei } from '@/lib/time'
 /** Landing when LIFF Endpoint opens /liff. Existing authorized routes only. */
 export function LiffHubPage() {
   const { user } = useUser()
+  const epoch=useVerifiedLiffEpoch()
   return (
     <LiffFrame title="LINE 工作選單" liffEntry="hub">
       <section className="liff-hub-hero">
         <h1>工程管家</h1><strong>LINE 工作選單</strong><p>{formatTaipei(new Date(), 'M 月 d 日 EEEE')}</p>
       </section>
       <nav className="liff-action-grid" aria-label="LINE 工作選單">
-        {liffMenuItems(user).map(item=><Link className={`liff-action-card liff-action-${item.icon}`} key={item.path} to={item.path}>
+        {liffMenuItems(user).map(item=><Link className={`liff-action-card liff-action-${item.icon}`} key={item.path} to={epoch&&item.path.startsWith('/liff/')?item.path+'?ws='+epoch:item.path}>
           <WorkIcon name={item.icon} /><strong>{item.label}</strong>
         </Link>)}
       </nav>

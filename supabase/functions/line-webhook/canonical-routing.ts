@@ -4,6 +4,8 @@ import type {LineEvent,LineMessage,Profile,Sb} from './types.ts'
 import {handleResolvedNativeEvent} from './routing.ts'
 import {flexMenu,textMsg} from './messages.ts'
 import {parseMenuIntent} from './protocol.ts'
+import {canonicalLiffLink,type CanonicalLiffConfig} from './canonical-liff-links.ts'
+export {canonicalLiffTestOrigin} from './canonical-liff-links.ts'
 import {accountCommand,extractBindCode,handleVisitorText,isAccountCommand} from './accounts.ts'
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -19,7 +21,6 @@ const handoffEntries:Readonly<Record<string,string>>=Object.freeze({
  '出勤打卡':'/liff/attendance','紀錄地點':'/liff/location','記錄地點':'/liff/location',
  '記帳':'/liff/expense','進入網站':'/liff','主頁':'/liff',
 })
-export const canonicalLiffTestOrigin='http://127.0.0.1:18081'
 const nativeFlow=new Set(['photo_upload','todos'])
 function params(data:string):URLSearchParams|null{
  if(!data||data.length>300)return null
@@ -75,7 +76,7 @@ export function scopeLineReply(messages:LineMessage[],epoch:string,team:string):
  return scoped
 }
 
-export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:LineEvent,handoff?:{origin:string}):Promise<LineMessage[]>{
+export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:LineEvent,handoff?:CanonicalLiffConfig):Promise<LineMessage[]>{
  const line=event.source?.userId
  if(event.source?.type!=='user'||!line)return []
  if(event.type==='follow')return [textMsg('歡迎加入工程管家，請先於網站完成帳號綁定。')]
@@ -114,11 +115,12 @@ export async function handleCanonicalLineEvent(admin:Sb|null,token:string,event:
  if(select)return [textMsg(`已切換至「${team}」。請重新點選所需功能。`)]
  if(text==='切換團隊'||text==='選擇團隊')return selection(route)
  const entry=Object.hasOwn(handoffEntries,text)?handoffEntries[text]:undefined
- if(entry&&handoff?.origin===canonicalLiffTestOrigin){
+ const handoffUri=entry?canonicalLiffLink(entry,epoch,handoff):null
+ if(handoffUri){
   if(route.draft_type)return [textMsg('仍有尚未完成的操作，請先於目前團隊完成或取消。')]
   return [flexMenu({altText:team+'：確認網站團隊',eyebrow:'網站操作',title:text,
    body:'目前團隊：'+team+'\n請登入工程管家並確認相同團隊，才可操作。',
-   buttons:[{label:'確認團隊並開啟',uri:canonicalLiffTestOrigin+entry+'?ws='+epoch}],profile})]
+   buttons:[{label:'確認團隊並開啟',uri:handoffUri}],profile})]
  }
  if(text&&isAccountCommand(text))return webNotice(team)
  if(route.draft_type&&!nativeFlow.has(route.draft_type))return [textMsg('仍有尚未完成的舊操作，請先完成原團隊的處理。')]

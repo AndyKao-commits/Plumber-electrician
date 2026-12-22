@@ -85,3 +85,17 @@ Deno.test('candidate only links explicit entries to fixed loopback scope, not ar
   check(!JSON.stringify(result).includes('"type":"uri"'),'unsafe URI emitted')
  }
 })
+
+Deno.test('explicit canonical links use configured official LIFF endpoints with only the epoch',async()=>{
+ const {canonicalLiffLink}=await import('./canonical-liff-links.ts')
+ const config={liffIds:{shared:'1234567890-Shared',attendance:'1234567890-Clock'}}
+ check(canonicalLiffLink('/liff/attendance',epoch,config)==='https://liff.line.me/1234567890-Clock?ws='+epoch,'dedicated LIFF endpoint')
+ check(canonicalLiffLink('/liff/location',epoch,config)==='https://liff.line.me/1234567890-Shared/location?ws='+epoch,'shared LIFF endpoint')
+ check(canonicalLiffLink('/liff',epoch,config)==='https://liff.line.me/1234567890-Shared?ws='+epoch,'hub LIFF endpoint')
+ check(canonicalLiffLink('/liff/expense',epoch,{liffIds:{shared:'1234567890-Shared',expense:'https://bad.invalid'}})===null,'malformed id fell back')
+ check(canonicalLiffLink('/liff/attendance',epoch,{liffIds:{}})===null,'missing config fell back')
+ check(canonicalLiffLink('/liff/photos',epoch,config)===null&&canonicalLiffLink('//bad.invalid',epoch,config)===null,'arbitrary path accepted')
+ const {admin}=adapter(ready)
+ const reply=await handleCanonicalLineEvent(admin,'',{...event,message:{type:'text',text:'出勤打卡'}},config)
+ check(JSON.stringify(reply).includes('https://liff.line.me/1234567890-Clock?ws='+epoch),'configured dispatcher omitted official endpoint')
+})
