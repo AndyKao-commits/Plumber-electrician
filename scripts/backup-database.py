@@ -96,7 +96,7 @@ def fsync_directory(path):
         os.close(fd)
 
 
-def create(args):
+def create(args, *, announce=True):
     root = private_dir(args.directory)
     pem = validated_certificate(args.recipient_cert, args.recipient_sha256)
     env = db_env()
@@ -144,7 +144,9 @@ def create(args):
         result = root / f"db-{now:%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex}"
         stage.rename(result)
         fsync_directory(root)
-        print(result)
+        if announce:
+            print(result)
+        return result
     finally:
         if stage.exists():
             shutil.rmtree(stage)

@@ -103,7 +103,7 @@ def listing(args, catalog):
     return result
 
 
-def create(args):
+def create(args, *, expected=None, announce=True):
     require(args.maintenance_window_confirmed and args.encrypted_scratch_confirmed,
             "Confirm coordinated write-free window and private encrypted scratch.")
     validate_source(args)
@@ -111,6 +111,8 @@ def create(args):
     pem = common.validated_certificate(args.recipient_cert, args.recipient_sha256)
     catalog = read_catalog()
     before = listing(args, catalog)
+    require(expected is None or (catalog, before) == expected,
+            "Storage source differs from coordinated inventory.")
     stage = Path(tempfile.mkdtemp(prefix=".incomplete-storage-", dir=root))
     try:
         cert, archive = stage / "recipient.pem", stage / ARCHIVE
@@ -156,7 +158,9 @@ def create(args):
         result = root / ("storage-" + uuid.uuid4().hex)
         stage.rename(result)
         common.fsync_directory(root)
-        print(result)
+        if announce:
+            print(result)
+        return result
     finally:
         if stage.exists():
             shutil.rmtree(stage)

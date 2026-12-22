@@ -121,7 +121,7 @@ def member_name(index):
     return f"objects/{index:012d}"
 
 
-def create(args):
+def create(args, *, expected=None, announce=True):
     require(args.maintenance_window_confirmed, "Confirm a coordinated write-free maintenance window.")
     root = common.private_dir(args.directory)
     # AWS CLI stages one object at a time: require explicitly encrypted disk.
@@ -130,6 +130,8 @@ def create(args):
     catalog = read_catalog()
     before = list_bucket(args)
     reconcile(catalog, before)
+    require(expected is None or (catalog, before) == expected,
+            "R2 source differs from coordinated inventory.")
     stage = Path(tempfile.mkdtemp(prefix=".incomplete-r2-", dir=root))
     try:
         archive = stage / ARCHIVE
@@ -173,7 +175,9 @@ def create(args):
         result = root / ("r2-" + uuid.uuid4().hex)
         stage.rename(result)
         common.fsync_directory(root)
-        print(result)
+        if announce:
+            print(result)
+        return result
     finally:
         if stage.exists():
             shutil.rmtree(stage)

@@ -141,6 +141,7 @@ jobs:
           python3 scripts/test-backup-database.py
           python3 scripts/test-backup-r2.py
           python3 scripts/test-backup-storage.py
+          python3 scripts/test-backup-snapshot.py
           bash supabase/tests/backup-database-canary.sh
       - name: Verify PostgreSQL 17 application prerequisites
         run: bash supabase/tests/initialize-schema-baseline.sh --preflight
@@ -169,6 +170,10 @@ jobs:
         run: |
           set -o pipefail
           PGOPTIONS='-c default_transaction_read_only=on' psql -XAt -w -v ON_ERROR_STOP=1 -f scripts/backup-storage-inventory.sql | python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d["objects"],list); assert {b["id"] for b in d["buckets"]}=={"site-photos","personal-workspace-covers"}'
+      - name: Verify coordinated attachment catalog SQL on migrated PostgreSQL 17
+        run: |
+          set -o pipefail
+          python3 -c 'import runpy; print(runpy.run_path("scripts/backup-snapshot.py")["catalog_sql"]())' | PGOPTIONS='-c default_transaction_read_only=on' psql -XAt -w -v ON_ERROR_STOP=1 | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["r2"]["other_storage"]==sum(o["bucket"]!="site-photos" for o in d["storage"]["objects"])'
       - name: Populated legacy identity cutover and pre-commit rollback
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/canonical_cutover_rehearsal.sql
       - name: Canonical identity and immutable team session candidate (rollback only)
