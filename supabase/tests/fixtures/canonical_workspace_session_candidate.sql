@@ -300,6 +300,53 @@ END $$;
 REVOKE ALL ON FUNCTION public.candidate_set_member_status(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_set_member_status(uuid,text) TO authenticated;
 
+-- Only the trusted account-creation service may register a newly created
+-- Auth account. Revalidate the exact owner scope after external Auth I/O.
+-- Profile, membership trigger and audit are one database transaction.
+CREATE FUNCTION public.candidate_register_new_member(
+ p_account uuid,p_session uuid,p_aal text,p_actor uuid,p_org uuid,
+ p_new uuid,p_request uuid,p_login text,p_name text,p_phone text)
+RETURNS public.profiles LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_owner public.profiles%ROWTYPE; v_member public.profiles%ROWTYPE;
+BEGIN
+ PERFORM 1 FROM auth.sessions WHERE id=p_session AND user_id=p_account FOR SHARE;
+ IF NOT FOUND OR p_aal IS NULL OR p_aal IS DISTINCT FROM workspace_private.candidate_session_aal(p_account,p_session)
+ OR p_actor IS NULL OR p_actor IS DISTINCT FROM workspace_private.candidate_profile_for(p_account,p_session)
+ THEN RAISE EXCEPTION 'invalid owner session' USING ERRCODE='42501'; END IF;
+ SELECT * INTO v_owner FROM public.profiles WHERE id=p_actor AND organization_id=p_org
+ AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password FOR UPDATE;
+ IF NOT FOUND OR workspace_private.candidate_profile_for(p_account,p_session) IS DISTINCT FROM v_owner.id
+ OR p_aal IS DISTINCT FROM workspace_private.candidate_session_aal(p_account,p_session)
+ OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=p_account AND organization_id=p_org AND relationship='owner')
+ THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
+ IF p_new IS NULL OR p_new=p_account OR p_request IS NULL OR p_login IS NULL OR
+ NOT (p_login ~ '^[a-z][a-z0-9._-]{5,31}$' OR p_login ~ '^[0-9]{8,15}$')
+ OR p_name IS NULL OR char_length(p_name) NOT BETWEEN 1 AND 40 OR btrim(p_name)<>p_name
+ OR p_phone IS DISTINCT FROM CASE WHEN p_login ~ '^[0-9]{8,15}$' THEN p_login ELSE NULL END
+ THEN RAISE EXCEPTION 'invalid member details' USING ERRCODE='22023'; END IF;
+ PERFORM 1 FROM auth.users u WHERE u.id=p_new AND u.email=p_login||'@login.eg.local'
+ AND to_jsonb(u)->'raw_app_meta_data'->>'workspace_member_creation_id'=p_request::text
+ AND to_jsonb(u)->'raw_app_meta_data'->>'workspace_member_creation_org'=p_org::text
+ FOR SHARE;
+ IF NOT FOUND OR EXISTS(SELECT 1 FROM public.profiles WHERE id=p_new)
+ OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_new OR account_id=p_new)
+ OR EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=p_new)
+ THEN RAISE EXCEPTION 'new Auth account required' USING ERRCODE='42501'; END IF;
+ INSERT INTO public.profiles(id,organization_id,name,role,email,phone,login_id,finance_authorized,
+  must_change_password,account_status,access_template)
+ VALUES(p_new,p_org,p_name,'employee',p_login||'@login.eg.local',p_phone,p_login,false,true,'active','member')
+ RETURNING * INTO v_member;
+ IF NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=p_new AND organization_id=p_org
+ AND relationship='member' AND role='member') THEN RAISE EXCEPTION 'missing member relationship'; END IF;
+ INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,after_json,result)
+ VALUES(p_org,v_owner.id,v_owner.name,'account.create','profile',p_new::text,
+  jsonb_build_object('role','employee','must_change_password',true)::text,'ok');
+ RETURN v_member;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_register_new_member(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_register_new_member(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text,text) TO service_role;
+
 -- No direct authenticated status writes, including those from the old UI.
 -- Other profile columns retain their original RLS and audit protections.
 CREATE FUNCTION workspace_private.candidate_guard_member_status()

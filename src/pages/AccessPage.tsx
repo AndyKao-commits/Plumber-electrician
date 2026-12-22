@@ -48,7 +48,7 @@ export function AccessPage() {
 
   const [newName, setNewName] = useState('')
   const [newAccount, setNewAccount] = useState('')
-  const [createMessage, setCreateMessage] = useState<string | null>(null)
+  const [createMessage, setCreateMessage] = useState<{actorId:string;message:string} | null>(null)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
   const [deleteMessage, setDeleteMessage] = useState<string | null>(null)
@@ -95,6 +95,7 @@ export function AccessPage() {
   }, [groupsQuery.data])
 
   const createMember = useMutation({
+    gcTime: 0,
     mutationFn: async () => {
       if (!user || !isBossLike(user)) throw new Error('僅管理員可建立新帳號')
       const name = newName.trim()
@@ -103,12 +104,13 @@ export function AccessPage() {
       if (!formal) {
         throw new Error('系統連線設定異常，無法開通帳號')
       }
-      return supabaseRepos.createMemberAccount(user, { name, account: loginId })
+      const result = await supabaseRepos.createMemberAccount(user, { name, account: loginId })
+      return { ...result, actorId: user.id }
     },
     onSuccess: (result) => {
       setNewName('')
       setNewAccount('')
-      setCreateMessage(result.message)
+      setCreateMessage({actorId:result.actorId,message:result.message})
       void queryClient.invalidateQueries({ queryKey: userKeys.directory() })
       void directoryQuery.refetch()
     },
@@ -310,7 +312,7 @@ export function AccessPage() {
   return (
     <div className="stack fade-up workspace-detail mock-workspace refined-access">
       <RefinedTitle title="帳號與管理" back="/profile" />
-      {isBoss && !candidate ? <section className="panel stack">
+      {isBoss && (!candidate || user.role === 'boss') ? <section className="panel stack">
         <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="person" /></span><span>開通新帳號</span></strong>
         <form className="stack refined-create-member" onSubmit={onCreateSubmit}>
           <div className="field">
@@ -349,14 +351,13 @@ export function AccessPage() {
             {toUserMessage(createMember.error)}
           </p>
         ) : null}
-        {createMessage ? (
+        {createMessage && createMessage.actorId === user.id ? (
           <p className="muted" style={{ margin: 0 }}>
-            {createMessage}
+            {createMessage.message}
           </p>
         ) : null}
       </section> : null}
 
-      {candidate && isBoss && <p className="muted">共用身分的新帳號開通入口尚未完成安全接合；既有帳號可使用團隊邀請。</p>}
       <section className="panel stack refined-member-list">
         <SectionHeading icon="team">團隊成員（{directoryQuery.isSuccess && !directoryQuery.error ? members.length+1 : '—'} 人）</SectionHeading>
         {directoryQuery.isLoading && <p role="status">載入中…</p>}

@@ -6,6 +6,7 @@ import {issueCanonicalWorkspaceSession as issue} from './canonical-issuer.ts'
 import {totp} from './canonical-live-totp.ts'
 import {verifyCanonicalLine} from './canonical-line_live.ts'
 import {verifyCanonicalMedia} from './canonical-media_live.ts'
+import {createCanonicalMemberHandler} from '../admin-create-member/canonical-handler.ts'
 import {createCanonicalSwitchHandler} from './canonical-http.ts'
 import {canonicalRuntimeReady} from '../_shared/workspace-runtime.ts'
 import {adoptCandidateWorkspace,readCandidateWorkspace} from '../../../src/lib/candidateWorkspaceSession.ts'
@@ -179,6 +180,44 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  check(!hidden.error&&hidden.data.length===0,'A owner accessed B expense')
  const line=await verifyCanonicalLine(admin,a,worker,b,{account:alice.id,other:bob.id,actorB:bProfile,orgA:A,orgB:B,orgC:C,siteA,siteB})
  await verifyCanonicalMedia({url,anonKey,serviceKey},{aToken:alice.session.access_token,bToken:switched.accessToken,accountId:alice.id,sessionId:fresh.sessionId,bProfile,orgA:A,orgB:B,siteA,siteB})
+ // Owner-only new account opening against real GoTrue and PostgREST.
+ const openMember=createCanonicalMemberHandler({url,anonKey,serviceKey,allowedOrigin})
+ const login='ci'+crypto.randomUUID().replace(/-/g,'').slice(0,20)
+ const memberBody={name:'CI new member',account:login,expectedOrganizationId:B,expectedProfileId:bob.id}
+ const open=(token:string,body:unknown=memberBody,origin=allowedOrigin)=>openMember(new Request(allowedOrigin,{
+  method:'POST',headers:{Authorization:'Bearer '+token,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)
+ }))
+ check((await open('',memberBody)).status===401,'anonymous member opening accepted')
+ check((await open(bob.session.access_token,memberBody,'https://foreign.invalid')).status===403,'foreign origin accepted')
+ check((await open(switched.accessToken,{...memberBody,expectedProfileId:bProfile})).status===403,'B worker inherited A owner opening rights')
+ check((await open(bob.session.access_token,{...memberBody,expectedOrganizationId:A})).status===409,'mismatched team opening accepted')
+ check((await open(bob.session.access_token,{...memberBody,role:'boss'})).status===400,'client role escalation accepted')
+ check((await admin.auth.admin.listUsers()).data.users.length===2,'rejected request created an Auth user')
+ const opened=await open(bob.session.access_token)
+ check(opened.status===200&&opened.headers.get('Cache-Control')==='no-store','owner account opening failed: '+opened.status)
+ const openedBody=await opened.json()
+ check(openedBody.user.organization_id===B&&openedBody.user.role==='employee'&&openedBody.user.must_change_password===true&&
+  typeof openedBody.temporaryPassword==='string'&&openedBody.temporaryPassword!==login,'unsafe account opening result')
+ const newId=openedBody.user.id
+ check((await open(bob.session.access_token)).status===409,'duplicate Auth account opening accepted')
+ const newUsers=await admin.auth.admin.listUsers()
+ check(!newUsers.error&&newUsers.data.users.length===3&&newUsers.data.users.some(u=>u.id===newId),'one account expected')
+ const createAudit=await b.from('audit_logs').select('actor_id,organization_id,after_json').eq('action','account.create').eq('target_id',newId).single()
+ check(!createAudit.error&&createAudit.data.actor_id===bob.id&&createAudit.data.organization_id===B&&
+  !JSON.stringify(createAudit.data).includes(openedBody.temporaryPassword),'wrong account opening audit scope or secret')
+ const hiddenMember=await a.from('profiles').select('id').eq('id',newId)
+ check(!hiddenMember.error&&hiddenMember.data.length===0,'foreign owner can read newly opened member')
+ const newLogin=await client().auth.signInWithPassword({email:login+'@login.eg.local',password:openedBody.temporaryPassword})
+ check(!newLogin.error&&newLogin.data.session,'new account cannot sign in with temporary password')
+ const pendingMember=scoped(newLogin.data.session.access_token)
+ const pendingStatus=await pendingMember.rpc('candidate_initial_password_status')
+ check(!pendingStatus.error&&pendingStatus.data?.id===newId,'new account did not enter first-password restriction')
+ const pendingScope=await pendingMember.rpc('candidate_current_workspace')
+ check(!pendingScope.error&&pendingScope.data===null,'new account obtained business scope before changing password')
+ const direct=await b.rpc('candidate_register_new_member',{
+  p_account:bob.id,p_session:original.sessionId,p_aal:'aal1',p_actor:bob.id,p_org:B,p_new:newId,
+  p_request:crypto.randomUUID(),p_login:login,p_name:'CI new member',p_phone:null})
+ check(direct.error,'browser could invoke service-only new member registration')
  const refreshed=await client().auth.refreshSession({refresh_token:switched.refreshToken})
  check(!refreshed.error&&refreshed.data.session,'refresh of B session failed')
  const updated=refreshed.data.session

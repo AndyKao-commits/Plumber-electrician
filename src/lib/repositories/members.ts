@@ -13,47 +13,59 @@ import { PROFILE_SELECT_CORE, PROFILE_SELECT, isPurgedDirectoryMember, mapUser }
 export const membersRepos = {
   /**
    * Only an effective administrator creates a teammate.
-   * Default password = account (phone or custom login id); must_change_password = true.
+   * Legacy uses account as default password; canonical uses a random temporary password.
    */
   async createMemberAccount(
     actor: AppUser,
     input: { name: string; account: string; roleGroupName?: string | null },
   ): Promise<{ user: AppUser; message: string }> {
-    if (isCanonicalWorkspaceCandidate()) throw new AppError('共用身分模式的新帳號開通入口尚未完成安全接合')
+    const candidate = isCanonicalWorkspaceCandidate()
+    if (candidate && (actor.role !== 'boss' || input.roleGroupName != null)) throw new AppError('僅團隊老闆可開通新師傅帳號')
     if (!isBossLike(actor)) throw new AppError('僅管理員可建立新帳號')
-    const { data, error } = await sb().functions.invoke('admin-create-member', {
-      body: {
-        name: input.name,
-        account: input.account,
-        roleGroupName: input.roleGroupName ?? null,
-      },
-    })
-    const body = data as {
-      error?: string
-      message?: string
-      user?: Parameters<typeof mapUser>[0]
-    } | null
-    if (error) {
-      const ctx = (error as { context?: Response }).context
-      if (ctx && typeof ctx.json === 'function') {
-        try {
-          const errBody = (await ctx.json()) as { error?: string }
-          if (errBody?.error) throw new AppError(errBody.error)
-        } catch (e) {
-          if (e instanceof AppError) throw e
+    const execute = async (check: () => void) => {
+      const { data, error } = await sb().functions.invoke('admin-create-member', {
+        body: {
+          name: input.name,
+          account: input.account,
+          roleGroupName: input.roleGroupName ?? null,
+          ...(candidate ? { expectedOrganizationId: actor.organizationId, expectedProfileId: actor.id } : {}),
+        },
+      })
+      check()
+      const body = data as {
+        error?: string
+        message?: string
+        temporaryPassword?: string
+        user?: Parameters<typeof mapUser>[0]
+      } | null
+      if (error) {
+        const ctx = (error as { context?: Response }).context
+        if (ctx && typeof ctx.json === 'function') {
+          try {
+            const errBody = (await ctx.json()) as { error?: string }
+            if (errBody?.error) throw new AppError(errBody.error)
+          } catch (e) {
+            if (e instanceof AppError) throw e
+          }
         }
+        if (body?.error) throw new AppError(body.error)
+        throw new AppError(toUserMessage(error, '無法建立帳號'))
       }
-      if (body?.error) throw new AppError(body.error)
-      throw new AppError(toUserMessage(error, '無法建立帳號'))
+      if (!body || body.error) {
+        throw new AppError(body?.error || '無法建立帳號')
+      }
+      if (!body.user) throw new AppError('建立帳號成功但無法讀取資料')
+      if (candidate && (body.user.organization_id !== actor.organizationId || body.user.role !== 'employee' ||
+        body.user.access_template !== 'member' || body.user.must_change_password !== true ||
+        typeof body.temporaryPassword !== 'string' || !/^[0-9a-f-]{36}aA1!$/.test(body.temporaryPassword))) {
+        throw new AppError('無法確認開通結果，請查核本團隊名冊，勿重複建立')
+      }
+      return {
+        user: mapUser(body.user),
+        message: candidate ? `${body.message || '已建立帳號'} 臨時密碼：${body.temporaryPassword}（僅顯示此次，請安全交付本人）` : body.message || '已建立帳號',
+      }
     }
-    if (!body || body.error) {
-      throw new AppError(body?.error || '無法建立帳號')
-    }
-    if (!body.user) throw new AppError('建立帳號成功但無法讀取資料')
-    return {
-      user: mapUser(body.user),
-      message: body.message || '已建立帳號',
-    }
+    return candidate ? runOnlineOperation(execute) : execute(() => {})
   },
 
   async updateProfile(

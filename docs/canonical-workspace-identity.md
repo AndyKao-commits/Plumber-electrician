@@ -287,3 +287,9 @@
 - 候選 UI 隱藏舊全域刪帳入口，使用本團隊停權；候選 fixture 撤回舊 profile purge 的 execute。舊 admin-create/delete Edge 使用合約與 DB marker 雙重檢查，僅在 legacy 且 marker 確實不存在時允許啟動，不將網路或權限錯誤視為 legacy。候選開通全新 Auth 的安全接合仍未完成，暫時隱藏舊開通入口；既有帳號邀請不受影響。此為防護與明確發布缺口，不宣稱候選全部帳號功能已完成。
 - 新增 DB/live Auth 檢查 scoped suspension、foreign/self/worker/direct write/purge 拒絕、第二團隊 owner 稽核及原 Auth 保留；前端避免狀態操作附帶清空暱稱等欄位，無 legacy fallback。CI 結果待本 commit 驗證。停用期間已存在 session 無法操作；重新啟用可能恢復尚有效的 session（既有設計），如需永久撤銷或退出尚須另做。原始團隊停權但其他團隊仍有效時的 React 登入接合，以及新 Auth 安全開通、退出、匯出仍待處理。
 - 未改正式環境、歷史 Migration、未刪真實使用者資料；不提前發布。
+
+### 新 Auth 帳號開通（候選）
+- 前一筆 `ad339ffe786ad1d078d94e17f279a5107f105c94` 四套 CI 通過（Build #772、Database #650、LINE #612、Phone #113）；本團隊停權、舊破壞性入口阻擋結案。
+- 開通入口改為候選 scoped owner：Auth getUser 驗證、DB session 與 team profile、實際老闆角色、前端預期團隊比對；服務 RPC 再檢查 AAL/session/owner/membership 與新 Auth app metadata。新師傅的 profile、membership、稽核為同一 DB 交易，既有帳號不可直接連結，使用邀請流程。
+- 候選新帳號隨機臨時密碼僅於 no-store 回應交付，首次登入必須改密；未修改既有帳號密碼。外部 Auth 與 PostgreSQL 無法共用交易，若 Auth 建立後 DB 或回應中斷，禁止自動刪除、重送或返回密碼；可能產生無法取得業務 scope 的孤立 Auth，或已完成但臨時密碼未交付的帳號，需受控查核／復原流程（仍待補齊）。
+- 新增真實 GoTrue/PostgREST CI 帳號開通、匿名／跨團隊／角色提升／重複帳號拒絕、首次改密限制、稽核與 RLS 檢查；CI 待驗證。尚未正式啟用；不以 CI 取代最後實機驗收。
