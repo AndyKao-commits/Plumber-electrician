@@ -6,7 +6,7 @@ import {issueCanonicalWorkspaceSession as issue} from './canonical-issuer.ts'
 import {totp} from './canonical-live-totp.ts'
 import {verifyCanonicalLine} from './canonical-line_live.ts'
 import {verifyCanonicalMedia} from './canonical-media_live.ts'
-import {createCanonicalMemberHandler} from '../admin-create-member/canonical-handler.ts'
+import {createCanonicalMemberHandler,deriveOpeningPassword} from '../admin-create-member/canonical-handler.ts'
 import {createCanonicalSwitchHandler} from './canonical-http.ts'
 import {canonicalRuntimeReady} from '../_shared/workspace-runtime.ts'
 import {adoptCandidateWorkspace,readCandidateWorkspace} from '../../../src/lib/candidateWorkspaceSession.ts'
@@ -183,7 +183,7 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  // Owner-only new account opening against real GoTrue and PostgREST.
  const openMember=createCanonicalMemberHandler({url,anonKey,serviceKey,allowedOrigin})
  const login='ci'+crypto.randomUUID().replace(/-/g,'').slice(0,20)
- const memberBody={name:'CI new member',account:login,expectedOrganizationId:B,expectedProfileId:bob.id}
+ const memberBody={name:'CI new member',account:login,openingId:crypto.randomUUID(),expectedOrganizationId:B,expectedProfileId:bob.id}
  const open=(token:string,body:unknown=memberBody,origin=allowedOrigin)=>openMember(new Request(allowedOrigin,{
   method:'POST',headers:{Authorization:'Bearer '+token,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)
  }))
@@ -218,6 +218,33 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
   p_account:bob.id,p_session:original.sessionId,p_aal:'aal1',p_actor:bob.id,p_org:B,p_new:newId,
   p_request:crypto.randomUUID(),p_login:login,p_name:'CI new member',p_phone:null})
  check(direct.error,'browser could invoke service-only new member registration')
+ // Lost response after an already committed opening: same request, same
+ // original password, no global reset and no second Auth user.
+ check((await open(bob.session.access_token,{...memberBody,recover:true,openingId:crypto.randomUUID()})).status===409,'wrong recovery ID accepted')
+ const confirmed=await open(bob.session.access_token,{...memberBody,recover:true})
+ check(confirmed.status===200,'committed opening could not be confirmed')
+ const confirmedBody=await confirmed.json()
+ check(confirmedBody.user.id===newId&&confirmedBody.temporaryPassword===openedBody.temporaryPassword,'confirmation returned another identity/password')
+ // Seed the real Auth-only partial result (failure point before registration).
+ const orphanLogin='ci'+crypto.randomUUID().replace(/-/g,'').slice(0,20)
+ const orphanBody={...memberBody,account:orphanLogin,openingId:crypto.randomUUID(),name:'CI interrupted opening',recover:true}
+ const originalPassword=await deriveOpeningPassword(serviceKey,B,orphanLogin,orphanBody.openingId)
+ const orphan=await admin.auth.admin.createUser({email:orphanLogin+'@login.eg.local',password:originalPassword,email_confirm:true,
+  app_metadata:{workspace_member_creation_id:orphanBody.openingId,workspace_member_creation_org:B},user_metadata:{name:orphanBody.name,login_id:orphanLogin}})
+ check(!orphan.error&&orphan.data.user,'partial Auth creation fixture failed')
+ check((await open(alice.session.access_token,{...orphanBody,expectedOrganizationId:A,expectedProfileId:alice.id})).status===409,'foreign owner recovered orphan')
+ check((await open(switched.accessToken,{...orphanBody,expectedProfileId:bProfile})).status===403,'worker recovered orphan')
+ const recovered=await open(bob.session.access_token,orphanBody)
+ check(recovered.status===200,'orphan registration recovery failed: '+recovered.status)
+ const recoveredBody=await recovered.json()
+ check(recoveredBody.user.id===orphan.data.user.id&&recoveredBody.temporaryPassword===originalPassword&&recoveredBody.user.organization_id===B,
+  'recovery changed Auth identity/password or team')
+ const usersAfterRecovery=await admin.auth.admin.listUsers()
+ check(!usersAfterRecovery.error&&usersAfterRecovery.data.users.length===4,'recovery created an additional Auth user')
+ const recoveryAudit=await b.from('audit_logs').select('actor_id,organization_id').eq('action','account.create').eq('target_id',orphan.data.user.id).single()
+ check(!recoveryAudit.error&&recoveryAudit.data.actor_id===bob.id&&recoveryAudit.data.organization_id===B,'recovery audit wrong')
+ const noStatus=await b.rpc('candidate_member_opening_status',{p_account:bob.id,p_session:original.sessionId,p_aal:'aal1',p_actor:bob.id,p_org:B,p_request:orphanBody.openingId,p_login:orphanLogin,p_name:orphanBody.name})
+ check(noStatus.error,'browser could invoke service-only opening lookup')
  const refreshed=await client().auth.refreshSession({refresh_token:switched.refreshToken})
  check(!refreshed.error&&refreshed.data.session,'refresh of B session failed')
  const updated=refreshed.data.session

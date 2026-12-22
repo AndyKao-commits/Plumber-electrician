@@ -17,7 +17,7 @@ export const membersRepos = {
    */
   async createMemberAccount(
     actor: AppUser,
-    input: { name: string; account: string; roleGroupName?: string | null },
+    input: { name: string; account: string; roleGroupName?: string | null; openingId?: string; recover?: boolean },
   ): Promise<{ user: AppUser; message: string }> {
     const candidate = isCanonicalWorkspaceCandidate()
     if (candidate && (actor.role !== 'boss' || input.roleGroupName != null)) throw new AppError('僅團隊老闆可開通新師傅帳號')
@@ -28,7 +28,7 @@ export const membersRepos = {
           name: input.name,
           account: input.account,
           roleGroupName: input.roleGroupName ?? null,
-          ...(candidate ? { expectedOrganizationId: actor.organizationId, expectedProfileId: actor.id } : {}),
+          ...(candidate ? { expectedOrganizationId: actor.organizationId, expectedProfileId: actor.id, openingId: input.openingId, recover: input.recover === true } : {}),
         },
       })
       check()
@@ -57,7 +57,7 @@ export const membersRepos = {
       if (!body.user) throw new AppError('建立帳號成功但無法讀取資料')
       if (candidate && (body.user.organization_id !== actor.organizationId || body.user.role !== 'employee' ||
         body.user.access_template !== 'member' || body.user.must_change_password !== true ||
-        typeof body.temporaryPassword !== 'string' || !/^[0-9a-f-]{36}aA1!$/.test(body.temporaryPassword))) {
+        typeof body.temporaryPassword !== 'string' || !/^[0-9a-f]{64}aA1!$/.test(body.temporaryPassword))) {
         throw new AppError('無法確認開通結果，請查核本團隊名冊，勿重複建立')
       }
       return {

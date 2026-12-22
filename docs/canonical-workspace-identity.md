@@ -293,3 +293,9 @@
 - 開通入口改為候選 scoped owner：Auth getUser 驗證、DB session 與 team profile、實際老闆角色、前端預期團隊比對；服務 RPC 再檢查 AAL/session/owner/membership 與新 Auth app metadata。新師傅的 profile、membership、稽核為同一 DB 交易，既有帳號不可直接連結，使用邀請流程。
 - 候選新帳號隨機臨時密碼僅於 no-store 回應交付，首次登入必須改密；未修改既有帳號密碼。外部 Auth 與 PostgreSQL 無法共用交易，若 Auth 建立後 DB 或回應中斷，禁止自動刪除、重送或返回密碼；可能產生無法取得業務 scope 的孤立 Auth，或已完成但臨時密碼未交付的帳號，需受控查核／復原流程（仍待補齊）。
 - 新增真實 GoTrue/PostgREST CI 帳號開通、匿名／跨團隊／角色提升／重複帳號拒絕、首次改密限制、稽核與 RLS 檢查；CI 待驗證。尚未正式啟用；不以 CI 取代最後實機驗收。
+
+### 開通中斷確認與復原（候選）
+- `aa290676179463d20194d26e90089e358919a205` 四套 CI 通過（Build #774、Database #652、LINE #614、Phone #115），已結案新帳號開通的原始候選驗收。
+- 每次開通以 UUID 識別，臨時密碼用服務端既有密鑰、指定用途／團隊／帳號／識別碼 HMAC 派生，不保存密碼、不新增密鑰或背景重試。使用者可自行保存識別碼，網站只在當前畫面記憶。
+- 老闆手動使用原姓名、帳號、識別碼確認： service-only RPC 重新查核 owner session、AAL、團隊及 Auth metadata，拒絕他隊、不同 request 或非初次開通帳號。先使用同一初始密碼驗證真實 Auth 並撤銷該次驗證 session，再確認已建立的待改密 profile，或註冊原 Auth UUID 的孤立帳號；不得重設密碼、刪帳或增加 Auth ID。已改密、遺失識別碼、服務密鑰已輪替或 Auth 狀態不明時拒絕復原，仍需受控管理程序。
+- 新增實際 GoTrue/Auth-only 中斷 fixture、已提交但回應遺失的確認、他隊／錯碼拒絕及 Auth 數量／稽核測試。候選 SQL 非正式 Migration；本輪 CI 待驗證。

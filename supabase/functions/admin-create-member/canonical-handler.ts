@@ -5,6 +5,14 @@ import {createCanonicalAuthAdapter} from '../workspace-session/canonical-adapter
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const validUuid=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v)
+// Domain-separated, server-secret keyed derivation. Keeps the temporary
+// password stable only for this exact explicit opening request, without
+// retaining the password or resetting an existing Auth account.
+export async function deriveOpeningPassword(serviceKey:string,org:string,login:string,request:string){
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(serviceKey),{name:'HMAC',hash:'SHA-256'},false,['sign'])
+ const digest=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(JSON.stringify(['member-opening-v1',org,login,request])))
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')+'aA1!'
+}
 type Config={url:string;anonKey:string;serviceKey:string;allowedOrigin:string}
 async function readBody(req:Request):Promise<Record<string,unknown>>{
  const reader=req.body?.getReader()
@@ -59,36 +67,56 @@ export function createCanonicalMemberHandler(config:Config){
     !['boss','owner'].includes(owner.data.role))return reply({error:'僅本團隊老闆可開通帳號'},403)
    let body:Record<string,unknown>
    try{body=await readBody(req)}catch{return reply({error:'無效的請求內容'},400)}
-   if(Object.keys(body).some(k=>!['name','account','roleGroupName','expectedOrganizationId','expectedProfileId'].includes(k))||
+   if(Object.keys(body).some(k=>!['name','account','roleGroupName','expectedOrganizationId','expectedProfileId','openingId','recover'].includes(k))||
      (body.roleGroupName!==null&&body.roleGroupName!==undefined)||
-     typeof body.name!=='string'||typeof body.account!=='string')
+     typeof body.name!=='string'||typeof body.account!=='string'||!validUuid(body.openingId)||
+     (body.recover!==undefined&&typeof body.recover!=='boolean'))
     return reply({error:'無效的帳號資料'},400)
    if(body.expectedOrganizationId!==scope.data.organization_id||body.expectedProfileId!==scope.data.profile_id)
     return reply({error:'團隊已變更，請重新確認'},409)
    const name=body.name.trim(),login=body.account.trim().toLowerCase()
    if(!name||Array.from(name).length>40||!(/^[a-z][a-z0-9._-]{5,31}$/.test(login)||/^[0-9]{8,15}$/.test(login)))
     return reply({error:'姓名或帳號格式不符'},400)
-   const requestId=crypto.randomUUID()
-   const temporaryPassword=crypto.randomUUID()+'aA1!'
-   const created=await admin.auth.admin.createUser({
-    email:login+'@login.eg.local',password:temporaryPassword,email_confirm:true,
-    app_metadata:{workspace_member_creation_id:requestId,workspace_member_creation_org:scope.data.organization_id},
-    user_metadata:{name,login_id:login},
-   })
-   if(created.error||!created.data.user||!validUuid(created.data.user.id))
-    return reply({error:'無法開通帳號；如為既有帳號請使用團隊邀請，勿重複建立'},409)
+   const requestId=body.openingId.toLowerCase()
+   const temporaryPassword=await deriveOpeningPassword(config.serviceKey,scope.data.organization_id,login,requestId)
+   const openingArgs={p_account:identity.accountId,p_session:identity.sessionId,p_aal:identity.assurance,
+    p_actor:scope.data.profile_id,p_org:scope.data.organization_id,p_request:requestId,p_login:login,p_name:name}
+   let newId:string
+   if(body.recover===true){
+    const found=await admin.rpc('candidate_member_opening_status',openingArgs)
+    if(found.error||!validUuid(found.data?.id))return reply({error:'無法確認開通識別碼或帳號已非初次開通狀態'},409)
+    newId=found.data.id
+    // Verify the exact password via Auth; never reset it, never deliver
+    // this verification session, and require confirmed local revocation.
+    const verifier=createClient(config.url,config.anonKey,{auth})
+    const proof=await verifier.auth.signInWithPassword({email:login+'@login.eg.local',password:temporaryPassword})
+    if(proof.error||!proof.data.session)return reply({error:'原臨時密碼已變更或無法確認，請聯絡平台管理者'},409)
+    const signedId=proof.data.user?.id
+    const revoked=await verifier.auth.signOut({scope:'local'})
+    if(signedId!==newId||revoked.error)return reply({error:'無法安全確認開通結果'},503)
+    const rechecked=await admin.rpc('candidate_member_opening_status',openingArgs)
+    if(rechecked.error||rechecked.data?.id!==newId)return reply({error:'開通狀態已變更，請查核名冊'},409)
+    if(rechecked.data.profile)return reply({ok:true,user:rechecked.data.profile,temporaryPassword,message:'已確認原帳號開通完成，首次登入需更改密碼。'})
+   }else{
+    const created=await admin.auth.admin.createUser({
+     email:login+'@login.eg.local',password:temporaryPassword,email_confirm:true,
+     app_metadata:{workspace_member_creation_id:requestId,workspace_member_creation_org:scope.data.organization_id},
+     user_metadata:{name,login_id:login},
+    })
+    if(created.error||!created.data.user||!validUuid(created.data.user.id))
+     return reply({error:'無法開通帳號；如為既有帳號請使用團隊邀請；若先前開通中斷請使用原識別碼確認'},409)
+    newId=created.data.user.id
+   }
    const registered=await admin.rpc('candidate_register_new_member',{
-    p_account:identity.accountId,p_session:identity.sessionId,p_aal:identity.assurance,
-    p_actor:scope.data.profile_id,p_org:scope.data.organization_id,p_new:created.data.user.id,
-    p_request:requestId,p_login:login,p_name:name,p_phone:/^[0-9]+$/.test(login)?login:null,
+    ...openingArgs,p_new:newId,p_phone:/^[0-9]+$/.test(login)?login:null,
    })
-   if(registered.error||!registered.data||registered.data.id!==created.data.user.id||
+   if(registered.error||!registered.data||registered.data.id!==newId||
      registered.data.organization_id!==scope.data.organization_id||registered.data.must_change_password!==true)
-    return reply({error:'開通結果尚未確認，請查核名冊並聯絡平台管理者；勿重複建立'},503)
+    return reply({error:'開通結果尚未確認，請使用原開通識別碼確認；勿重複建立'},503)
    return reply({ok:true,user:registered.data,temporaryPassword,
     message:'已建立 '+name+'（帳號 '+login+'）。首次登入需更改密碼。'})
   }catch{
-   return reply({error:'開通結果尚未確認，請查核名冊並聯絡平台管理者；勿重複建立'},503)
+   return reply({error:'開通結果尚未確認，請使用原開通識別碼確認；勿重複建立'},503)
   }
  }
 }

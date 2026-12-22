@@ -347,6 +347,47 @@ REVOKE ALL ON FUNCTION public.candidate_register_new_member(uuid,uuid,text,uuid,
  FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_register_new_member(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text,text) TO service_role;
 
+-- Read only the exact opening request. No password resets, global account
+-- search, or reuse of an unrelated Auth user. An orphan may be registered
+-- with the original request after the service proves its original password.
+CREATE FUNCTION public.candidate_member_opening_status(
+ p_account uuid,p_session uuid,p_aal text,p_actor uuid,p_org uuid,p_request uuid,p_login text,p_name text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_owner uuid; v_id uuid; v_member public.profiles%ROWTYPE;
+BEGIN
+ PERFORM 1 FROM auth.sessions WHERE id=p_session AND user_id=p_account FOR SHARE;
+ IF NOT FOUND OR p_aal IS NULL OR p_aal IS DISTINCT FROM workspace_private.candidate_session_aal(p_account,p_session)
+ OR p_actor IS NULL OR p_actor IS DISTINCT FROM workspace_private.candidate_profile_for(p_account,p_session)
+ THEN RAISE EXCEPTION 'invalid owner session' USING ERRCODE='42501'; END IF;
+ SELECT id INTO v_owner FROM public.profiles WHERE id=p_actor AND organization_id=p_org
+ AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password FOR SHARE;
+ IF NOT FOUND OR workspace_private.candidate_profile_for(p_account,p_session) IS DISTINCT FROM v_owner
+ OR p_aal IS DISTINCT FROM workspace_private.candidate_session_aal(p_account,p_session)
+ OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=p_account AND organization_id=p_org AND relationship='owner')
+ THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
+ SELECT u.id INTO v_id FROM auth.users u WHERE u.email=p_login||'@login.eg.local'
+  AND to_jsonb(u)->'raw_app_meta_data'->>'workspace_member_creation_id'=p_request::text
+  AND to_jsonb(u)->'raw_app_meta_data'->>'workspace_member_creation_org'=p_org::text
+  AND to_jsonb(u)->'raw_user_meta_data'->>'name'=p_name FOR SHARE;
+ IF NOT FOUND OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=v_id OR account_id=v_id)
+ THEN RETURN NULL; END IF;
+ SELECT * INTO v_member FROM public.profiles WHERE id=v_id FOR SHARE;
+ IF FOUND THEN
+  IF v_member.organization_id IS DISTINCT FROM p_org OR v_member.role::text IS DISTINCT FROM 'employee'
+  OR v_member.account_status IS DISTINCT FROM 'active' OR v_member.must_change_password IS DISTINCT FROM true
+  OR v_member.access_template IS DISTINCT FROM 'member'
+  OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=v_id AND organization_id=p_org
+    AND relationship='member' AND role='member')
+  OR (SELECT count(*) FROM public.organization_memberships WHERE user_id=v_id)<>1 THEN RETURN NULL; END IF;
+  RETURN jsonb_build_object('id',v_id,'profile',to_jsonb(v_member));
+ END IF;
+ IF EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=v_id) THEN RETURN NULL; END IF;
+ RETURN jsonb_build_object('id',v_id,'profile',NULL);
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_member_opening_status(uuid,uuid,text,uuid,uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_member_opening_status(uuid,uuid,text,uuid,uuid,uuid,text,text) TO service_role;
+
 -- No direct authenticated status writes, including those from the old UI.
 -- Other profile columns retain their original RLS and audit protections.
 CREATE FUNCTION workspace_private.candidate_guard_member_status()

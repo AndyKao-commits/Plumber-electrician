@@ -48,6 +48,9 @@ export function AccessPage() {
 
   const [newName, setNewName] = useState('')
   const [newAccount, setNewAccount] = useState('')
+  const [opening, setOpening] = useState<{actorId:string;id:string;name:string;account:string} | null>(null)
+  const [recoveryInput, setRecoveryInput] = useState<{actorId:string;id:string} | null>(null)
+  const recoveryId = recoveryInput?.actorId===user?.id ? recoveryInput?.id ?? '' : ''
   const [createMessage, setCreateMessage] = useState<{actorId:string;message:string} | null>(null)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
@@ -96,20 +99,22 @@ export function AccessPage() {
 
   const createMember = useMutation({
     gcTime: 0,
-    mutationFn: async () => {
+    mutationFn: async (attempt: {openingId?:string;recover?:boolean;name?:string;account?:string}) => {
       if (!user || !isBossLike(user)) throw new Error('僅管理員可建立新帳號')
-      const name = newName.trim()
+      const name = (attempt.name ?? newName).trim()
       if (!name) throw new Error('請填寫姓名')
-      const { loginId } = assertAccountForProvisioning(newAccount)
+      const { loginId } = assertAccountForProvisioning(attempt.account ?? newAccount)
       if (!formal) {
         throw new Error('系統連線設定異常，無法開通帳號')
       }
-      const result = await supabaseRepos.createMemberAccount(user, { name, account: loginId })
+      const result = await supabaseRepos.createMemberAccount(user, { name, account: loginId, openingId:attempt.openingId,recover:attempt.recover })
       return { ...result, actorId: user.id }
     },
     onSuccess: (result) => {
       setNewName('')
       setNewAccount('')
+      setOpening(null)
+      setRecoveryInput(null)
       setCreateMessage({actorId:result.actorId,message:result.message})
       void queryClient.invalidateQueries({ queryKey: userKeys.directory() })
       void directoryQuery.refetch()
@@ -274,7 +279,13 @@ export function AccessPage() {
   function onCreateSubmit(e: FormEvent) {
     e.preventDefault()
     setCreateMessage(null)
-    void createMember.mutateAsync().catch(() => undefined)
+    if(candidate && user){
+      const id=crypto.randomUUID()
+      const attempt={actorId:user.id,id,name:newName,account:newAccount}
+      setOpening(attempt)
+      setRecoveryInput({actorId:user.id,id})
+      void createMember.mutateAsync({openingId:id,name:attempt.name,account:attempt.account}).catch(() => undefined)
+    }else void createMember.mutateAsync({}).catch(() => undefined)
   }
 
   function onDeleteSubmit(e: FormEvent) {
@@ -341,11 +352,21 @@ export function AccessPage() {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={createMember.isPending}
+            disabled={createMember.isPending || Boolean(candidate && opening?.actorId===user.id && opening.account.trim().toLowerCase()===newAccount.trim().toLowerCase())}
           >
             {createMember.isPending ? '建立中…' : '建立帳號'}
           </button>
         </form>
+        {candidate && user && <div className="field">
+          <label htmlFor="opening-recovery-id">開通中斷確認（原姓名、帳號及識別碼）</label>
+          <input id="opening-recovery-id" autoComplete="off" value={opening?.actorId===user.id ? opening.id : recoveryId} disabled={createMember.isPending}
+            onChange={e=>{setOpening(null);setRecoveryInput({actorId:user.id,id:e.target.value})}} placeholder="原開通識別碼" />
+          <p className="muted">若開通中斷，請保存本次識別碼並使用原姓名與帳號確認。此操作不重設密碼或建立第二個帳號。</p>
+          <button type="button" className="btn" disabled={createMember.isPending||!(opening?.actorId===user.id?opening.id:recoveryId).trim()}
+            onClick={()=>{setCreateMessage(null);const prior=opening?.actorId===user.id?opening:null;void createMember.mutateAsync({
+              openingId:(prior?.id??recoveryId).trim(),recover:true,name:prior?.name??newName,account:prior?.account??newAccount
+            }).catch(()=>undefined)}}>確認原開通</button>
+        </div>}
         {createMember.error ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>
             {toUserMessage(createMember.error)}
