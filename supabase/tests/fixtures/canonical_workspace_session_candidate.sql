@@ -381,11 +381,20 @@ REVOKE EXECUTE ON FUNCTION public.consume_line_bind_code(text,text) FROM PUBLIC,
 CREATE FUNCTION workspace_private.candidate_guard_line_binding()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
- IF (TG_OP='INSERT' AND NEW.line_user_id IS NOT NULL OR
-     TG_OP='UPDATE' AND NEW.line_user_id IS DISTINCT FROM OLD.line_user_id)
- AND (current_user IN ('anon','authenticated','service_role') OR
-      (NEW.line_user_id IS NOT NULL AND EXISTS(SELECT 1 FROM workspace_private.account_actors a WHERE a.actor_id=NEW.id)))
- THEN RAISE EXCEPTION 'LINE binding requires verified canonical flow' USING ERRCODE='42501'; END IF;
+ -- Distinct procedural branches are intentional: never access a private
+ -- catalog (even via a planned subquery) for an ordinary profile insert or
+ -- unchanged LINE column. OLD is not a valid record on INSERT.
+ IF TG_OP='INSERT' THEN
+  IF NEW.line_user_id IS NULL THEN RETURN NEW; END IF;
+ ELSE
+  IF NEW.line_user_id IS NOT DISTINCT FROM OLD.line_user_id THEN RETURN NEW; END IF;
+ END IF;
+ IF current_user IN ('anon','authenticated','service_role') THEN
+  RAISE EXCEPTION 'LINE binding requires verified canonical flow' USING ERRCODE='42501';
+ END IF;
+ IF NEW.line_user_id IS NOT NULL AND EXISTS(SELECT 1 FROM workspace_private.account_actors a WHERE a.actor_id=NEW.id) THEN
+  RAISE EXCEPTION 'LINE binding belongs to canonical root' USING ERRCODE='42501';
+ END IF;
  RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION workspace_private.candidate_guard_line_binding() FROM PUBLIC,anon,authenticated,service_role;

@@ -22,7 +22,7 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   check(!created.error&&created.data.user,'browser create account')
   const id=created.data.user.id
   const p=await admin.from('profiles').insert({id,organization_id:org,name:'Browser CI',role:'boss',access_template:'owner',account_status:'active',must_change_password:pending})
-  check(!p.error,'browser profile fixture')
+  check(!p.error,'browser profile fixture: '+(p.error?.code??'unknown')+' '+(p.error?.message??'').slice(0,100))
   const c=createClient(url,anon,options)
   const s=await c.auth.signInWithPassword({email,password})
   check(!s.error&&s.data.session,'browser account login')
