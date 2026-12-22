@@ -11,6 +11,10 @@ WHERE n.nspname IN ('public','private','workspace_private','r2_private','auth','
  AND c.relkind IN ('r','p') AND NOT c.relispartition
 ORDER BY n.nspname,c.relname
 \gexec
+-- A schema dump does not preserve database-level ownership, which controls
+-- implicit pg_database_owner membership and thus public CREATE privileges.
+SELECT 'database_owner',pg_get_userbyid(datdba)
+FROM pg_database WHERE datname=current_database();
 -- Verify effective schema permissions across the platform roles, including
 -- default ACLs which can differ when public is reconstructed from template0.
 SELECT n.nspname,r.rolname,has_schema_privilege(r.oid,n.oid,'USAGE'),has_schema_privilege(r.oid,n.oid,'CREATE')

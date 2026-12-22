@@ -119,7 +119,7 @@ python3 scripts/backup-snapshot.py verify \
 ## 實際復原流程與邊界
 
 1. 停止業務寫入、LINE 存取及各寫入工作，排空在途操作；保存當前狀態及最新資料，不就地覆蓋正在使用的資料庫。
-2. 恢復到獨立、無正式憑證、無外部通知/webhook/R2 寫入的 PostgreSQL 17/Supabase 復原環境。先核對 platform extensions、內建 roles、managed Auth／Storage schema 及依存 DDL；此快照未備份全 cluster role 密碼、Vault master keys、extensions 或外部組件。依官方 Supabase 遷移文件做 managed 平台相容性準備；不能直接將含 managed DDL 的 pg_restore 套到現有 Supabase。完整解密驗證後才在加密磁碟上解出明文 archive，核對 TOC，針對乾淨目標資料庫執行經審查的 restore；不使用 --clean、--create 或指向正式資料庫的自動回復工具。演練完成依程序銷毀暫存明文。
+2. 恢復到獨立、無正式憑證、無外部通知/webhook/R2 寫入的 PostgreSQL 17/Supabase 復原環境。先核對 platform extensions、內建 roles、資料庫 owner（七個 schema 的 dump 不包含 database-level owner；其差異會改變 pg_database_owner 的隱含權限）、managed Auth／Storage schema 及依存 DDL；此快照未備份全 cluster role 密碼、Vault master keys、extensions 或外部組件。依官方 Supabase 遷移文件做 managed 平台相容性準備；不能直接將含 managed DDL 的 pg_restore 套到現有 Supabase。完整解密驗證後才在加密磁碟上解出明文 archive，核對 TOC，針對乾淨目標資料庫執行經審查的 restore；不使用 --clean、--create 或指向正式資料庫的自動回復工具。演練完成依程序銷毀暫存明文。
 3. 獨立恢復 R2 物件及現有 Storage 個人背景圖片；逐一比對 ledger／alias、物件 key、大小、SHA-256、團隊歸屬、配額及刪除狀態。不能以重新產生物件、假照片或只還原 catalog 替代。未完 reservation 不自動重試或釋放。
 4. 驗證 account/session/MFA、資料數量及完整性、跨團隊權限、既有薪資出勤、報價請款、照片、LINE 路由、Migration ledger、部署版本、服務設定與金鑰相容。保護暫存的 Auth 敏感資料和 old sessions；正式重新開放前評估依法/經授權的 session 撤銷及重新登入，不把舊 token 當作復原成功。
 5. 記錄 RPO、實際 RTO、驗收證據及後續切換／向前修復決策。正式切換 commit 前用 transaction rollback；commit 後若已有新資料，不可直接回到舊備份覆蓋新資料。
@@ -128,7 +128,7 @@ python3 scripts/backup-snapshot.py verify \
 
 - 三組本機 CLI/真實 OpenSSL 測試：加密與解密、修改密文且重算 manifest hash 仍拒絕、失敗 dump 不發布、非 TLS／不安全目錄拒絕。這裡的 pg_dump 是 synthetic byte stream，不是資料庫實測。
 - Database CI 加入真正的 PostgreSQL 17 custom dump + CMS encryption + 解密驗證 + distinct disposable DB 的 pg_restore canary。合成資料覆蓋七個 schema、FK、ACL/RLS、Auth/歷史/ledger 資料及錯誤憑證、tamper、truncate 等拒絕。此為備份工具的 DB roundtrip，不是全工程管家正式 schema、真實 GoTrue 或 managed restore 驗收。Database #637 的 CI 啟動參數修正後，#638 已實際生成並驗證加密 dump，還原遇到 template0 既有空 public schema 與 archive CREATE SCHEMA 衝突。僅在明確檢查新建空白 CI target 後 DROP SCHEMA public RESTRICT，再完整 pg_restore；不使用 --clean 或接觸正式環境。Database #639 已還原全部 canary 資料列；authenticated 讀取受限於 template public 初始 ACL 未重建。改在合成來源明確設定 schema USAGE（先撤 PUBLIC，僅授 authenticated，先驗來源 RLS），要求 archive 還原相同 grants，禁止在還原目標額外補權掩蓋備份缺陷。正式流程仍需檢查 managed schema 預設 ACL 及明確 grants 差異。最終結果以該 commit 的 CI 為準。
-- 新增完整應用資料庫復原 CI 閘門：在既有 PG17 baseline 及後續 Migration 完成後，以合成的兩團隊、三角色、報價、請款、薪資、出勤、照片 catalog、Auth session、R2 ledger 與 CI migration ledger 做加密快照，復原至同一 CI cluster 的全新 DB（共享既有平台 roles，僅預裝來源版本的 pgcrypto／uuid-ossp 不還原排程、Vault 或外部 HTTP），逐表比較列數與資料雜湊、應用 schema fingerprints、schema 有效權限及復原後的原始 RLS 正反例。此閘門待 GitHub Database CI 實際執行；不等於正式 managed schema、真實 Auth/R2 payload 或實體驗收。
+- 新增完整應用資料庫復原 CI 閘門：在既有 PG17 baseline 及後續 Migration 完成後，以合成的兩團隊、三角色、報價、請款、薪資、出勤、照片 catalog、Auth session、R2 ledger 與 CI migration ledger 做加密快照，復原至同一 CI cluster 的全新 DB（共享既有平台 roles，僅預裝來源版本的 pgcrypto／uuid-ossp 不還原排程、Vault 或外部 HTTP），逐表比較列數與資料雜湊、應用 schema fingerprints、schema 有效權限及復原後的原始 RLS 正反例。Database #645 已完成完整 archive 加密、驗證、還原及列數／內容雜湊比對，但有效權限比對顯示來源 postgres 的 public CREATE 為 true、目標為 false，故閘門正確拒絕。修正新建目標 DB 時先查核並指定來源 database owner，新增 ownership fingerprint；不在還原後補 grant 或放寬差異檢查，待 CI 重驗 schema fingerprint 與 RLS。此不等於正式 managed schema、真實 Auth/R2 payload 或實體驗收。
 - 下一步：取得 DB／R2／Storage 真實一致快照、部署設定及 secrets 的受保護復原清單，確認實際保存位置／憑證可用性、保留週期與正式快照及復原證據。目前未建立正式備份或啟用付費功能，不可解除發布閘門。
 
 官方參考：

@@ -32,7 +32,16 @@ fixture=supabase/tests/platform_tenant_boundary_matrix.sql
 { sed '/^SET LOCAL ROLE authenticated;$/,$d' "$fixture"; cat supabase/tests/backup-application-extra-fixtures.sql; echo 'COMMIT;'; } | "${sql[@]}" -d postgres
 # New target, no existing application tables. Do not restore scheduler or
 # external service configuration. No provider credentials are available.
-"${pg[@]}" createdb -U supabase_admin -T template0 "$target"
+# pg_database_owner is an implicit role tied to the *database* owner.
+# A schema-scoped dump preserves the public schema owner, not the database
+# owner. Provision the same source owner before restoring, rather than
+# granting CREATE to individual roles after a failed assertion.
+source_owner=$("${sql[@]}" -d postgres -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()")
+case "$source_owner" in
+  postgres|supabase_admin) ;;
+  *) echo 'Unexpected CI source database owner'; exit 1 ;;
+esac
+"${pg[@]}" createdb -U supabase_admin -T template0 --owner="$source_owner" "$target"
 "${sql[@]}" -d "$target" <<'SQL'
 DO $$ BEGIN
  IF current_database()<>'ci_application_restore'
