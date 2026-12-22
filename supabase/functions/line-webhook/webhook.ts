@@ -86,9 +86,9 @@ export async function acquireEventLease(claim: () => Promise<boolean>, attempts 
   return false
 }
 
-async function handleSerializedEvent(admin: Sb | null, token: string, event: LineEvent): Promise<LineMessage[]> {
+export async function handleSerializedEvent(admin: Sb | null, token: string, event: LineEvent, dispatch=handleEvent): Promise<LineMessage[]> {
   const userId = String(event.source?.userId ?? '').trim()
-  if (!admin || !userId || (event.source?.type && event.source.type !== 'user') || event.type === 'follow') return handleEvent(admin, token, event)
+  if (!admin || !userId || (event.source?.type && event.source.type !== 'user') || event.type === 'follow') return dispatch(admin, token, event)
   const lease = crypto.randomUUID()
   const acquired = await acquireEventLease(async () => {
     const { data, error } = await admin.rpc('claim_line_event_lease', { p_user_id: userId, p_token: lease })
@@ -97,7 +97,7 @@ async function handleSerializedEvent(admin: Sb | null, token: string, event: Lin
   })
   if (!acquired) return [textMsg('上一個操作正在處理，請稍後重新操作。若是照片，請確認收到張數後再補傳。')]
   try {
-    return await handleEvent(admin, token, event)
+    return await dispatch(admin, token, event)
   } finally {
     const { error: releaseError } = await admin.rpc('release_line_event_lease', { p_user_id: userId, p_token: lease })
     if (releaseError) console.warn('[line-webhook] event lease release failed')

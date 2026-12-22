@@ -226,6 +226,166 @@ END $$;
 REVOKE ALL ON FUNCTION public.candidate_provision_workspace(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_provision_workspace(uuid,uuid,uuid,text) TO service_role;
 
+-- LINE identity belongs only to the canonical account. Team profile IDs
+-- are resolved from current membership, never from a postback or a copied
+-- line_user_id. One context per private chat; no draft is transferred.
+CREATE TABLE workspace_private.candidate_line_contexts (
+ line_user_id text PRIMARY KEY,
+ account_id uuid NOT NULL,
+ profile_id uuid,
+ organization_id uuid,
+ epoch uuid NOT NULL DEFAULT gen_random_uuid(),
+ explicit_choice boolean NOT NULL DEFAULT false,
+ selected_event_ms bigint NOT NULL DEFAULT 0,
+ CHECK ((profile_id IS NULL)=(organization_id IS NULL))
+);
+ALTER TABLE workspace_private.candidate_line_contexts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.candidate_line_contexts FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION workspace_private.candidate_line_members(p_account uuid)
+RETURNS TABLE(profile_id uuid,organization_id uuid,team_name text,profile_name text,role text,access_template text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT p.id,m.organization_id,o.name,p.name,p.role::text,p.access_template
+ FROM public.organization_memberships m
+ JOIN public.organizations o ON o.id=m.organization_id
+ LEFT JOIN workspace_private.account_actors a ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+ JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id) AND p.organization_id=m.organization_id
+ WHERE m.user_id=p_account AND p.account_status='active' AND NOT p.must_change_password
+$$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_line_members(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Shared authorization for native LINE write RPCs. A revoked selection
+-- is not silently redirected to the canonical root or another valid team.
+CREATE FUNCTION workspace_private.candidate_line_profile(p_line text)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT c.profile_id FROM workspace_private.candidate_line_contexts c
+ JOIN public.profiles root ON root.id=c.account_id AND root.line_user_id=c.line_user_id AND NOT root.must_change_password
+ JOIN auth.users u ON u.id=root.id
+ JOIN workspace_private.candidate_line_members(root.id) m ON m.profile_id=c.profile_id AND m.organization_id=c.organization_id
+ WHERE c.line_user_id=p_line AND NOT EXISTS(SELECT 1 FROM workspace_private.account_actors a WHERE a.actor_id=root.id)
+ AND (c.explicit_choice OR (SELECT count(*) FROM public.organization_memberships om WHERE om.user_id=root.id)=1)
+$$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_line_profile(text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Called by trusted signed-webhook processing only, within the per-LINE-user
+-- event lease. Membership is rechecked even if a previously issued epoch
+-- is presented. A selection event never resumes/replays the triggering action.
+CREATE FUNCTION public.candidate_line_route(p_line text,p_event_ms bigint,p_org uuid DEFAULT NULL,p_epoch uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_root public.profiles%ROWTYPE; v_ctx workspace_private.candidate_line_contexts%ROWTYPE;
+ v_target record; v_choices jsonb; v_count int; v_draft public.line_flow_drafts%ROWTYPE; v_profile uuid;
+BEGIN
+ IF nullif(p_line,'') IS NULL OR char_length(p_line)>200 OR p_event_ms IS NULL OR p_event_ms<=0 OR
+  p_event_ms>(extract(epoch from clock_timestamp())*1000)::bigint+300000 OR (p_org IS NULL)<>(p_epoch IS NULL)
+ THEN RETURN jsonb_build_object('status','blocked'); END IF;
+ SELECT p.* INTO v_root FROM public.profiles p WHERE p.line_user_id=p_line FOR SHARE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','unbound'); END IF;
+ IF v_root.must_change_password OR EXISTS(SELECT 1 FROM workspace_private.account_actors a WHERE a.actor_id=v_root.id)
+ OR NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=v_root.id)
+ THEN RETURN jsonb_build_object('status','blocked'); END IF;
+ SELECT count(*) INTO v_count FROM public.organization_memberships m WHERE m.user_id=v_root.id;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('organization_id',m.organization_id,'name',m.team_name) ORDER BY m.organization_id),'[]'::jsonb)
+ INTO v_choices FROM workspace_private.candidate_line_members(v_root.id) m;
+ IF v_count NOT BETWEEN 1 AND 2 OR jsonb_array_length(v_choices)=0 THEN RETURN jsonb_build_object('status','blocked'); END IF;
+
+ INSERT INTO workspace_private.candidate_line_contexts(line_user_id,account_id)
+ VALUES(p_line,v_root.id) ON CONFLICT(line_user_id) DO NOTHING;
+ SELECT * INTO v_ctx FROM workspace_private.candidate_line_contexts WHERE line_user_id=p_line FOR UPDATE;
+ IF v_ctx.account_id<>v_root.id THEN RETURN jsonb_build_object('status','blocked'); END IF;
+ -- Keep existing one-active-draft invariant across teams. In particular,
+ -- the selection path must not move, cancel or delete another team's media.
+ SELECT * INTO v_draft FROM public.line_flow_drafts d WHERE d.line_user_id=p_line
+ AND d.flow_status IN ('collecting','awaiting_confirmation','processing','paused') FOR UPDATE;
+ IF p_event_ms<=v_ctx.selected_event_ms THEN RETURN jsonb_build_object('status','stale'); END IF;
+
+ IF p_org IS NOT NULL THEN
+  IF v_ctx.epoch<>p_epoch THEN RETURN jsonb_build_object('status','stale'); END IF;
+  SELECT * INTO v_target FROM workspace_private.candidate_line_members(v_root.id) m WHERE m.organization_id=p_org;
+  IF NOT FOUND THEN RETURN jsonb_build_object('status','blocked'); END IF;
+  IF v_draft.id IS NOT NULL AND (v_draft.profile_id<>v_target.profile_id OR v_draft.organization_id<>p_org)
+   THEN RETURN jsonb_build_object('status','draft'); END IF;
+  UPDATE workspace_private.candidate_line_contexts SET profile_id=v_target.profile_id,organization_id=p_org,
+   epoch=gen_random_uuid(),explicit_choice=true,selected_event_ms=p_event_ms WHERE line_user_id=p_line RETURNING * INTO v_ctx;
+ ELSIF v_ctx.profile_id IS NULL AND NOT v_ctx.explicit_choice AND v_count=1 AND jsonb_array_length(v_choices)=1 THEN
+  SELECT * INTO v_target FROM workspace_private.candidate_line_members(v_root.id);
+  IF v_draft.id IS NOT NULL AND (v_draft.profile_id<>v_target.profile_id OR v_draft.organization_id<>v_target.organization_id)
+   THEN RETURN jsonb_build_object('status','draft'); END IF;
+  UPDATE workspace_private.candidate_line_contexts SET profile_id=v_target.profile_id,organization_id=v_target.organization_id,
+   selected_event_ms=p_event_ms-1 WHERE line_user_id=p_line RETURNING * INTO v_ctx;
+ END IF;
+
+ v_profile:=workspace_private.candidate_line_profile(p_line);
+ IF v_profile IS NULL THEN
+  -- Once an existing selection has become ineligible, invalidate the old
+  -- buttons and require a fresh explicit choice, even with one team left.
+  IF v_ctx.profile_id IS NOT NULL THEN
+   UPDATE workspace_private.candidate_line_contexts SET profile_id=NULL,organization_id=NULL,
+    epoch=gen_random_uuid(),explicit_choice=true,selected_event_ms=p_event_ms WHERE line_user_id=p_line RETURNING * INTO v_ctx;
+  END IF;
+  RETURN jsonb_build_object('status','choose','epoch',v_ctx.epoch,'choices',v_choices);
+ END IF;
+ IF v_draft.id IS NOT NULL AND (v_draft.profile_id<>v_profile OR v_draft.organization_id<>v_ctx.organization_id)
+ THEN RETURN jsonb_build_object('status','draft'); END IF;
+ SELECT * INTO v_target FROM workspace_private.candidate_line_members(v_root.id) m WHERE m.profile_id=v_profile AND m.organization_id=v_ctx.organization_id;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','blocked'); END IF;
+ RETURN jsonb_build_object('status','ready','epoch',v_ctx.epoch,'choices',v_choices,'team_name',v_target.team_name,'draft_type',v_draft.flow_type,
+  'profile',jsonb_build_object('id',v_target.profile_id,'organization_id',v_target.organization_id,'name',v_target.profile_name,
+  'role',v_target.role,'access_template',v_target.access_template,'line_user_id',p_line));
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_line_route(text,bigint,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_line_route(text,bigint,uuid,uuid) TO service_role;
+
+-- Invalidate on team suspension or root credential/binding changes, even
+-- when no LINE event arrives during the suspension. Never delete drafts.
+CREATE FUNCTION workspace_private.candidate_invalidate_line_context()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF NEW.account_status IS DISTINCT FROM OLD.account_status AND NEW.account_status<>'active'
+ OR NEW.must_change_password IS DISTINCT FROM OLD.must_change_password AND NEW.must_change_password
+ OR NEW.line_user_id IS DISTINCT FROM OLD.line_user_id THEN
+  UPDATE workspace_private.candidate_line_contexts c SET profile_id=NULL,organization_id=NULL,
+   epoch=gen_random_uuid(),explicit_choice=true,
+   selected_event_ms=greatest(c.selected_event_ms,(extract(epoch from clock_timestamp())*1000)::bigint)
+  WHERE (c.profile_id=NEW.id AND (NEW.account_status<>'active' OR NEW.must_change_password))
+   OR (c.account_id=NEW.id AND (NEW.must_change_password OR NEW.line_user_id IS DISTINCT FROM OLD.line_user_id));
+ END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_invalidate_line_context() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER candidate_invalidate_line_context AFTER UPDATE OF account_status,must_change_password,line_user_id
+ ON public.profiles FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_invalidate_line_context();
+
+-- Do not rely on an earlier Edge lookup for draft writes. Bind each draft
+-- to the selected current team; immutable ownership also protects a draft
+-- when an account switches or is suspended mid-operation.
+CREATE FUNCTION workspace_private.candidate_guard_line_draft()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND (NEW.profile_id IS DISTINCT FROM OLD.profile_id OR
+  NEW.organization_id IS DISTINCT FROM OLD.organization_id OR NEW.line_user_id IS DISTINCT FROM OLD.line_user_id)
+ THEN RAISE EXCEPTION 'immutable LINE draft scope' USING ERRCODE='42501'; END IF;
+ PERFORM 1 FROM public.profiles WHERE id=workspace_private.account_for(NEW.profile_id) FOR SHARE;
+ PERFORM 1 FROM public.profiles WHERE id=NEW.profile_id AND organization_id=NEW.organization_id FOR SHARE;
+ PERFORM 1 FROM workspace_private.candidate_line_contexts WHERE line_user_id=NEW.line_user_id FOR SHARE;
+ IF workspace_private.candidate_line_profile(NEW.line_user_id) IS DISTINCT FROM NEW.profile_id
+ OR NOT EXISTS(SELECT 1 FROM public.profiles p WHERE p.id=NEW.profile_id AND p.organization_id=NEW.organization_id)
+ THEN RAISE EXCEPTION 'invalid LINE draft scope' USING ERRCODE='42501'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_guard_line_draft() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER candidate_guard_line_draft BEFORE INSERT OR UPDATE ON public.line_flow_drafts
+ FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_guard_line_draft();
+
+-- Preserve the existing atomic todo ownership and audit predicates, but
+-- check the selected canonical LINE profile instead of a duplicated binding.
+DO $$
+DECLARE definition text;
+BEGIN
+ SELECT pg_get_functiondef('public.complete_line_todo_atomic(uuid,uuid,uuid,text)'::regprocedure) INTO definition;
+ IF position('line_user_id=p_line_user_id' IN definition)=0 THEN RAISE EXCEPTION 'candidate LINE todo dependency changed'; END IF;
+ EXECUTE replace(definition,'line_user_id=p_line_user_id','id=workspace_private.candidate_line_profile(p_line_user_id)');
+END $$;
+
 -- Narrow integration spike over existing functions only. This allowlist is
 -- explicitly NOT a general catalog rewrite or migration generator.
 DO $$
@@ -275,6 +435,7 @@ BEGIN
  ('attendance_corrections','attendance_corrections_select_own_or_approver'),
  ('attendance_corrections','attendance_corrections_update_approver'),
  ('attendance_corrections','v11_correction_rejection_only'),
+ ('line_flow_drafts','line_flow_drafts_select_own'),
  ('location_checkins','location_checkins_select_own_or_boss'),('location_checkins','location_checkins_insert_own'),
  ('audit_logs','v11_audit_actor_insert'),
  ('cash_receipt_reports','cash_receipt_reports_insert_own'),('cash_receipt_reports','cash_receipt_reports_read_own_or_manager'),

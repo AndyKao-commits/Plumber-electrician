@@ -215,8 +215,16 @@
 - 尚未驗證候選初次改密、MFA 註冊與復原操作、LINE 明確路由、實際 R2、舊身分遷移與備份復原；不得開放正式候選。
 
 
-### 2026-12-22：候選首次改密（待 CI）
+### 2026-12-22：候選首次改密（CI 通過）
 - 僅隔離 CI 允許受限的首次登入 bootstrap：有效且符合 MFA 的 canonical session、自己的啟用 root 及原團隊成員資格；不回傳業務權限或開放業務 scope，不允許其他 account 或已綁定的 team session。
 - 候選撤除 authenticated 直接執行舊 `mark_password_changed()` 的權限。改密服務先確認原 session 與目前密碼，臨時驗證 session 不交付；使用原 session 走 Auth 密碼更新，確認所有 session 已撤銷且無剩餘 Auth session 才由 service-only RPC 清除首次改密旗標；不返回任何 access/refresh token；完成後只記錄原團隊及本人稽核，不記錄密碼。故障結果不自動重試，保持未確認狀態並提示重新登入。尚未進行正式 Auth 設定與舊身分遷移驗收。
-- 實際 React 頁面新增候選目前密碼欄、清除輸入、改密後重新登入；真實隔離 Auth＋PostgREST＋Chromium 新案例涵蓋轉址、直接工地頁拒絕、錯密碼、禁止直接解鎖、舊 session/舊密碼、AAL1 拒絕與 AAL2 改密後須重新驗證。新增 repository bootstrap 單元測試；實際隔離 Auth/DB/CDP 結果須由 CI 確認，不等同正式啟用。
+- 實際 React 頁面新增候選目前密碼欄、清除輸入、改密後重新登入；真實隔離 Auth＋PostgREST＋Chromium 新案例涵蓋轉址、直接工地頁拒絕、錯密碼、禁止直接解鎖、舊 session/舊密碼、AAL1 拒絕與 AAL2 改密後須重新驗證。新增 repository bootstrap 單元測試；實際隔離 Auth/DB/CDP 結果已確認：commit `68c19523c857875556b2d1bddabd52ca068ce9c8` 的 Build #750、Database #628、LINE #590、Phone #91 全部成功，LINE job log 有 MFA 改密及 React 初次改密正向證據；不等同正式啟用。
 - 下一缺口：MFA 註冊/復原與停權後登入、LINE 明確團隊路由、真實 R2、舊身分遷移及回復、備份復原、團隊生命週期及匯出、隱私/條款和發布驗收。既有 React/MFA 通過項目只交由 CI 回歸。
+
+
+### 2026-12-22：候選 LINE 原生路由（待 CI）
+- 保持正式 webhook 預設 dispatch 與統一圖文選單不變。候選 handler 只接受已驗證的個人 LINE 事件並沿用既有 DB event lease；未接上 production index，也未使用正式 LINE 憑證。
+- 綁定只從 canonical root 取得，透過現行 membership 解析 team profile。雙團隊須明確選擇，單一團隊初次可直接使用；曾選團隊停用/不再有權限後不可默默退回其他團隊。每次重查 membership 與改密狀態，選擇時輪替 epoch，Flex/quick reply 按鈕附上 epoch，拒絕舊按鈕及切換前送出的延遲事件。
+- 候選重用原生待辦與照片流程。資料庫鎖定單一 LINE 使用者的 context、禁止在其他團隊草稿未結束時切換，新增 immutable draft scope 與停權/改密/綁定變更時的 context invalidation；待辦既有 atomic RPC 改為驗證 canonical LINE route，保留當前 profile 及原權限／稽核。未自動取消、重送或移轉任何草稿。
+- 新增 5 組純路由測試（本機以 Node 執行同一 TS 測試，Deno 及隔離 SQL 由 CI 執行），以及真實 GoTrue/PostgREST + DB lease + 既有 native dispatcher 測試：A/B/單團隊、拒絕非成員選擇、舊 epoch、草稿不可改歸屬、B 待辦完成及稽核、照片工地清單及未完成草稿隔離、停權後無自動 fallback。照片案例未實際傳送物件，未使用真實 LINE 網路 API 或實體手機。
+- 限制：未驗證 LIFF/網站 team handoff，因此候選暫不發送直接業務 URI；未驗證 canonical LINE 綁定/解綁、語意/其他原有 LINE flow、舊草稿清理、R2 物件操作及正式遷移。需分段整合並驗收，不可將候選當成已可正式使用。

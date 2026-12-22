@@ -1,0 +1,57 @@
+import {handleCanonicalLineEvent,scopeLineReply} from './canonical-routing.ts'
+import type {LineEvent,Sb} from './types.ts'
+function check(v:unknown,label:string):asserts v{if(!v)throw Error(label)}
+const A='00000000-0000-4000-8000-000000000001',B='00000000-0000-4000-8000-000000000002',epoch='00000000-0000-4000-8000-000000000003'
+const line='CI-line-only'
+const choices=[{organization_id:A,name:'甲團隊'},{organization_id:B,name:'乙團隊'}]
+const profile={id:A,organization_id:A,name:'CI',role:'boss',access_template:'owner',line_user_id:line}
+const ready={status:'ready',choices,profile,epoch,team_name:'甲團隊'}
+const event:LineEvent={type:'message',timestamp:Date.now(),source:{type:'user',userId:line},message:{type:'text',text:'待辦事項'}}
+function adapter(data:unknown){
+ const calls:unknown[]=[]
+ const admin={rpc:async(name:string,args:unknown)=>{calls.push({name,args});return {data,error:null}}} as unknown as Sb
+ return {admin,calls}
+}
+Deno.test('candidate reply binds nested actions and withholds unsafe web handoff',()=>{
+ const messages=[{type:'flex',altText:'待辦',contents:{type:'carousel',contents:[{type:'bubble',body:{contents:[{type:'text',text:'待辦'}]},footer:{contents:[
+  {action:{type:'postback',label:'完成',data:'a=todo_done&id='+A}},{action:{type:'uri',label:'查看',uri:'https://example.invalid/foo'}}]}}]}},
+  {type:'text',text:'照片',quickReply:{items:[{action:{type:'postback',data:'a=photo_done'}}]}}]
+ const result=JSON.stringify(scopeLineReply(messages,epoch,'甲團隊'))
+ check(result.includes('a=todo_done&id='+A+'&ws='+epoch)&&result.includes('a=photo_done&ws='+epoch),'nested epoch missing')
+ check(result.includes('a=web_confirm&ws='+epoch)&&!result.includes('https://example.invalid')&&result.includes('目前團隊：甲團隊'),'unsafe URI or missing team')
+ check(!JSON.stringify(messages).includes('&ws='),'original reply mutated')
+})
+Deno.test('candidate groups, missing timestamps and duplicate selection keys do not query DB',async()=>{
+ const {admin,calls}=adapter(ready)
+ check((await handleCanonicalLineEvent(admin,'', {...event,source:{type:'group',userId:line}})).length===0,'group reply')
+ await handleCanonicalLineEvent(admin,'',{...event,timestamp:undefined})
+ await handleCanonicalLineEvent(admin,'',{...event,type:'postback',postback:{data:'a=workspace_select&org='+A+'&org='+B+'&ws='+epoch}})
+ check(calls.length===0,'invalid event queried DB')
+})
+Deno.test('dual workspace must select before native handler, with no replay',async()=>{
+ const unresolved=adapter({status:'choose',choices,epoch})
+ const menu=await handleCanonicalLineEvent(unresolved.admin,'',event)
+ check(JSON.stringify(menu).includes('workspace_select')&&unresolved.calls.length===1,'selection prompt missing')
+ const selected=adapter(ready)
+ const response=await handleCanonicalLineEvent(selected.admin,'',{...event,type:'postback',postback:{data:'a=workspace_select&org='+A+'&ws='+epoch}})
+ check(JSON.stringify(response).includes('已切換至')&&selected.calls.length===1,'selection triggered operation')
+ const request=selected.calls[0] as {args:{p_org:string;p_epoch:string;p_line:string}}
+ check(request.args.p_org===A&&request.args.p_epoch===epoch&&request.args.p_line===line,'wrong authoritative route args')
+})
+Deno.test('old or unstamped postback and invalid routes never enter business handler',async()=>{
+ for(const old of ['a=photo_done','a=todo_done&id='+B+'&ws='+B]){
+  const {admin,calls}=adapter(ready)
+  const response=await handleCanonicalLineEvent(admin,'',{...event,type:'postback',postback:{data:old}})
+  check(JSON.stringify(response).includes('已失效')&&calls.length===1,'stale postback dispatched')
+ }
+ for(const status of ['blocked','draft','stale']){
+  const {admin,calls}=adapter({status})
+  await handleCanonicalLineEvent(admin,'',event)
+  check(calls.length===1,'blocked route dispatched')
+ }
+})
+Deno.test('candidate LIFF handoff waits for explicit web scope support',async()=>{
+ const {admin,calls}=adapter(ready)
+ const reply=await handleCanonicalLineEvent(admin,'',{...event,message:{type:'text',text:'出勤打卡'}})
+ check(JSON.stringify(reply).includes('暫不開啟未驗證團隊')&&calls.length===1,'unverified LIFF handed off')
+})

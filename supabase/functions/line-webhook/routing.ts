@@ -1,4 +1,4 @@
-import type { FlowType, LineEvent, LineMessage, Sb } from './types.ts'
+import type { FlowType, LineEvent, LineMessage, Profile, Sb } from './types.ts'
 import { PHOTO_TYPE_LABELS } from './labels.ts'
 import { accountCommand, extractBindCode, findProfile, handleBind, handleVisitorText, isAccountCommand, requireProfile, syncRichMenuForProfile } from './accounts.ts'
 import { appBaseUrl } from './navigation.ts'
@@ -90,6 +90,7 @@ async function handleTextCommand(
   lineUserId: string,
   text: string,
   privateChat: boolean,
+  resolved?: Profile,
 ): Promise<LineMessage[]> {
   const intent = parseMenuIntent(text)
   if (intent === 'open_app') {
@@ -103,7 +104,7 @@ async function handleTextCommand(
       }),
     ]
   }
-  const profile = await requireProfile(admin, lineUserId)
+  const profile = resolved ?? await requireProfile(admin, lineUserId)
   if ('error' in profile) {
     if (intent) return [textMsg(profile.error)]
     return []
@@ -157,7 +158,7 @@ async function handleTextCommand(
 
   // A free sentence is interpreted only when no existing LINE draft needs its text.
   // The parser never writes business data; every write opens an authenticated form.
-  if (privateChat && !gate.draft && !['上傳照片', '出勤打卡', '紀錄地點', '記帳', '待辦事項'].includes(text)) {
+  if (!resolved && privateChat && !gate.draft && !['上傳照片', '出勤打卡', '紀錄地點', '記帳', '待辦事項'].includes(text)) {
     const semantic = await handleSemanticText(admin, profile, text)
     if (semantic) return semantic
   }
@@ -195,10 +196,11 @@ async function handlePostback(
   lineToken: string,
   lineUserId: string,
   data: string,
+  resolved?: Profile,
 ): Promise<LineMessage[]> {
   const params = parsePostbackData(data)
   const action = params.a || ''
-  const profile = await requireProfile(admin, lineUserId)
+  const profile = resolved ?? await requireProfile(admin, lineUserId)
   if ('error' in profile) return [textMsg(profile.error)]
 
   const gate = await prepareActiveDraft(admin, profile)
@@ -448,9 +450,10 @@ async function handleImageEvent(
   lineUserId: string,
   messageId: string,
   privateChat: boolean,
+  resolved?: Profile,
 ): Promise<LineMessage[]> {
   if (!admin || !lineUserId) return []
-  const profile = await findProfile(admin, lineUserId)
+  const profile = resolved ?? await findProfile(admin, lineUserId)
   if (!profile) return privateChat ? [textMsg('已收到您的照片，我們確認後會直接透過 LINE 回覆您。')] : []
 
   const gate = await prepareActiveDraft(admin, profile)
@@ -513,4 +516,17 @@ async function handleImageEvent(
         { type: 'action', action: { type: 'postback', label: '取消上傳', data: 'a=photo_cancel', displayText: '取消上傳' } },
       ] } },
   ]
+}
+
+// Used only after the candidate router proves the canonical LINE context.
+// Keep production dispatch unchanged. The native acceptance scope excludes
+// account binding, semantic rules, unverified LIFF and legacy cash/location.
+export async function handleResolvedNativeEvent(admin: Sb, token: string, event: LineEvent, profile: Profile): Promise<LineMessage[]> {
+  const lineUserId=event.source?.userId
+  if(event.source?.type!=='user'||!lineUserId||profile.line_user_id!==lineUserId) return []
+  if(event.type==='postback') return handlePostback(admin,token,lineUserId,event.postback?.data??'',profile)
+  if(event.type!=='message') return []
+  if(event.message?.type==='image') return handleImageEvent(admin,token,lineUserId,event.message.id??'',true,profile)
+  if(event.message?.type==='text') return handleTextCommand(admin,lineUserId,(event.message.text??'').trim(),true,profile)
+  return []
 }

@@ -4,6 +4,7 @@ export type Sb = ReturnType<typeof createClient>
 
 export type LineEvent = {
   type?: string
+  timestamp?: number
   replyToken?: string
   source?: { type?: string; userId?: string }
   message?: {
