@@ -197,6 +197,30 @@ END $$;
 REVOKE ALL ON FUNCTION public.candidate_resolve_workspace(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_resolve_workspace(uuid,uuid,uuid) TO service_role;
 
+-- Discovery only for a fresh, unbound login whose original profile is disabled.
+-- It grants no business scope. The switch endpoint reauthenticates and binds
+-- a distinct session with the same assurance and verified membership.
+CREATE FUNCTION public.candidate_login_fallback_target()
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_sid text:=auth.jwt()->>'session_id'; v_home uuid; v_target uuid;
+BEGIN
+ IF auth.uid() IS NULL OR v_sid IS NULL OR v_sid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+ THEN RETURN NULL; END IF;
+ IF workspace_private.candidate_session_aal(auth.uid(),v_sid::uuid) IS NULL
+ OR (auth.jwt()->>'aal') IS DISTINCT FROM workspace_private.candidate_session_aal(auth.uid(),v_sid::uuid)
+ OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=auth.uid())
+ OR EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=v_sid::uuid)
+ THEN RETURN NULL; END IF;
+ SELECT organization_id INTO v_home FROM public.profiles
+ WHERE id=auth.uid() AND account_status='disabled' AND NOT must_change_password;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ v_target:=(public.candidate_resolve_workspace(auth.uid(),v_sid::uuid,NULL)->>'organization_id')::uuid;
+ IF v_target IS DISTINCT FROM v_home THEN RETURN v_target; END IF;
+ RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_login_fallback_target() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_login_fallback_target() TO authenticated;
+
 -- Provisioning now creates only a team profile, never an Auth user. All
 -- invitation/slot changes are atomic and the canonical account is locked.
 CREATE FUNCTION public.candidate_provision_workspace(p_account uuid,p_session uuid,p_invite uuid,p_name text)

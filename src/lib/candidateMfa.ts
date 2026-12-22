@@ -51,4 +51,5 @@ export async function verifyCandidateLoginMfa(auth: Auth, accountId: string, inp
   ])
   if (user.error || user.data.user?.id !== accountId || level.error || level.data?.currentLevel !== 'aal2')
     throw Error('雙重驗證身分不符')
+  return factor.id
 }

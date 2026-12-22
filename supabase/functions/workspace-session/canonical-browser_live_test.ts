@@ -71,10 +71,10 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   const chrome=Deno.env.get('CANONICAL_CHROME_PATH'),pathEnv=Deno.env.get('PATH'),home=Deno.env.get('HOME')
   check(chrome&&pathEnv&&home,'browser executable configuration')
   // Do not inherit even the isolated service-role key into the browser process.
-  async function runBrowser(mode:'fixture'|'react',proof:string,secret?:string,newPassword?:string) {
+  async function runBrowser(mode:'fixture'|'react',proof:string,secret?:string,newPassword?:string,fallback=false) {
    const child=new Deno.Command('node',{args:['supabase/tests/canonical-browser/run-cdp.mjs'],clearEnv:true,env:{GITHUB_ACTIONS:'true',CANONICAL_CHROME_PATH:chrome,PATH:pathEnv,HOME:home},stdin:'piped',stdout:'piped',stderr:'piped'}).spawn()
    const writer=child.stdin.getWriter()
-   await writer.write(new TextEncoder().encode(JSON.stringify({mode,secret,newPassword,lineDriver,email:newPassword?pending.email:a.email,password,account:newPassword?pending.id:a.id,A,B,profile:joined.data.profile_id})))
+   await writer.write(new TextEncoder().encode(JSON.stringify({mode,secret,newPassword,fallback,lineDriver,email:newPassword?pending.email:a.email,password,account:newPassword?pending.id:a.id,A,B,profile:joined.data.profile_id})))
    await writer.close()
    const output=await child.output()
    // Only fixed diagnostic messages; never print browser JS or Auth payloads.
@@ -91,12 +91,26 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   check(!lineAudit.error&&lineAudit.data?.length===2&&lineAudit.data.some(r=>r.action==='line.bind'&&r.actor_id===joined.data.profile_id&&r.organization_id===B)&&
    lineAudit.data.some(r=>r.action==='line.unbind'&&r.actor_id===a.id&&r.organization_id===A),'browser LINE audit scope')
   console.log('Chromium React LINE: B binding, A shared status and unlink, B refresh denial of old binding passed')
+  // Test the application gap using only disposable identities. The root
+  // owner is disabled by fixture setup, not by a production owner action.
+  async function disabledHome(fallbackSecret?:string){
+   const disabled=await admin.from('profiles').update({account_status:'disabled'}).eq('id',a.id)
+   check(!disabled.error,'disable fixture home')
+   try {
+    await runBrowser('react','Chromium React fallback: active second team only',fallbackSecret,undefined,true)
+   } finally {
+    const enabled=await admin.from('profiles').update({account_status:'active'}).eq('id',a.id)
+    check(!enabled.error,'restore fixture home')
+   }
+  }
+  await disabledHome()
   const enrollment=await a.c.auth.mfa.enroll({factorType:'totp',friendlyName:'CI Browser TOTP'})
   check(!enrollment.error&&enrollment.data?.totp?.secret,'browser synthetic factor enrollment')
   const secret=enrollment.data.totp.secret
   const verified=await a.c.auth.mfa.challengeAndVerify({factorId:enrollment.data.id,code:await totp(secret)})
   check(!verified.error&&verified.data?.access_token,'browser synthetic factor verification')
   await runBrowser('react','Chromium React MFA: password-only and incorrect OTP denied, AAL2 login and scoped switch passed',secret)
+  await disabledHome(secret)
   const status=await pending.c.rpc('candidate_initial_password_status')
   check(!status.error&&status.data?.id===pending.id&&status.data.must_change_password===true,'pending setup scope')
   const deniedSites=await pending.c.from('sites').select('id')

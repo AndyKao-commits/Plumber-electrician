@@ -60,10 +60,18 @@ export const authRepos = {
 
     if (isCanonicalWorkspaceCandidate()) {
       try {
-        await verifyCandidateLoginMfa(client.auth, data.user.id, mfa)
+        const factorId = await verifyCandidateLoginMfa(client.auth, data.user.id, mfa)
         const current = await this.getCurrentUser()
-        if (!current) throw new AppError('尚未確認有效團隊身分')
-        return current
+        if (current) return current
+        // Only an explicit password login may discover a remaining membership.
+        // A refresh of a revoked/bound session must never change its team.
+        const {data:target,error:targetError}=await client.rpc('candidate_login_fallback_target')
+        if(targetError||typeof target!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target))
+          throw new AppError('尚未確認有效團隊身分')
+        const {switchFormalWorkspace}=await import('@/lib/workspaceSession')
+        await switchFormalWorkspace(target,{password,...(factorId&&mfa?.code?{totp:{factorId,code:mfa.code}}:{})},'/login')
+        // The verified handoff replaces the document; no source profile renders.
+        return await new Promise<AppUser>(()=>{})
       } catch (e) {
         await client.auth.signOut({scope:'local'})
         throw e

@@ -40,7 +40,7 @@ describe('candidate login MFA', () => {
   it('verifies exact returned token, same account and AAL2 before success', async () => {
     const f=fixture([factor],'aal2')
     f.level.mockResolvedValueOnce({data:{currentLevel:'aal1',nextLevel:'aal2'},error:null}).mockResolvedValueOnce({data:{currentLevel:'aal2',nextLevel:'aal2'},error:null})
-    await expect(verifyCandidateLoginMfa(f.auth,'account',{code:'123456'})).resolves.toBeUndefined()
+    await expect(verifyCandidateLoginMfa(f.auth,'account',{code:'123456'})).resolves.toBe(factor.id)
     expect(f.challenge).toHaveBeenCalledWith({factorId:factor.id,code:'123456'})
     expect(f.getUser).toHaveBeenCalledWith('fresh')
     expect(f.level).toHaveBeenLastCalledWith('fresh')

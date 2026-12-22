@@ -125,7 +125,22 @@ try{
   await type(tab,'input[name=password]',password)
   await click(tab,entry==='header'?'dialog[open] form button[type=submit]':'.refined-manage-teams form button[type=submit]','React reauthentication submit')
  }
- if(cfg.mode==='react'&&cfg.newPassword){
+ if(cfg.mode==='react'&&cfg.fallback){
+  const b=await tab()
+  await type(b,'#login-account',cfg.email)
+  await type(b,'#login-password',cfg.password)
+  await click(b,'.workspace-login-form button[type=submit]','fallback password login submit')
+  if(cfg.secret){
+   await until(b,'location.pathname==="/login"&&!!document.querySelector("#login-totp")','fallback MFA required')
+   await type(b,'#login-password',cfg.password)
+   await type(b,'#login-totp',await totp(cfg.secret))
+   await click(b,'.workspace-login-form button[type=submit]','fallback MFA login submit')
+  }
+  await identity(b,'Browser B','師傅')
+  await go(b,'/sites')
+  await site(b,'Browser B site')
+  console.log('Chromium React fallback: active second team only')
+ }else if(cfg.mode==='react'&&cfg.newPassword){
   const b=await tab(true)
   const login=async(password)=>{
    await type(b,'#login-account',cfg.email)

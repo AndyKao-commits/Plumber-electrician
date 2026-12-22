@@ -1,8 +1,10 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest'
 import {authRepos} from './repositories/auth'
 const account='00000000-0000-4000-8000-000000000011',profile='00000000-0000-4000-8000-000000000012',org='00000000-0000-4000-8000-000000000013'
-const f=vi.hoisted(()=>({getUser:vi.fn(),rpc:vi.fn(),select:vi.fn(),signOut:vi.fn(),candidate:true}))
-vi.mock('./repositories/client',()=>({sb:()=>({auth:{getUser:f.getUser,signOut:f.signOut},rpc:f.rpc})}))
+const f=vi.hoisted(()=>({getUser:vi.fn(),rpc:vi.fn(),select:vi.fn(),signOut:vi.fn(),signIn:vi.fn(),verifyMfa:vi.fn(),switchTeam:vi.fn(),candidate:true}))
+vi.mock('./repositories/client',()=>({sb:()=>({auth:{getUser:f.getUser,signOut:f.signOut,signInWithPassword:f.signIn},rpc:f.rpc})}))
+vi.mock('./candidateMfa',()=>({verifyCandidateLoginMfa:f.verifyMfa}))
+vi.mock('./workspaceSession',()=>({switchFormalWorkspace:f.switchTeam}))
 vi.mock('./supabaseConfig',()=>({isCanonicalWorkspaceCandidate:()=>f.candidate}))
 vi.mock('./repositories/profileRows',()=>({selectProfileRow:f.select,mapUser:(row:unknown)=>row}))
 beforeEach(()=>{
@@ -11,6 +13,7 @@ beforeEach(()=>{
  f.rpc.mockResolvedValue({data:{account_id:account,profile_id:profile,organization_id:org},error:null})
  f.select.mockResolvedValue({data:{id:profile,organization_id:org,account_status:'active',must_change_password:false},error:null})
  f.signOut.mockResolvedValue({error:null})
+ f.signIn.mockResolvedValue({data:{user:{id:account}},error:null})
 })
 describe('candidate application repository scope',()=>{
  it('selects business profile, not Auth root, without schema fallback',async()=>{
@@ -42,6 +45,31 @@ describe('candidate application repository scope',()=>{
   await expect(authRepos.getCurrentUser()).rejects.toThrow()
   f.select.mockResolvedValueOnce({data:{id:profile,organization_id:org,account_status:'active'},error:null})
   await expect(authRepos.getCurrentUser()).rejects.toThrow()
+ })
+ it('attempts a fresh fallback only after successful MFA and server discovery',async()=>{
+  f.verifyMfa.mockResolvedValue('verified-factor')
+  f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:org,error:null})
+  f.switchTeam.mockRejectedValue(Error('switch refused'))
+  await expect(authRepos.signIn('fixture@example.invalid','password',{code:'123456'})).rejects.toThrow('switch refused')
+  expect(f.rpc).toHaveBeenLastCalledWith('candidate_login_fallback_target')
+  expect(f.switchTeam).toHaveBeenCalledWith(org,{password:'password',totp:{factorId:'verified-factor',code:'123456'}},'/login')
+  expect(f.signOut).toHaveBeenCalledWith({scope:'local'})
+  expect(f.select).not.toHaveBeenCalled()
+ })
+ it.each([{data:null,error:null},{data:'invalid',error:null},{data:org,error:{message:'offline'}}])('refuses absent or untrusted fallback targets',async(result)=>{
+  f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce(result)
+  await expect(authRepos.signIn('fixture@example.invalid','password')).rejects.toThrow('尚未確認有效團隊身分')
+  expect(f.switchTeam).not.toHaveBeenCalled()
+  expect(f.signOut).toHaveBeenCalledWith({scope:'local'})
+ })
+ it('does not discover fallback after MFA failure or profile lookup error',async()=>{
+  f.verifyMfa.mockRejectedValueOnce(Error('MFA failed'))
+  await expect(authRepos.signIn('fixture@example.invalid','password')).rejects.toThrow('MFA failed')
+  expect(f.rpc).not.toHaveBeenCalled()
+  f.rpc.mockResolvedValueOnce({data:null,error:{message:'offline'}})
+  await expect(authRepos.signIn('fixture@example.invalid','password')).rejects.toThrow()
+  expect(f.rpc).not.toHaveBeenCalledWith('candidate_login_fallback_target')
+  expect(f.switchTeam).not.toHaveBeenCalled()
  })
  it('logs out only the active candidate session; legacy path unchanged',async()=>{
   await authRepos.signOut()

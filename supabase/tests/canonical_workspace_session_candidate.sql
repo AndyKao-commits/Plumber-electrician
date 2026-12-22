@@ -58,6 +58,8 @@ DO $$ BEGIN
  OR has_function_privilege('anon','public.candidate_bind_workspace_session(uuid,uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('anon','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_login_fallback_target()','EXECUTE')
+ OR has_function_privilege('service_role','public.candidate_login_fallback_target()','EXECUTE')
  OR has_function_privilege('authenticated','public.candidate_provision_workspace(uuid,uuid,uuid,text)','EXECUTE')
  OR has_function_privilege('anon','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
@@ -148,8 +150,35 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'disabled original team prevented active second team or remained visible'; END IF;
 END $$;
 RESET ROLE;
-UPDATE public.profiles SET account_status='active' WHERE id='bc720000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+DO $$ BEGIN
+ IF public.candidate_login_fallback_target() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000002'::uuid
+ OR public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites)
+ THEN RAISE EXCEPTION 'fresh disabled home fallback was missing or granted scope'; END IF;
+END $$;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000002"}',true);
+DO $$ BEGIN
+ IF public.candidate_login_fallback_target() IS NOT NULL THEN RAISE EXCEPTION 'bound session fallback exposed'; END IF;
+END $$;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal2","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+DO $$ BEGIN
+ IF public.candidate_login_fallback_target() IS NOT NULL THEN RAISE EXCEPTION 'false AAL fallback exposed'; END IF;
+END $$;
+RESET ROLE;
 UPDATE public.profiles SET account_status='disabled' WHERE id=current_setting('ci.canonical_b_profile')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
+DO $$ BEGIN
+ IF public.candidate_login_fallback_target() IS NOT NULL THEN RAISE EXCEPTION 'all-disabled fallback exposed'; END IF;
+END $$;
+RESET ROLE;
+UPDATE public.profiles SET account_status='active' WHERE id='bc720000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ IF public.candidate_login_fallback_target() IS NOT NULL THEN RAISE EXCEPTION 'active home fallback exposed'; END IF;
+END $$;
+RESET ROLE;
 SET LOCAL ROLE service_role;
 DO $$ BEGIN
  IF public.candidate_resolve_workspace('bc720000-0000-4000-8000-000000000001','dc720000-0000-4000-8000-000000000002',NULL) IS NOT NULL

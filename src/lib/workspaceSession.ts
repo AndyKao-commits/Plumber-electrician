@@ -53,7 +53,7 @@ export async function provisionWorkspace(action:'create'|'join',value:string):Pr
 /** Execute switch using a fresh tab-local session and full document reload.
  * No query cache, previous actor token or pending UI mutation is re-scoped.
  */
-export async function switchFormalWorkspace(organizationId:string|null,reauth?:WorkspaceReauth):Promise<void> {
+export async function switchFormalWorkspace(organizationId:string|null,reauth?:WorkspaceReauth,destination:'/'|'/login'='/'):Promise<void> {
   if (isCanonicalWorkspaceCandidate()) {
     if(!supabase || !reauth?.password) throw new Error('請重新驗證密碼')
     const source=supabase
@@ -77,7 +77,7 @@ export async function switchFormalWorkspace(organizationId:string|null,reauth?:W
       // Remove only this tab's previous credentials after the new key commits.
       try {await source.auth.stopAutoRefresh()}catch{/* committed */ }
       try {if(previousKey&&previousKey!==key)sessionStorage.removeItem(previousKey)}catch{/* committed */}
-      window.location.replace('/')
+      window.location.replace(destination)
     })
     return
   }

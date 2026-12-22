@@ -299,3 +299,9 @@
 - 每次開通以 UUID 識別，臨時密碼用服務端既有密鑰、指定用途／團隊／帳號／識別碼 HMAC 派生，不保存密碼、不新增密鑰或背景重試。使用者可自行保存識別碼，網站只在當前畫面記憶。
 - 老闆手動使用原姓名、帳號、識別碼確認： service-only RPC 重新查核 owner session、AAL、團隊及 Auth metadata，拒絕他隊、不同 request 或非初次開通帳號。先使用同一初始密碼驗證真實 Auth 並撤銷該次驗證 session，再確認已建立的待改密 profile，或註冊原 Auth UUID 的孤立帳號；不得重設密碼、刪帳或增加 Auth ID。已改密、遺失識別碼、服務密鑰已輪替或 Auth 狀態不明時拒絕復原，仍需受控管理程序。
 - 新增實際 GoTrue/Auth-only 中斷 fixture、已提交但回應遺失的確認、他隊／錯碼拒絕及 Auth 數量／稽核測試。候選 SQL 非正式 Migration；本輪 CI 待驗證。
+
+### 原團隊停權時的重新登入（候選）
+- 開通中斷復原 commit `c49c2bcef1e7ddda7ff63a62b51d611626e0c525` 四套 CI 通過（Build #775、Database #653、LINE #615、Phone #116），不重做相同驗收。
+- 原團隊停權但另一團隊有效時，僅明確重新輸入密碼並完成所需 MFA 才可查詢候選 fallback target。DB RPC 驗證既有 Auth session/AAL、無綁定 scope、原 profile 停權且無待改密，並由受信任 membership resolver 找出另一有效團隊；只回傳組織 ID，不授權業務讀寫。原有 scope 停權、兩隊皆停權、錯誤 AAL 及未確認身分不得自動切換。
+- 沿用既有重新驗證及獨立 session handoff，核對新 token、同帳號、同 AAL、指定團隊及有效 profile，再完整重載登入頁。普通 refresh 不走此 fallback；沒有離線寫入或自動重試。新增 SQL 邊界、React 密碼/MFA 登入及隔離工地測試；本機 28 組 Vitest 與 TypeScript build check 通過，SQL 與 React CI 待確認。測試使用服務端 fixture 停權原 profile，不表示允許正式老闆被停權；不替代使用者最終實機驗收。
+- 尚未改正式 migration 或服務設定；後續仍需團隊退出／匯出、備份復原、條款和最終發布準備。
