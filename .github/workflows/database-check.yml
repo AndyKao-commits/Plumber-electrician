@@ -134,6 +134,12 @@ jobs:
           GRANT EXECUTE ON FUNCTION cron.schedule(text,text,text) TO postgres;
           GRANT SELECT ON cron.job TO postgres;
           SQL
+      - name: Encrypted logical backup and distinct PostgreSQL restore canary
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          python3 scripts/test-backup-database.py
+          bash supabase/tests/backup-database-canary.sh
       - name: Verify PostgreSQL 17 application prerequisites
         run: bash supabase/tests/initialize-schema-baseline.sh --preflight
       - name: Initialize current schema independently and compare production fingerprints

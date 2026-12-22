@@ -1,0 +1,55 @@
+# 工程管家備份與復原候選（階段六）
+
+## 目標與範圍
+
+- 暫定資料庫及配套附件的 RPO 24 小時、正常工作日 RTO 一天；切換前額外取得同一維護窗口的一致快照。這是待驗證的目標，不是現行服務承諾。未決定保留週期／異地媒體前，不啟用付費服務、不安排自動覆蓋或刪除。
+- 備份包含業務 DB、Auth（包含登入與 MFA 的敏感記錄）、私有權限／R2 ledger、Storage catalog、Migration ledger，**另需** R2 與 Supabase Storage 真實物件、部署版本及必要的服務設定和金鑰。不要把 catalog、Git 歷史或同一個 R2 bucket 自身當作附件備份。
+- 正式快照需在運維人員控制的加密媒體、不同故障域另存一份；不傳送到 GitHub、CI artifacts、網站、LINE、一般共享雲端或聊天。私鑰與備份分離保管，至少有受權復原人員能取得，勿把 DB 密碼、金鑰或 dump 加入版本控制。不得以本機／CI 測試資料代替正式備份。
+- 正式唯讀查核（2026-12-22）：七個目標 schema 都存在；auth 27、private 6、public 56、r2_private 4、storage 10、supabase_migrations 1、workspace_private 3 個資料表／分割表／materialized view，查詢身分未發現無 SELECT 的目標 relation 或 sequence。僅為目錄權限證據；未讀取 Auth/薪資等實際資料、未執行正式 dump，不能推論所有 managed DDL 都可直接還原。
+
+## 已實作：加密資料庫邏輯快照
+
+`scripts/backup-database.py` 是只供運維人員在 Linux／WSL 或同等 Unix 環境使用的工具（Python 3、PostgreSQL **17** client、支援 CMS AES-256-GCM 的 OpenSSL 3）。不在網站、Edge Function、GitHub runner 的正式 secrets 或 public API 執行。單一 pg_dump transaction 同時備份七個 schema，可保留 schema、資料、ACL、RLS、FK、函式及 Migration ledger；有缺 schema、權限問題、輸出中斷或加密失敗即停止，沒有成功目錄。非 loopback 要求 TLS verify-full；不接受 URI 形式的 PGDATABASE 或服務別名。需要實際 DB read/lock 權限，不能用 anon key 代替。
+
+1. 由運維人員在安全的離線保管位置產生／管理 RSA 加密憑證及加密保護的私鑰，獨立核對憑證 SHA-256 指紋。備份執行機僅需公用憑證（不需要私鑰）。不要使用 CI 測試憑證。
+2. 設定明確 PGHOST、PGPORT、PGUSER、PGDATABASE、PGSSLMODE=verify-full 及可信 PGSSLROOTCERT；用權限 0600 的外部 PGPASSFILE 提供密碼，禁止把密碼放進指令、repo、shell history 或 log。依控制台確認專案及直接連線／session pooler（非 transaction pooler）。
+3. 建立 repository 外、運維人員擁有且 mode 0700 的專用目錄。在取得備份窗口及確認資料來源後執行：
+
+```sh
+python3 scripts/backup-database.py create \
+  --directory "$BACKUP_DIRECTORY" \
+  --recipient-cert "$BACKUP_PUBLIC_CERT" \
+  --recipient-sha256 "$VERIFIED_CERT_FINGERPRINT"
+```
+
+輸出新目錄內只有 `database.pgdump.cms` 和 `manifest.json`；pg_dump 以 stream 直接輸入 CMS AES-256-GCM，不落地未加密 dump。同一 dump 的中斷不被當成備份。manifest 記錄資料來源（host、port、database，不含密碼或登入名）、七個 schema、時間、工具版本、憑證指紋、大小及密文 SHA256；將成功目錄及 SHA256 另行記錄到受保護的備份清冊。憑證是公開資訊，任何持有者都可加密，所以 AEAD 驗證 **不等於來源簽章**；只從可信保管鏈取回備份，不能信任外來替換目錄或可被同時改寫的 manifest。工具不自動刪舊備份；非正常終止留下的 `.incomplete-*` 不得視為有效。
+
+4. 在有私鑰的隔離、受權復原機執行完整驗證：
+
+```sh
+python3 scripts/backup-database.py verify \
+  --backup "$BACKUP_SNAPSHOT_DIRECTORY" \
+  --recipient-cert "$BACKUP_PUBLIC_CERT" \
+  --recipient-sha256 "$VERIFIED_CERT_FINGERPRINT" \
+  --private-key "$OFFLINE_PRIVATE_KEY"
+```
+
+驗證讀至整個密文結束、檢查 hash 與認證標記，明文輸出至 /dev/null。這只代表密文完整且能解密，**不代表 PostgreSQL 還原成功**。
+
+## 實際復原流程與邊界
+
+1. 停止業務寫入、LINE 存取及各寫入工作，排空在途操作；保存當前狀態及最新資料，不就地覆蓋正在使用的資料庫。
+2. 恢復到獨立、無正式憑證、無外部通知/webhook/R2 寫入的 PostgreSQL 17/Supabase 復原環境。先核對 platform extensions、內建 roles、managed Auth／Storage schema 及依存 DDL；此快照未備份全 cluster role 密碼、Vault master keys、extensions 或外部組件。依官方 Supabase 遷移文件做 managed 平台相容性準備；不能直接將含 managed DDL 的 pg_restore 套到現有 Supabase。完整解密驗證後才在加密磁碟上解出明文 archive，核對 TOC，針對乾淨目標資料庫執行經審查的 restore；不使用 --clean、--create 或指向正式資料庫的自動回復工具。演練完成依程序銷毀暫存明文。
+3. 獨立恢復 R2 物件及現有 Storage 個人背景圖片；逐一比對 ledger／alias、物件 key、大小、SHA-256、團隊歸屬、配額及刪除狀態。不能以重新產生物件、假照片或只還原 catalog 替代。未完 reservation 不自動重試或釋放。
+4. 驗證 account/session/MFA、資料數量及完整性、跨團隊權限、既有薪資出勤、報價請款、照片、LINE 路由、Migration ledger、部署版本、服務設定與金鑰相容。保護暫存的 Auth 敏感資料和 old sessions；正式重新開放前評估依法/經授權的 session 撤銷及重新登入，不把舊 token 當作復原成功。
+5. 記錄 RPO、實際 RTO、驗收證據及後續切換／向前修復決策。正式切換 commit 前用 transaction rollback；commit 後若已有新資料，不可直接回到舊備份覆蓋新資料。
+
+## 本輪驗收與缺口
+
+- 三組本機 CLI/真實 OpenSSL 測試：加密與解密、修改密文且重算 manifest hash 仍拒絕、失敗 dump 不發布、非 TLS／不安全目錄拒絕。這裡的 pg_dump 是 synthetic byte stream，不是資料庫實測。
+- Database CI 加入真正的 PostgreSQL 17 custom dump + CMS encryption + 解密驗證 + distinct disposable DB 的 pg_restore canary。合成資料覆蓋七個 schema、FK、ACL/RLS、Auth/歷史/ledger 資料及錯誤憑證、tamper、truncate 等拒絕。此為備份工具的 DB roundtrip，不是全工程管家正式 schema、真實 GoTrue 或 managed restore 驗收；結果以該 commit 的 CI 為準。
+- 下一步：以既有完整應用 schema 做恢復演練；完成真實附件獨立備份與一致性清冊、部署設定及 secrets 的受保護復原清單，確認實際保存位置／憑證可用性、保留週期與正式快照及復原證據。目前未建立正式備份或啟用付費功能，不可解除發布閘門。
+
+官方參考：
+- https://supabase.com/docs/guides/platform/backups
+- https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore
