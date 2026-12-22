@@ -14,6 +14,18 @@ mkdir "$work/backups" "$work/bin"
 pg=(docker exec -i --user postgres "$CI_POSTGRES_CONTAINER")
 "${pg[@]}" createdb -U supabase_admin -T template0 ci_backup_source
 "${pg[@]}" createdb -U supabase_admin -T template0 ci_backup_restore
+# The archive includes CREATE SCHEMA public. template0 already has an
+# empty public schema; remove ONLY that empty schema in the new CI target.
+# RESTRICT aborts if anything unexpected depends on it. Never use --clean.
+"${pg[@]}" psql -X -U supabase_admin -d ci_backup_restore -v ON_ERROR_STOP=1 <<'SQL'
+DO $$ BEGIN
+ IF current_database()<>'ci_backup_restore'
+ OR EXISTS(SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace)
+ OR EXISTS(SELECT 1 FROM pg_proc WHERE pronamespace='public'::regnamespace)
+ THEN RAISE EXCEPTION 'Expected empty disposable restore target'; END IF;
+END $$;
+DROP SCHEMA public RESTRICT;
+SQL
 "${pg[@]}" psql -X -U supabase_admin -d ci_backup_source -v ON_ERROR_STOP=1 <<'SQL'
 CREATE SCHEMA auth;
 CREATE SCHEMA storage;
