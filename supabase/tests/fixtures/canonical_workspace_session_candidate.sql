@@ -322,7 +322,7 @@ BEGIN
  IF p_new IS NULL OR p_new=p_account OR p_request IS NULL OR p_login IS NULL OR
  NOT (p_login ~ '^[a-z][a-z0-9._-]{5,31}$' OR p_login ~ '^[0-9]{8,15}$')
  OR p_name IS NULL OR char_length(p_name) NOT BETWEEN 1 AND 40 OR btrim(p_name)<>p_name
- OR p_phone IS DISTINCT FROM CASE WHEN p_login ~ '^[0-9]{8,15}$' THEN p_login ELSE NULL END
+ OR p_phone IS DISTINCT FROM (CASE WHEN p_login ~ '^[0-9]{8,15}$' THEN p_login ELSE NULL END)
  THEN RAISE EXCEPTION 'invalid member details' USING ERRCODE='22023'; END IF;
  PERFORM 1 FROM auth.users u WHERE u.id=p_new AND u.email=p_login||'@login.eg.local'
  AND to_jsonb(u)->'raw_app_meta_data'->>'workspace_member_creation_id'=p_request::text
