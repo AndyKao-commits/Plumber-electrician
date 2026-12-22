@@ -1,15 +1,15 @@
 import { beforeEach,afterEach,describe,expect,it,vi } from 'vitest'
-import { switchFormalWorkspace,provisionWorkspace } from './workspaceSession'
-const f=vi.hoisted(()=>({invoke:vi.fn(),verify:vi.fn(),profile:vi.fn(),sourceSignOut:vi.fn(),nextSignOut:vi.fn(),stop:vi.fn(),client:vi.fn(),pushStop:vi.fn(),online:true}))
-vi.mock('./supabase',()=>({supabase:{functions:{invoke:f.invoke},auth:{signOut:f.sourceSignOut}},createWorkspaceClient:f.client,WORKSPACE_SESSION_KEY:'active-key'}))
+import { switchFormalWorkspace,provisionWorkspace,createWorkspaceInvite } from './workspaceSession'
+const f=vi.hoisted(()=>({invoke:vi.fn(),rpc:vi.fn(),candidate:false,verify:vi.fn(),profile:vi.fn(),sourceSignOut:vi.fn(),nextSignOut:vi.fn(),stop:vi.fn(),client:vi.fn(),pushStop:vi.fn(),online:true}))
+vi.mock('./supabase',()=>({supabase:{rpc:f.rpc,functions:{invoke:f.invoke},auth:{signOut:f.sourceSignOut}},createWorkspaceClient:f.client,WORKSPACE_SESSION_KEY:'active-key'}))
 vi.mock('./phoneNotifications',()=>({stopPhoneNotificationsOnLogout:f.pushStop}))
-vi.mock('./supabaseConfig',()=>({isPreviewReadOnly:()=>false,isCanonicalWorkspaceCandidate:()=>false}))
+vi.mock('./supabaseConfig',()=>({isPreviewReadOnly:()=>false,isCanonicalWorkspaceCandidate:()=>f.candidate}))
 vi.mock('@/lib/connectivity',()=>({isBrowserOnline:()=>f.online}))
 const actor='00000000-0000-4000-8000-000000000011',org='00000000-0000-4000-8000-000000000012',other='00000000-0000-4000-8000-000000000013'
 const target={actor_id:actor,organization_id:org,token_hash:'one-time-token'}
 let storage:Map<string,string>,replace:ReturnType<typeof vi.fn>,events:EventTarget
 beforeEach(()=>{
- vi.resetAllMocks();f.online=true;storage=new Map();replace=vi.fn();events=new EventTarget()
+ vi.resetAllMocks();f.online=true;f.candidate=false;storage=new Map();replace=vi.fn();events=new EventTarget()
  vi.stubGlobal('window',Object.assign(events,{location:{replace}}))
  vi.stubGlobal('sessionStorage',{setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)})
  f.invoke.mockResolvedValue({data:target,error:null})
@@ -76,5 +76,33 @@ describe('immutable workspace session switch',()=>{
  it('provisioning submits only explicit invitation code; never a role or actor id',async()=>{
   await expect(provisionWorkspace('join',org)).resolves.toBe(org)
   expect(f.invoke).toHaveBeenCalledWith('workspace-session',{body:{action:'join',code:org}})
+ })
+})
+
+describe('canonical team provisioning',()=>{
+ beforeEach(()=>{f.candidate=true;f.rpc.mockResolvedValue({data:{organization_id:org},error:null})})
+ it('joins and creates via the scoped RPC without an actor, role or legacy fallback',async()=>{
+  await expect(provisionWorkspace('join',' '+org+' ')).resolves.toBe(org)
+  await expect(provisionWorkspace('create',' 台北工程 ')).resolves.toBe(org)
+  expect(f.rpc.mock.calls).toEqual([
+   ['candidate_provision_my_workspace',{p_invite:org,p_name:null}],
+   ['candidate_provision_my_workspace',{p_invite:null,p_name:'台北工程'}],
+  ])
+  expect(f.invoke).not.toHaveBeenCalled();expect(replace).not.toHaveBeenCalled()
+ })
+ it('rejects invalid input and never retries denied or offline provisioning',async()=>{
+  await expect(provisionWorkspace('join','invalid')).rejects.toThrow('邀請碼')
+  await expect(provisionWorkspace('create','A')).rejects.toThrow()
+  expect(f.rpc).not.toHaveBeenCalled()
+  f.rpc.mockResolvedValue({data:null,error:{code:'23505'}})
+  await expect(provisionWorkspace('create','台北工程')).rejects.toThrow('團隊上限')
+  f.online=false
+  await expect(provisionWorkspace('join',org)).rejects.toThrow()
+  expect(f.rpc).toHaveBeenCalledOnce();expect(f.invoke).not.toHaveBeenCalled()
+ })
+ it('issues an invitation through the existing scoped owner RPC',async()=>{
+  f.rpc.mockResolvedValue({data:{code:org,expires_at:'2026-12-23T00:00:00Z'},error:null})
+  await expect(createWorkspaceInvite('admin')).resolves.toEqual({code:org,expiresAt:'2026-12-23T00:00:00Z'})
+  expect(f.rpc).toHaveBeenCalledWith('workspace_create_invite',{p_role:'admin'})
  })
 })

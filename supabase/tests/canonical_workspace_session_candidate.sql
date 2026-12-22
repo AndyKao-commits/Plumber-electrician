@@ -59,6 +59,9 @@ DO $$ BEGIN
  OR has_function_privilege('authenticated','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('anon','public.candidate_resolve_workspace(uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.candidate_provision_workspace(uuid,uuid,uuid,text)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
+ OR has_function_privilege('service_role','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
+ OR NOT has_function_privilege('authenticated','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
  OR has_function_privilege('anon','public.candidate_liff_scope(uuid)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_liff_scope(uuid)','EXECUTE')
  OR NOT has_function_privilege('authenticated','public.candidate_liff_scope(uuid)','EXECUTE')
@@ -164,6 +167,8 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN
  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'verified MFA did not revoke AAL1 business access'; END IF;
+ BEGIN PERFORM public.candidate_provision_my_workspace(NULL,'MFA bypass'); RAISE EXCEPTION 'AAL1 provisioning bypass'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.workspace_create_invite('member'); RAISE EXCEPTION 'AAL1 invite bypass'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
 SET LOCAL ROLE service_role;
@@ -213,4 +218,24 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'expired LINE challenge accepted'; END IF;
 END $$;
 RESET ROLE;
+-- B's existing owner accepts D's secondary owner invitation without a new
+-- Auth identity or an automatic change of the current workspace.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+SELECT set_config('ci.b_d_profile',public.candidate_provision_my_workspace(current_setting('ci.d_invite')::uuid,NULL)->>'profile_id',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000002'::uuid
+ THEN RAISE EXCEPTION 'join re-scoped existing owner session'; END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM auth.users WHERE id=current_setting('ci.b_d_profile')::uuid)
+ OR NOT EXISTS(SELECT 1 FROM workspace_private.invites WHERE code=current_setting('ci.d_invite')::uuid AND consumed_at IS NOT NULL)
+ OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id='bc720000-0000-4000-8000-000000000002'
+  AND organization_id=current_setting('ci.canonical_d_org')::uuid AND relationship='member' AND role='admin')
+ OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id=current_setting('ci.canonical_d_org')::uuid
+  AND actor_id=current_setting('ci.b_d_profile')::uuid AND action='workspace.join')
+ THEN RAISE EXCEPTION 'secondary owner invitation consumption or audit incorrect'; END IF;
+END $$;
 ROLLBACK;

@@ -19,7 +19,7 @@ async function requestWorkspace(body:Record<string,unknown>) {
   return data
 }
 export async function createWorkspaceInvite(role:'admin'|'member') {
-  if (!supabase || isPreviewReadOnly() || isCanonicalWorkspaceCandidate()) throw new Error('正式團隊服務尚未開放')
+  if (!supabase || isPreviewReadOnly()) throw new Error('正式團隊服務尚未開放')
   return runOnlineOperation(async check=>{
     const {data,error}=await supabase!.rpc('workspace_create_invite',{p_role:role})
     check()
@@ -29,9 +29,23 @@ export async function createWorkspaceInvite(role:'admin'|'member') {
 }
 export async function provisionWorkspace(action:'create'|'join',value:string):Promise<string> {
   return runOnlineOperation(async check=>{
-    const data=await requestWorkspace(action==='create'?{action,name:value}:{action,code:value})
-    check()
-    if (!uuid.test(data.organization_id??'')) throw new Error('無法確認團隊資訊，請重新讀取')
+    let data
+    if (isCanonicalWorkspaceCandidate()) {
+      if (!supabase || isPreviewReadOnly()) throw new Error('正式團隊服務尚未開放')
+      const input=value.trim()
+      if (action==='join' && !uuid.test(input)) throw new Error('請輸入有效邀請碼')
+      if (action==='create' && (input.length<2 || input.length>50)) throw new Error('團隊名稱須為 2 至 50 字')
+      const result=await supabase.rpc('candidate_provision_my_workspace',{
+        p_invite:action==='join'?input:null,p_name:action==='create'?input:null,
+      })
+      check()
+      if (result.error) throw new Error(result.error.code==='23505'?'已達團隊上限或已加入此團隊':'無法確認團隊操作，請重新讀取')
+      data=result.data
+    } else {
+      data=await requestWorkspace(action==='create'?{action,name:value}:{action,code:value})
+      check()
+    }
+    if (!uuid.test(data?.organization_id??'')) throw new Error('無法確認團隊資訊，請重新讀取')
     return data.organization_id
   })
 }

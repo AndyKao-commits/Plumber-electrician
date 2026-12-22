@@ -231,6 +231,42 @@ END $$;
 REVOKE ALL ON FUNCTION public.candidate_provision_workspace(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_provision_workspace(uuid,uuid,uuid,text) TO service_role;
 
+-- Authenticated browser entry: derive account AND session from the verified
+-- request; never permit the client to designate an actor, role or organization.
+CREATE FUNCTION public.candidate_provision_my_workspace(p_invite uuid,p_name text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF workspace_private.candidate_current_profile() IS NULL THEN
+  RAISE EXCEPTION 'invalid source' USING ERRCODE='42501';
+ END IF;
+ RETURN public.candidate_provision_workspace(auth.uid(),(auth.jwt()->>'session_id')::uuid,p_invite,p_name);
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_provision_my_workspace(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_provision_my_workspace(uuid,text) TO authenticated;
+
+-- The inviter is the scoped business profile, not the canonical Auth subject.
+-- Serialize invitation issuance against the current owner profile.
+CREATE OR REPLACE FUNCTION workspace_private.create_invite(p_role text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_actor uuid:=workspace_private.candidate_current_profile(); v_org uuid;
+ v_row workspace_private.invites%ROWTYPE;
+BEGIN
+ SELECT p.organization_id INTO v_org FROM public.profiles p
+ WHERE p.id=v_actor AND p.role::text IN ('boss','owner')
+ AND p.account_status='active' AND NOT p.must_change_password FOR UPDATE;
+ IF NOT FOUND OR p_role IS NULL OR p_role NOT IN ('admin','member') THEN
+  RAISE EXCEPTION '僅團隊老闆可邀請成員' USING ERRCODE='42501';
+ END IF;
+ IF (SELECT count(*) FROM workspace_private.invites WHERE organization_id=v_org
+   AND consumed_at IS NULL AND expires_at>now())>=10 THEN
+  RAISE EXCEPTION '尚有 10 組未使用邀請碼，請稍後再試';
+ END IF;
+ INSERT INTO workspace_private.invites(organization_id,invited_by,role)
+ VALUES(v_org,v_actor,p_role) RETURNING * INTO v_row;
+ RETURN jsonb_build_object('code',v_row.code,'expires_at',v_row.expires_at);
+END $$;
+
+
 -- LINE identity belongs only to the canonical account. Team profile IDs
 -- are resolved from current membership, never from a postback or a copied
 -- line_user_id. One context per private chat; no draft is transferred.

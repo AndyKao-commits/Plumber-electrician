@@ -274,3 +274,9 @@
 - Candidate SQL 由原有 DB rollback 測試或 real-Auth CI 單一交易安裝；新增 populated legacy rehearsal：先建立舊登入、停權歷史人員、出勤、薪資、LINE 完成草稿、R2 stored catalog，檢查問題基線拒絕、安裝後原帳號可讀本隊、異隊隔離、歷史 row 完全不變，再回到安裝前 savepoint，檢查候選物件不存在、legacy RPC 權限與 RLS 恢復。由 CI 執行，尚未證明正式環境遷移或備份還原。
 - **回滾界線：** 此項只處理同一 DB transaction 尚未 commit 的 DDL 回滾，不能用來撤銷已開放寫入的 canonical 資料。正式 commit 前需完整的 SQL schema/ACL 反向更新流程、已驗證的 DB＋Auth＋R2 備份、切換期間一致性維護與正式復原程序。commit 後若已新增跨團隊 profile、session、照片或帳務，停止寫入後須保存新資料並採向前修復／受控復原，不可直接還原舊備份覆蓋新資料。仍無正式 Migration、未改設定、未發布。
 - 備份方向參考 Supabase 官方 https://supabase.com/docs/guides/platform/backups 與 https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore ：不能只備份 public schema；需包含 Auth、私有 schema、Migration ledger、應用自訂 auth/storage DDL，R2 物件與部署設定另行備份。待下一階段落實。
+
+### 2026-12-22：候選團隊建立／邀請／加入
+- 階段七：解除管理我的團隊頁面在 candidate 模式下的三個入口限制。建立與加入走 `candidate_provision_my_workspace`，僅 authenticated 可呼叫；由已驗證的 Auth sub、session_id 與 AAL 取得來源，不接受 caller 指派帳號、團隊或角色；沿用原候選交易、配額鎖、一次性邀請與稽核。建立 team profile 不建立 Auth user，不自動切換既有 session，無 legacy fallback／離線重試。
+- 邀請沿用既有 API，但在 candidate SQL 內以目前 team profile 鎖定真正老闆，保留 24 小時及每團隊最多 10 組未使用邀請碼，只允許 admin/member。根帳號在另一團隊的角色不能取得目前團隊的邀請權。
+- 新增前端流程測試、真實 Auth CI 的 authenticated join、匿名／直接 service RPC／不合法 action／重用／名額／師傅拒絕，以及 SQL 的 secondary owner 建立／邀請歸屬、admin/member 拒絕、MFA 拒絕、邀請消耗後稽核及原 session 不自動換隊檢查。本機 workspaceSession 12 組測試及 TypeScript build check 通過；SQL／live Auth 以此 commit 的 CI 為準。
+- 無正式 Migration、正式設定或業務資料變動；後續處理成員停權及退出、資料匯出與其歷史資料保全；最終實體操作集中人工驗收。

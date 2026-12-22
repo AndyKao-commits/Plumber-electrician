@@ -10,9 +10,13 @@ VALUES('bc720000-0000-4000-8000-000000000003','ac720000-0000-4000-8000-000000000
 INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES
  ('dc720000-0000-4000-8000-000000000006','bc720000-0000-4000-8000-000000000003',now(),now()),
  ('dc720000-0000-4000-8000-000000000007','bc720000-0000-4000-8000-000000000003',now(),now());
-SET LOCAL ROLE service_role;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000003',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000006"}',true);
 SELECT set_config('ci.canonical_d_org',v->>'organization_id',true),set_config('ci.canonical_d_profile',v->>'profile_id',true)
- FROM (SELECT public.candidate_provision_workspace('bc720000-0000-4000-8000-000000000003','dc720000-0000-4000-8000-000000000006',NULL,'CI canonical D') v) s;
+ FROM (SELECT public.candidate_provision_my_workspace(NULL,'CI canonical D') v) s;
+RESET ROLE;
+SET LOCAL ROLE service_role;
 SELECT public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000003','dc720000-0000-4000-8000-000000000006','dc720000-0000-4000-8000-000000000007',current_setting('ci.canonical_d_org')::uuid);
 RESET ROLE;
 DO $$ BEGIN
@@ -59,6 +63,7 @@ DECLARE b uuid:='ac720000-0000-4000-8000-000000000002'; p uuid:=current_setting(
 BEGIN
  IF public.current_user_role() IS DISTINCT FROM 'admin' OR public.current_user_is_boss_like()
  OR (SELECT count(*) FROM public.quotations)<>1 THEN RAISE EXCEPTION 'B admin scope incorrect'; END IF;
+ BEGIN PERFORM public.workspace_create_invite('member'); RAISE EXCEPTION 'B admin issued invitation'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN INSERT INTO public.quotation_versions(id,organization_id,quotation_id,version_no,quote_number,snapshot,exported_by)
  VALUES(v,b,q,1,'CI-B-QUOTE','{}',auth.uid());
  RAISE EXCEPTION 'B admin exported as canonical A root'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
@@ -86,6 +91,8 @@ DECLARE org uuid:=current_setting('ci.canonical_d_org')::uuid; actor uuid:=curre
 BEGIN
  IF NOT public.current_user_is_boss_like() OR public.current_user_org_id() IS DISTINCT FROM org
  OR (SELECT count(*) FROM public.quotations)<>1 THEN RAISE EXCEPTION 'D owner scope incorrect'; END IF;
+ PERFORM set_config('ci.d_invite',public.workspace_create_invite('admin')->>'code',true);
+ BEGIN PERFORM public.workspace_create_invite('owner'); RAISE EXCEPTION 'owner invitation accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  INSERT INTO public.quotation_versions(id,organization_id,quotation_id,version_no,quote_number,snapshot,exported_by)
  VALUES(v,org,q,1,'CI-D-QUOTE','{"original":100}',actor);
  UPDATE public.quotation_versions SET deleted_at=now(),deleted_by=actor,delete_reason='CI version soft delete' WHERE id=v;
@@ -129,10 +136,18 @@ BEGIN
  BEGIN PERFORM public.get_quote_delete_preview('f3720000-0000-4000-8000-000000000002');
  RAISE EXCEPTION 'D owner read A quote preview'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $owner$;
+RESET ROLE;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM workspace_private.invites WHERE code=current_setting('ci.d_invite')::uuid
+  AND organization_id=current_setting('ci.canonical_d_org')::uuid AND invited_by=current_setting('ci.canonical_d_profile')::uuid
+  AND role='admin') THEN RAISE EXCEPTION 'D invite used wrong team/profile'; END IF;
+END $$;
+SET LOCAL ROLE authenticated;
 -- Same canonical D person, original A member session: no D owner access.
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000006"}',true);
 DO $$ BEGIN
  IF public.current_user_is_boss_like() OR EXISTS(SELECT 1 FROM public.quotations) THEN RAISE EXCEPTION 'D owner leaked into A member'; END IF;
+ BEGIN PERFORM public.workspace_create_invite('member'); RAISE EXCEPTION 'A member inherited D invite rights'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM public.get_quote_delete_preview('f3720000-0000-4000-8000-000000000001');
  RAISE EXCEPTION 'A member read D quote preview'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
