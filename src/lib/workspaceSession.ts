@@ -1,7 +1,7 @@
 import { supabase, createWorkspaceClient, WORKSPACE_SESSION_KEY } from './supabase'
 import { runOnlineOperation } from './onlineOperation'
 import { stopPhoneNotificationsOnLogout } from './phoneNotifications'
-import { isCanonicalWorkspaceCandidate, isPreviewReadOnly } from './supabaseConfig'
+import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, canonicalWorkspaceEndpoint } from './supabaseConfig'
 import { adoptCandidateWorkspace } from './candidateWorkspaceSession'
 
 export type WorkspaceReauth = {password:string;totp?:{factorId:string;code:string}}
@@ -49,7 +49,8 @@ export async function switchFormalWorkspace(organizationId:string|null,reauth?:W
       await adoptCandidateWorkspace({
         source,organizationId,reauth,assertConnected:check,
         async request(token,body){
-          const response=await fetch('/switch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'})
+          const endpoint=canonicalWorkspaceEndpoint()
+          const response=await fetch(endpoint.url,{method:'POST',headers:{...endpoint.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',redirect:'error'})
           if(!response.ok)throw new Error('團隊切換驗證失敗')
           return response.json()
         },

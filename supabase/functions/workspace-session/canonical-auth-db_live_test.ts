@@ -7,6 +7,7 @@ import {totp} from './canonical-live-totp.ts'
 import {verifyCanonicalLine} from './canonical-line_live.ts'
 import {verifyCanonicalMedia} from './canonical-media_live.ts'
 import {createCanonicalSwitchHandler} from './canonical-http.ts'
+import {canonicalRuntimeReady} from '../_shared/workspace-runtime.ts'
 import {adoptCandidateWorkspace,readCandidateWorkspace} from '../../../src/lib/candidateWorkspaceSession.ts'
 
 function check(value:unknown,label:string):asserts value {if(!value)throw Error(label)}
@@ -53,6 +54,8 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
   await new Promise(r=>setTimeout(r,500))
  }
  check(ready,'PostgREST candidate schema not visible')
+ check(await canonicalRuntimeReady(()=>admin.rpc('candidate_runtime_contract')),'candidate DB marker unavailable')
+ check(!await canonicalRuntimeReady(()=>client().rpc('candidate_runtime_contract')),'anonymous runtime marker exposed')
  const seeded=await admin.from('organizations').insert([{id:A,name:'CI A'},{id:B,name:'CI B'},{id:C,name:'CI C'}])
  check(!seeded.error,'organizations seed')
  const alice=await account(A,'CI A owner')
@@ -61,6 +64,8 @@ Deno.test('real Auth session binding, business RLS, member revocation and indepe
  check(!sites.error,'site seed')
  const adapter=createCanonicalAuthAdapter({url,anonKey,serviceKey,reauthPassword:password})
  const original=await adapter.verify(alice.session.access_token)
+ check((await admin.rpc('workspace_switch_target',{p_source:alice.id,p_organization_id:null})).error,'legacy switch service still available')
+ check((await admin.rpc('workspace_prepare_actor',{p_source:alice.id,p_invite:null,p_name:'CI legacy'})).error,'legacy actor creation still available')
  check(original?.accountId===alice.id,'source token identity')
  const a=await assertScope(alice.session.access_token,A,'boss',siteA)
  const b=await assertScope(bob.session.access_token,B,'boss',siteB)

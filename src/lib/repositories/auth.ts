@@ -2,7 +2,7 @@ import { accountToAuthEmail } from '@/domain/loginIdentity'
 import type { AppUser } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
 import { sb } from './client'
-import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
+import { isCanonicalWorkspaceCandidate, canonicalWorkspaceEndpoint } from '@/lib/supabaseConfig'
 import { verifyCandidateLoginMfa, type CandidateMfaInput } from '@/lib/candidateMfa'
 import { runOnlineOperation } from '@/lib/onlineOperation'
 import { readCandidateWorkspace } from '@/lib/candidateWorkspaceSession'
@@ -118,7 +118,8 @@ export const authRepos = {
         const {data,error}=await client.auth.getSession()
         check()
         if(error||!data.session)throw new AppError('尚未登入')
-        const response=await fetch('/switch',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',
+        const endpoint=canonicalWorkspaceEndpoint()
+        const response=await fetch(endpoint.url,{method:'POST',headers:{...endpoint.headers,Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',redirect:'error',
           body:JSON.stringify({action:'initial-password',currentPassword,newPassword})})
         const result=await response.json().catch(()=>null)
         check()

@@ -1,4 +1,4 @@
-// Candidate HTTP boundary only. NOT imported by production index.ts.
+// Candidate HTTP boundary. Deployed entry requires explicit contract and DB readiness.
 // No caller-supplied identity/role, password or OTP logging, session caching,
 // registration, magic links, or mutation replay.
 import {createCanonicalAuthAdapter} from './canonical-adapter.ts'
@@ -50,7 +50,7 @@ export function createCanonicalSwitchHandler(config:{url:string;anonKey:string;s
   'Content-Type':'application/json','Cache-Control':'no-store','Pragma':'no-cache',
   'Vary':'Origin','X-Content-Type-Options':'nosniff',
   'Access-Control-Allow-Origin':config.allowedOrigin,
-  'Access-Control-Allow-Headers':'authorization, content-type',
+  'Access-Control-Allow-Headers':'authorization, apikey, content-type',
   'Access-Control-Allow-Methods':'POST, OPTIONS',
  }
  const reply=(status:number,value:unknown)=>new Response(JSON.stringify(value),{status,headers})

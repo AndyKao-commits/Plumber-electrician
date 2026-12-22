@@ -1,4 +1,4 @@
-// Candidate only. NOT imported by the production webhook. Call after the
+// Candidate routing, only selected by an explicit ready runtime contract. Call after the
 // LINE signature has been verified and within the existing per-user lease.
 import type {LineEvent,LineMessage,Profile,Sb} from './types.ts'
 import {handleResolvedNativeEvent} from './routing.ts'

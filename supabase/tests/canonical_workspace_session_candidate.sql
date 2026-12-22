@@ -9,6 +9,16 @@ DO $$ BEGIN
  OR has_table_privilege('service_role','auth.sessions','UPDATE') THEN RAISE EXCEPTION 'invalid isolated Auth fixture'; END IF;
 END $$;
 \ir fixtures/canonical_workspace_session_candidate.sql
+DO $$ BEGIN
+ IF has_function_privilege('authenticated','public.candidate_runtime_contract()','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_runtime_contract()','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.candidate_runtime_contract()','EXECUTE')
+ OR has_function_privilege('service_role','public.workspace_prepare_actor(uuid,uuid,text)','EXECUTE')
+ OR has_function_privilege('service_role','public.workspace_provision_actor(uuid,uuid,text,uuid,text)','EXECUTE')
+ OR has_function_privilege('service_role','public.workspace_switch_target(uuid,uuid)','EXECUTE')
+ OR has_function_privilege('service_role','public.r2_reserve_media(uuid,uuid,uuid,uuid,text,bigint,text,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'candidate runtime or legacy authority mismatch'; END IF;
+END $$;
 INSERT INTO public.organizations(id,name) VALUES
  ('ac720000-0000-4000-8000-000000000001','CI canonical A'),
  ('ac720000-0000-4000-8000-000000000002','CI canonical B'),

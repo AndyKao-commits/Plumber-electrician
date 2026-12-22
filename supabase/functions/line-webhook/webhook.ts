@@ -1,6 +1,8 @@
 import type { LineEvent, LineMessage, LineWebhookBody, Sb } from './types.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import { handleEvent } from './routing.ts'
+import {handleCanonicalLineEvent} from './canonical-routing.ts'
+import {canonicalRuntimeReady,workspaceRuntime} from '../_shared/workspace-runtime.ts'
 import { json, replyMessages, verifyLineSignature } from './transport.ts'
 import { textMsg } from './messages.ts'
 
@@ -52,11 +54,21 @@ export async function webhookHandler(req: Request): Promise<Response> {
         })
       : null
 
+  const mode=workspaceRuntime(Deno.env.get('WORKSPACE_IDENTITY_CONTRACT'))
+  if(mode==='blocked')return json({ok:false,error:'workspace contract unavailable'},503)
+  if(mode==='canonical'&&(!admin||!await canonicalRuntimeReady(()=>admin.rpc('candidate_runtime_contract'))))
+    return json({ok:false,error:'workspace contract unavailable'},503)
+  const dispatch=mode==='canonical'
+    ? (client:Sb|null,accessToken:string,event:LineEvent)=>handleCanonicalLineEvent(client,accessToken,event,{liffIds:{
+       shared:Deno.env.get('LIFF_ID')||undefined,attendance:Deno.env.get('LIFF_ID_ATTENDANCE')||undefined,
+       location:Deno.env.get('LIFF_ID_LOCATION')||undefined,expense:Deno.env.get('LIFF_ID_EXPENSE')||undefined,
+      }})
+    : handleEvent
   let replied = 0
   for (const event of body.events ?? []) {
     if (!event.replyToken) continue
     try {
-      const messages = await handleSerializedEvent(admin, token, event)
+      const messages = await handleSerializedEvent(admin, token, event, dispatch)
       if (messages.length > 0 && (await replyMessages(token, event.replyToken, messages))) {
         replied += 1
       }

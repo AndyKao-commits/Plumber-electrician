@@ -1,4 +1,4 @@
-// Candidate only; not imported by deployed index.ts. Never log Auth payloads.
+// Candidate adapter; production entrypoint requires explicit contract and DB readiness. Never log Auth payloads.
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {issueCanonicalWorkspaceSession} from './canonical-issuer.ts'
 

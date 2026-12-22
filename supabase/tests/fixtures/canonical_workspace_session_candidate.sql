@@ -734,3 +734,23 @@ REVOKE ALL ON FUNCTION public.candidate_reserve_line_media(text,uuid,uuid,text,u
 GRANT EXECUTE ON FUNCTION public.candidate_reserve_line_media(text,uuid,uuid,text,uuid,uuid,uuid,uuid,text,bigint,text,text),
  public.candidate_claim_line_media(text,uuid,uuid,text,uuid,uuid),
  public.candidate_register_line_media(text,uuid,uuid,text,uuid,uuid,text) TO service_role;
+
+-- Installed only at the end of the candidate database contract. A configured
+-- Edge runtime cannot activate against a legacy or incomplete database.
+CREATE FUNCTION public.candidate_runtime_contract()
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT 'canonical-v1'::text;
+$$;
+REVOKE ALL ON FUNCTION public.candidate_runtime_contract() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_runtime_contract() TO service_role;
+
+-- The old service must not create or switch to a second Auth identity once
+-- the candidate schema is active, even if a legacy Edge instance is running.
+REVOKE EXECUTE ON FUNCTION public.workspace_prepare_actor(uuid,uuid,text),
+ public.workspace_provision_actor(uuid,uuid,text,uuid,text),
+ public.workspace_switch_target(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+-- Candidate web/LINE reservation RPCs already recheck source scope and call
+-- the private function as their definer. Block the old service reservation
+-- wrapper as well; an older Edge worker cannot reserve with root identity.
+REVOKE EXECUTE ON FUNCTION public.r2_reserve_media(uuid,uuid,uuid,uuid,text,bigint,text,text),
+ r2_private.reserve_media(uuid,uuid,uuid,uuid,text,bigint,text,text) FROM PUBLIC,anon,authenticated,service_role;

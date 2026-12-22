@@ -21,7 +21,7 @@ jobs:
       - name: Closed account provisioning authorization
         run: deno test supabase/functions/admin-create-member/authorization_test.ts
       - name: Workspace session allowlisted protocol
-        run: deno test supabase/functions/workspace-session/protocol_test.ts supabase/functions/workspace-session/canonical-issuer_test.ts
+        run: deno test supabase/functions/workspace-session/protocol_test.ts supabase/functions/workspace-session/canonical-issuer_test.ts supabase/functions/_shared/workspace-runtime_test.ts
       - name: Candidate canonical Auth SDK adapter with isolated HTTP fixtures
         run: deno test --no-check --allow-net=esm.sh supabase/functions/workspace-session/canonical-adapter_test.ts
       - name: Unified LINE menu and safe retirement

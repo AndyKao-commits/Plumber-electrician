@@ -2,6 +2,8 @@
 // resolver can select a subject for a validated human account and workspace.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import { parseWorkspaceAction, isWorkspaceTarget } from './protocol.ts'
+import {canonicalHttpsOrigin,canonicalRuntimeReady,workspaceRuntime} from '../_shared/workspace-runtime.ts'
+import {createCanonicalSwitchHandler} from './canonical-http.ts'
 
 const headers = {
   'Content-Type': 'application/json',
@@ -14,6 +16,16 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const denied = () => json({error:'無法確認團隊操作權限'},403)
 
 Deno.serve(async req => {
+  const runtime=workspaceRuntime(Deno.env.get('WORKSPACE_IDENTITY_CONTRACT'))
+  if(runtime==='blocked')return json({error:'團隊服務尚未就緒'},503)
+  if(runtime==='canonical'){
+    const url=Deno.env.get('SUPABASE_URL')??'',anonKey=Deno.env.get('SUPABASE_ANON_KEY')??'',serviceKey=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')??''
+    const allowedOrigin=canonicalHttpsOrigin(Deno.env.get('APP_BASE_URL'))
+    if(!url||!anonKey||!serviceKey||!allowedOrigin)return json({error:'團隊服務尚未就緒'},503)
+    const admin=createClient(url,serviceKey,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
+    if(!await canonicalRuntimeReady(()=>admin.rpc('candidate_runtime_contract')))return json({error:'團隊服務尚未就緒'},503)
+    return createCanonicalSwitchHandler({url,anonKey,serviceKey,allowedOrigin})(req)
+  }
   if (req.method === 'OPTIONS') return new Response(null,{status:204,headers})
   if (req.method !== 'POST') return json({error:'method not allowed'},405)
   const authHeader=req.headers.get('Authorization') ?? ''

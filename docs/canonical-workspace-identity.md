@@ -258,3 +258,11 @@
 - 候選已驗證 LINE route 的 epoch 傳入原生照片服務，不再僅憑下載前的 profile 認定授權。預留額度、開始寫入、登記 business photo row 三處核對目前根帳號綁定、選擇 epoch、啟用 team profile、工地、照片類型及正在接收的同一批次草稿；RPC 僅 service role 可用。候選若不是 R2 模式即拒絕，不退回舊儲存。物件操作開始後如撤權或登記失敗，保留已使用或不確定容量供人工核查，禁止自動重試及不確定刪除。
 - 新增實際候選 DB/API 驗收：有效草稿預留、錯團隊／工地／批次／epoch／類型／用途、browser 直接呼叫、未完成物件登記、取消草稿後拒絕 claim 與新預留；只解除已確認未開始的測試預留。不使用 LINE 或 R2 網路，不代表真實照片實機驗收。此輪 CI 結果以 PR 對應 commit 為準；正式 handler 仍未接入 canonical 候選。
 - 剩餘：候選正式部署接合、既有身分遷移及回復、備份復原、團隊生命週期／匯出、條款及發布門檻。真實 LINE、LIFF、GPS、手機及 R2 照片人工操作由使用者集中最終驗收。
+
+### 2026-12-22：正式服務入口接合準備（尚未啟用）
+- 上一筆 `99805ea043d77621e0a5e2d70b82245c266a45fd` 四套 CI（Build #756、Database #634、LINE #596、Phone #97）通過；LINE job 真實 PostgREST 證明照片草稿/epoch、service-only 預留/claim、錯範圍及未寫入登記拒絕，不涉及 provider I/O。
+- 在現有 workspace-session、line-webhook、r2-media-upload 的入口接入已驗證候選 handler；預設仍為 legacy，只有明確部署設定 `WORKSPACE_IDENTITY_CONTRACT=canonical-v1` 且 service-only DB contract marker 完全相符才進候選。設定不符、DB 錯誤或 marker 不符拒絕操作，不回退 legacy。LINE 仍先驗簽、使用原 per-user lease 及 Reply-only；Web R2 接上真實 transport 而非 memory adapter，未執行真實物件測試。
+- 既有 CI 前端入口仍為 /switch；正式候選 web build 需另明確設定 `VITE_WORKSPACE_IDENTITY_CONTRACT=canonical-v1`、正式 deployment、既有正式 Supabase URL、`VITE_CANONICAL_APP_ORIGIN` 等於網站實際 HTTPS origin；密碼改密及切換送現有 workspace-session function，禁止 redirect，無任意 URL fallback。Server `APP_BASE_URL` 同須為精確 HTTPS origin。未修改任何正式設定或秘密。
+- Candidate fixture 最後建立 contract marker 並撤除 legacy workspace prepare/provision/switch 及舊 R2 reserve 的 service role execute；候選 RPC 不依賴被撤除的 public wrappers。新增 marker ACL、舊 RPC 拒絕、設定不符與已簽章 webhook 選路測試。本機相關 20 組 Vitest 與 TypeScript build check 通過；四套完整 CI 以 commit 結果為準。
+- **發布限制：** 此次仍只有 candidate fixture，未轉成正式 migration。必須先完成不可逆舊身分檢查、備份/復原、正式 migration 原子化與 rollback、其他服務（成員建立/停權、通知、LINE API 與資料匯出）契約相容驗收。切換期間須阻擋舊/新入口的混用與在途業務寫入，不能以調回 env `legacy` 代替 DB rollback。未開放多團隊給外部使用者，實體裝置驗收仍集中最後執行。
+- 最新正式唯讀遷移基線（前一輪）：internal actor 0、含 Auth 的 legacy actor 0、雙團隊帳號 0；無 Auth 的 profile 2 筆均停權且仍有 membership、無 LINE 綁定。保留其歷史工資、出勤與帳務，不能以「無 Auth」判斷可刪除；正式遷移前須重查。

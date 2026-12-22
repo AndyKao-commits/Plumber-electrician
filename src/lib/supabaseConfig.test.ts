@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { backendConfigState, canonicalCandidateAllowed, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
+import { backendConfigState, canonicalCandidateAllowed, canonicalReleaseAllowed, canonicalWorkspaceEndpoint, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
 
 describe('backend environment guard', () => {
   it('ignores obsolete demo opt-in and fails closed without a backend', () => {
@@ -24,6 +24,30 @@ describe('backend environment guard', () => {
       vi.stubEnv('VITE_SUPABASE_ANON_KEY','fixture')
       expect(backendConfigState()).toBe('blocked')
     } finally {vi.unstubAllEnvs()}
+  })
+  it('requires explicit hosted contract, exact production origin/backend, and no CI flag',()=>{
+    const origin='https://fixture.invalid'
+    const config={contract:'canonical-v1',deployment:'production',url:DEFAULT_SUPABASE_URL,origin,expectedOrigin:origin}
+    expect(canonicalReleaseAllowed(config)).toBe(true)
+    for(const change of [{contract:'true'},{deployment:'preview'},{url:'https://another.invalid'},{origin:origin+'/path'},{expectedOrigin:undefined},{origin:'http://fixture.invalid',expectedOrigin:'http://fixture.invalid'}]){
+      expect(canonicalReleaseAllowed({...config,...change})).toBe(false)
+    }
+    try{
+      vi.stubGlobal('window',{location:{origin}})
+      vi.stubEnv('VITE_DEPLOYMENT_ENV','production')
+      vi.stubEnv('VITE_WORKSPACE_IDENTITY_CONTRACT','canonical-v1')
+      vi.stubEnv('VITE_CANONICAL_APP_ORIGIN',origin)
+      vi.stubEnv('VITE_CANONICAL_WORKSPACE_CI','')
+      vi.stubEnv('VITE_SUPABASE_URL',DEFAULT_SUPABASE_URL)
+      vi.stubEnv('VITE_SUPABASE_ANON_KEY','fixture')
+      expect(canonicalWorkspaceEndpoint()).toEqual({url:DEFAULT_SUPABASE_URL+'/functions/v1/workspace-session',headers:{apikey:'fixture'}})
+      vi.stubEnv('VITE_CANONICAL_WORKSPACE_CI','true')
+      expect(backendConfigState()).toBe('blocked')
+      expect(()=>canonicalWorkspaceEndpoint()).toThrow()
+      vi.stubEnv('VITE_CANONICAL_WORKSPACE_CI','')
+      vi.stubEnv('VITE_WORKSPACE_IDENTITY_CONTRACT','typo')
+      expect(backendConfigState()).toBe('blocked')
+    }finally{vi.unstubAllEnvs();vi.unstubAllGlobals()}
   })
   it('blocks absent URL or key', () => {
     expect(validateBackendConfig({ deployment: 'preview', anonKey: 'fixture' })).toBe('blocked')

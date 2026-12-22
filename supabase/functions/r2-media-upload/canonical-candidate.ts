@@ -1,4 +1,4 @@
-// Candidate only: no production entrypoint imports this adapter.
+// Candidate adapter: production entrypoint requires explicit contract and DB readiness.
 // One dependency closure per request; never use a mutable global actor.
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {createCanonicalAuthAdapter} from '../workspace-session/canonical-adapter.ts'
