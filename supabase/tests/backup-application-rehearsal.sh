@@ -85,7 +85,30 @@ for db in postgres "$target"; do
   "${sql[@]}" -d "$db" -At < supabase/tests/schema-baseline-fingerprint.sql > "$work/$db.schema"
 done
 diff -u "$work/postgres.rows" "$work/$target.rows"
-diff -u "$work/postgres.schema" "$work/$target.schema"
+if ! diff -u "$work/postgres.schema" "$work/$target.schema"; then
+  # The remaining #646 mismatches are catalog definitions, not row data.
+  # Emit only these two non-secret definitions for diagnosis; keep the full
+  # fingerprint equality gate (never accept a hash mismatch silently).
+  for db in postgres "$target"; do
+    echo "Catalog diagnosis: $db"
+    "${sql[@]}" -d "$db" -At <<'SQL'
+SELECT pg_get_constraintdef(c.oid), c.convalidated,
+       pg_get_expr(c.conbin,c.conrelid)
+FROM pg_constraint c
+WHERE c.conrelid='public.nlp_rules'::regclass AND c.conname='nlp_rules_rule_key_check';
+SELECT pg_get_userbyid(n.nspowner),
+       coalesce(n.nspacl,acldefault('n',n.nspowner))::text
+FROM pg_namespace n WHERE n.nspname='public';
+SELECT pg_get_userbyid(e.grantor),
+ CASE WHEN e.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(e.grantee) END,
+ e.privilege_type,e.is_grantable
+FROM pg_namespace n CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) e
+WHERE n.nspname='public'
+ORDER BY 1,2,3,4;
+SQL
+  done
+  exit 1
+fi
 # Test the original positive/negative controls against restored rows, not
 # newly inserted replacements. Roll back all attempted updates on target.
 { echo 'BEGIN;'; sed -n '/^SET LOCAL ROLE authenticated;$/,$p' "$fixture"; } | "${sql[@]}" -d "$target"
