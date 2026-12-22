@@ -4,6 +4,7 @@ import { AppError, toUserMessage } from '@/lib/errors'
 import { sb } from './client'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { verifyCandidateLoginMfa, type CandidateMfaInput } from '@/lib/candidateMfa'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { readCandidateWorkspace } from '@/lib/candidateWorkspaceSession'
 import { selectProfileRow, mapUser } from './profileRows'
 import type { RepositoryContext } from './context'
@@ -22,7 +23,18 @@ export const authRepos = {
 
     const candidate = isCanonicalWorkspaceCandidate()
     const scope = candidate ? await readCandidateWorkspace(client) : null
-    if (candidate && !scope) return null
+    if (candidate && !scope) {
+      const {data,error}=await client.rpc('candidate_initial_password_status')
+      if(error)throw new AppError('無法確認首次登入狀態')
+      if(!data)return null
+      if(data.id!==auth.user.id||data.must_change_password!==true||
+        typeof data.organization_id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.organization_id)||
+        typeof data.name!=='string'||typeof data.created_at!=='string'||
+        (data.role!=='boss'&&data.role!=='employee'))throw new AppError('首次登入身分不符')
+      // Restricted setup only. No business profile, feature or permission data
+      // is synthesized; RequireAuth redirects this user to ChangePasswordPage.
+      return mapUser({...data,email:auth.user.email??null,finance_authorized:false,pay_type:null,line_user_id:null})
+    }
     if (scope && scope.accountId !== auth.user.id) throw new AppError('登入與團隊身分不符')
     const { data, error } = await selectProfileRow(scope?.profileId ?? auth.user.id, candidate)
     if (error) throw new AppError(toUserMessage(error, '無法讀取個人資料'))
@@ -97,8 +109,28 @@ export const authRepos = {
     }
   },
 
-  async changeOwnPassword(newPassword: string): Promise<AppUser> {
-    if (isCanonicalWorkspaceCandidate()) throw new AppError('候選模式尚未驗證改密流程')
+  async changeOwnPassword(newPassword: string, currentPassword?: string): Promise<AppUser | null> {
+    if (isCanonicalWorkspaceCandidate()) {
+      if(!currentPassword||newPassword.length<6||newPassword===currentPassword||
+        new TextEncoder().encode(newPassword).byteLength>72)throw new AppError('請設定不同的新密碼（至少 6 碼，最多 72 位元組）')
+      return runOnlineOperation(async check=>{
+        const client=sb()
+        const {data,error}=await client.auth.getSession()
+        check()
+        if(error||!data.session)throw new AppError('尚未登入')
+        const response=await fetch('/switch',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',
+          body:JSON.stringify({action:'initial-password',currentPassword,newPassword})})
+        const result=await response.json().catch(()=>null)
+        check()
+        if(response.status===403)throw new AppError('目前密碼或首次改密驗證失敗')
+        if(!response.ok||result?.changed!==true)throw new AppError('改密結果尚未確認，請重新登入並確認目前密碼')
+        // The server has revoked all sessions. A full reload removes the
+        // pending profile and cached UI; do not adopt a new session here.
+        await client.auth.signOut({scope:'local'})
+        check()
+        return null
+      })
+    }
     if (newPassword.length < 6) throw new AppError('新密碼至少 6 碼')
     const client = sb()
     const { error } = await client.auth.updateUser({ password: newPassword })

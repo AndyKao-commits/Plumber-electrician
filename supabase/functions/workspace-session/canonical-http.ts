@@ -2,6 +2,7 @@
 // No caller-supplied identity/role, password or OTP logging, session caching,
 // registration, magic links, or mutation replay.
 import {createCanonicalAuthAdapter} from './canonical-adapter.ts'
+import {changeCanonicalInitialPassword,parseInitialPassword} from './canonical-password.ts'
 import {issueCanonicalWorkspaceSession} from './canonical-issuer.ts'
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -61,7 +62,17 @@ export function createCanonicalSwitchHandler(config:{url:string;anonKey:string;s
   const auth=req.headers.get('Authorization')??''
   if(!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth))return reply(401,{error:'尚未登入'})
   if(req.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='application/json')return reply(415,{error:'無效的團隊操作'})
-  const body=parse(await readBody(req))
+  const raw=await readBody(req)
+  const initial=parseInitialPassword(raw)
+  if(initial){
+   try{
+    const result=await changeCanonicalInitialPassword(config,auth.slice(7),initial)
+    if(result==='ok')return reply(200,{changed:true})
+    if(result==='denied')return reply(403,{error:'目前密碼或首次改密驗證失敗'})
+   }catch{/* credential outcome may be unknown; do not retry */}
+   return reply(503,{error:'改密結果尚未確認，請重新登入並確認目前密碼'})
+  }
+  const body=parse(raw)
   if(!body)return reply(400,{error:'無效的團隊操作'})
   try{
    const adapter=createCanonicalAuthAdapter({url:config.url,anonKey:config.anonKey,serviceKey:config.serviceKey,

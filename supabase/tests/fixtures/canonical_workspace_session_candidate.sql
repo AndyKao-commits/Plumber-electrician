@@ -116,6 +116,54 @@ $$;
 REVOKE ALL ON FUNCTION public.candidate_current_workspace() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_current_workspace() TO authenticated;
 
+-- First login is a separate, restricted bootstrap. No business scope or
+-- arbitrary profile argument is granted while the default password is active.
+CREATE FUNCTION public.candidate_initial_password_status()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_sid text:=auth.jwt()->>'session_id';
+BEGIN
+ IF auth.uid() IS NULL OR v_sid IS NULL OR v_sid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+ THEN RETURN NULL; END IF;
+ IF workspace_private.candidate_session_aal(auth.uid(),v_sid::uuid) IS NULL
+ OR (auth.jwt()->>'aal') IS DISTINCT FROM workspace_private.candidate_session_aal(auth.uid(),v_sid::uuid)
+ OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=auth.uid())
+ OR EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=v_sid::uuid)
+ THEN RETURN NULL; END IF;
+ RETURN (
+  SELECT jsonb_build_object('id',p.id,'organization_id',p.organization_id,'name',p.name,
+   'role',p.role,'login_id',p.login_id,'phone',p.phone,'created_at',p.created_at,'must_change_password',true)
+  FROM public.profiles p JOIN public.organization_memberships m
+   ON m.user_id=p.id AND m.organization_id=p.organization_id
+  WHERE p.id=auth.uid() AND p.account_status='active' AND p.must_change_password
+ );
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_initial_password_status() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_initial_password_status() TO authenticated;
+
+-- Legacy direct unlock is not an acceptable proof that Auth updated a password.
+REVOKE EXECUTE ON FUNCTION public.mark_password_changed() FROM PUBLIC,anon,authenticated;
+-- Only the trusted credential-change handler may finalize after the Auth
+-- update succeeds and global session revocation is confirmed in the catalog.
+CREATE FUNCTION public.candidate_finish_initial_password(p_account uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_root public.profiles%ROWTYPE;
+BEGIN
+ SELECT * INTO v_root FROM public.profiles WHERE id=p_account FOR UPDATE;
+ IF NOT FOUND OR v_root.account_status<>'active' OR NOT v_root.must_change_password
+ OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
+ OR NOT EXISTS(SELECT 1 FROM public.organization_memberships m WHERE m.user_id=p_account AND m.organization_id=v_root.organization_id)
+ OR EXISTS(SELECT 1 FROM auth.sessions WHERE user_id=p_account)
+ THEN RETURN false; END IF;
+ PERFORM set_config('app.allow_privileged_profile_update','on',true);
+ UPDATE public.profiles SET must_change_password=false WHERE id=p_account;
+ PERFORM set_config('app.allow_privileged_profile_update','',true);
+ INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,result)
+ VALUES(v_root.organization_id,p_account,v_root.name,'account.password.initial_changed','profile',p_account,'ok');
+ RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_finish_initial_password(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_finish_initial_password(uuid) TO service_role;
+
 -- Service-only preflight before Auth issuance. Binding independently
 -- rechecks the same source and target after issuance; no TOCTOU authority.
 CREATE FUNCTION public.candidate_resolve_workspace(p_account uuid,p_source_session uuid,p_org uuid)

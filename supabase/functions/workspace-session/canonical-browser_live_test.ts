@@ -11,29 +11,29 @@ const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionIn
 const admin=createClient(url,serviceKey,options)
 const origin='http://127.0.0.1:18081'
 Deno.test('Chromium actual multi-tab repository and React candidate handoff',async()=>{
- const A=crypto.randomUUID(),B=crypto.randomUUID(),password='CI-'+crypto.randomUUID()+'!'
- const orgs=await admin.from('organizations').insert([{id:A,name:'Browser A'},{id:B,name:'Browser B'}])
+ const A=crypto.randomUUID(),B=crypto.randomUUID(),C=crypto.randomUUID(),D=crypto.randomUUID(),password='CI-'+crypto.randomUUID()+'!'
+ const orgs=await admin.from('organizations').insert([{id:A,name:'Browser A'},{id:B,name:'Browser B'},{id:C,name:'Browser C'},{id:D,name:'Browser D'}])
  check(!orgs.error,'browser org fixture')
- async function account(org:string){
+ async function account(org:string,pending=false){
   const email='browser-'+crypto.randomUUID()+'@example.invalid'
   const created=await admin.auth.admin.createUser({email,password,email_confirm:true})
   check(!created.error&&created.data.user,'browser create account')
   const id=created.data.user.id
-  const p=await admin.from('profiles').insert({id,organization_id:org,name:'Browser CI',role:'boss',access_template:'owner',account_status:'active',must_change_password:false})
+  const p=await admin.from('profiles').insert({id,organization_id:org,name:'Browser CI',role:'boss',access_template:'owner',account_status:'active',must_change_password:pending})
   check(!p.error,'browser profile fixture')
   const c=createClient(url,anon,options)
   const s=await c.auth.signInWithPassword({email,password})
   check(!s.error&&s.data.session,'browser account login')
   return {email,id,c,session:s.data.session}
  }
- const a=await account(A),b=await account(B)
+ const a=await account(A),b=await account(B),pending=await account(C,true),pendingMfa=await account(D,true)
  const invite=await b.c.rpc('workspace_create_invite',{p_role:'member'})
  check(!invite.error&&invite.data?.code,'browser invite')
  const jwt=a.session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')
  const sid=JSON.parse(atob(jwt.padEnd(Math.ceil(jwt.length/4)*4,'='))).session_id
  const joined=await admin.rpc('candidate_provision_workspace',{p_account:a.id,p_session:sid,p_invite:invite.data.code,p_name:null})
  check(!joined.error&&joined.data?.profile_id,'browser candidate join')
- const sites=await admin.from('sites').insert([{id:crypto.randomUUID(),organization_id:A,name:'Browser A site'},{id:crypto.randomUUID(),organization_id:B,name:'Browser B site'}])
+ const sites=await admin.from('sites').insert([{id:crypto.randomUUID(),organization_id:A,name:'Browser A site'},{id:crypto.randomUUID(),organization_id:B,name:'Browser B site'},{id:crypto.randomUUID(),organization_id:C,name:'Browser C site'}])
  check(!sites.error,'browser site fixture')
  const before=await admin.auth.admin.listUsers()
  check(!before.error,'browser account count before')
@@ -45,7 +45,7 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   if(req.method!=='GET')return new Response(null,{status:405})
   if(pathname==='/config')return Response.json({url,anon},{headers:{'Cache-Control':'no-store'}})
   // Only explicit test routes and built assets; no arbitrary file reads.
-  const page=pathname==='/'||pathname==='/login'||pathname==='/sites'||pathname==='/access'||pathname==='/manage-teams'
+  const page=pathname==='/'||pathname==='/login'||pathname==='/sites'||pathname==='/access'||pathname==='/manage-teams'||pathname==='/change-password'
   const name=page?(react?'app.html':'index.html'):pathname.slice(1)
   const types:Record<string,string>={html:'text/html',js:'text/javascript',css:'text/css',png:'image/png',webp:'image/webp',svg:'image/svg+xml'}
   if(!page && !/^assets\/[a-zA-Z0-9._-]+\.(js|css|png|webp|svg)$/.test(name)&&name!=='app-icon-v2-192.png')return new Response(null,{status:404})
@@ -55,10 +55,10 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   const chrome=Deno.env.get('CANONICAL_CHROME_PATH'),pathEnv=Deno.env.get('PATH'),home=Deno.env.get('HOME')
   check(chrome&&pathEnv&&home,'browser executable configuration')
   // Do not inherit even the isolated service-role key into the browser process.
-  async function runBrowser(mode:'fixture'|'react',proof:string,secret?:string) {
+  async function runBrowser(mode:'fixture'|'react',proof:string,secret?:string,newPassword?:string) {
    const child=new Deno.Command('node',{args:['supabase/tests/canonical-browser/run-cdp.mjs'],clearEnv:true,env:{GITHUB_ACTIONS:'true',CANONICAL_CHROME_PATH:chrome,PATH:pathEnv,HOME:home},stdin:'piped',stdout:'piped',stderr:'piped'}).spawn()
    const writer=child.stdin.getWriter()
-   await writer.write(new TextEncoder().encode(JSON.stringify({mode,secret,email:a.email,password,account:a.id,A,B,profile:joined.data.profile_id})))
+   await writer.write(new TextEncoder().encode(JSON.stringify({mode,secret,newPassword,email:newPassword?pending.email:a.email,password,account:newPassword?pending.id:a.id,A,B,profile:joined.data.profile_id})))
    await writer.close()
    const output=await child.output()
    // Only fixed diagnostic messages; never print browser JS or Auth payloads.
@@ -75,6 +75,59 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   const verified=await a.c.auth.mfa.challengeAndVerify({factorId:enrollment.data.id,code:await totp(secret)})
   check(!verified.error&&verified.data?.access_token,'browser synthetic factor verification')
   await runBrowser('react','Chromium React MFA: password-only and incorrect OTP denied, AAL2 login and scoped switch passed',secret)
+  const status=await pending.c.rpc('candidate_initial_password_status')
+  check(!status.error&&status.data?.id===pending.id&&status.data.must_change_password===true,'pending setup scope')
+  const deniedSites=await pending.c.from('sites').select('id')
+  check(!deniedSites.error&&deniedSites.data?.length===0,'pending business read exposed')
+  const bypass=await pending.c.rpc('mark_password_changed')
+  check(!!bypass.error,'legacy direct unlock available')
+  const finish=await pending.c.rpc('candidate_finish_initial_password',{p_account:pending.id})
+  check(!!finish.error,'client direct unlock available')
+  const premature=await admin.rpc('candidate_finish_initial_password',{p_account:pending.id})
+  check(!premature.error&&premature.data===false,'unlock allowed before session revocation')
+  const otherSetup=await b.c.rpc('candidate_initial_password_status')
+  check(!otherSetup.error&&otherSetup.data===null,'non-pending user got setup scope')
+  const initialRequest=(token:string,body:unknown)=>fetch(origin+'/switch',{method:'POST',
+   headers:{Authorization:'Bearer '+token,'Origin':origin,'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const newMfaPassword='MFA-New-CI-'+crypto.randomUUID()+'!'
+  const mfaBody={action:'initial-password',currentPassword:password,newPassword:newMfaPassword}
+  const rejectedExtra=await initialRequest(pendingMfa.session.access_token,{...mfaBody,accountId:a.id})
+  check(rejectedExtra.status===400,'caller identity field accepted')
+  await rejectedExtra.arrayBuffer()
+  const same=await initialRequest(pendingMfa.session.access_token,{...mfaBody,newPassword:password})
+  check(same.status===400,'same default password accepted')
+  await same.arrayBuffer()
+  const mfaFactor=await pendingMfa.c.auth.mfa.enroll({factorType:'totp',friendlyName:'CI Pending TOTP'})
+  check(!mfaFactor.error&&mfaFactor.data?.totp?.secret,'pending MFA setup')
+  const mfaUpgrade=await pendingMfa.c.auth.mfa.challengeAndVerify({factorId:mfaFactor.data.id,code:await totp(mfaFactor.data.totp.secret)})
+  check(!mfaUpgrade.error&&mfaUpgrade.data?.access_token,'pending MFA upgrade')
+  const deniedAal1=await initialRequest(pendingMfa.session.access_token,mfaBody)
+  check(deniedAal1.status===403,'old AAL1 initial password accepted')
+  await deniedAal1.arrayBuffer()
+  const mfaChanged=await initialRequest(mfaUpgrade.data.access_token,mfaBody)
+  check(mfaChanged.ok&&(await mfaChanged.json()).changed===true,'AAL2 initial password change unconfirmed')
+  const mfaNew=await createClient(url,anon,options).auth.signInWithPassword({email:pendingMfa.email,password:newMfaPassword})
+  check(!mfaNew.error&&mfaNew.data.session,'MFA new password unavailable')
+  const mfaClient=createClient(url,anon,options)
+  await mfaClient.auth.setSession({access_token:mfaNew.data.session.access_token,refresh_token:mfaNew.data.session.refresh_token})
+  const mfaScope=await mfaClient.rpc('candidate_current_workspace')
+  check(!mfaScope.error&&mfaScope.data===null,'MFA lost after initial password change')
+  console.log('Initial password: MFA assurance, no caller identity and no downgrade passed')
+  const newPassword='New-CI-'+crypto.randomUUID()+'!'
+  await runBrowser('react','Chromium React initial password: pending route, wrong password denied, mandatory re-login passed',undefined,newPassword)
+  // A separately authenticated old tab must lose database authority even
+  // if it still retains a valid-looking JWT before its expiration.
+  const oldScope=await pending.c.rpc('candidate_current_workspace')
+  check(!oldScope.error&&oldScope.data===null,'old pending token gained business scope')
+  const oldSites=await pending.c.from('sites').select('id')
+  check(!oldSites.error&&oldSites.data?.length===0,'old pending token gained site access')
+  const oldLogin=await createClient(url,anon,options).auth.signInWithPassword({email:pending.email,password})
+  check(!!oldLogin.error&&!oldLogin.data.session,'default password still works')
+  const updated=await admin.from('profiles').select('must_change_password').eq('id',pending.id).single()
+  check(!updated.error&&updated.data.must_change_password===false,'initial password flag not finalized')
+  const audit=await admin.from('audit_logs').select('organization_id,actor_id,before_json,after_json,message').eq('target_id',pending.id).eq('action','account.password.initial_changed')
+  check(!audit.error&&audit.data?.length===1&&audit.data[0].actor_id===pending.id&&audit.data[0].organization_id===C&&
+   audit.data[0].before_json===null&&audit.data[0].after_json===null&&audit.data[0].message===null,'initial password audit scope or credential data')
   const after=await admin.auth.admin.listUsers()
   check(!after.error&&after.data.users.length===before.data.users.length,'browser created extra Auth account')
  }finally{await server.shutdown()}

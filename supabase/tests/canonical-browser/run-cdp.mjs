@@ -113,7 +113,35 @@ try{
   await type(tab,'input[name=password]',password)
   await click(tab,entry==='header'?'dialog[open] form button[type=submit]':'.refined-manage-teams form button[type=submit]','React reauthentication submit')
  }
- if(cfg.mode==='react'&&cfg.secret){
+ if(cfg.mode==='react'&&cfg.newPassword){
+  const b=await tab(true)
+  const login=async(password)=>{
+   await type(b,'#login-account',cfg.email)
+   await type(b,'#login-password',password)
+   await click(b,'.workspace-login-form button[type=submit]','initial password login submit')
+  }
+  await login(cfg.password)
+  await until(b,'location.pathname==="/change-password"&&!!document.querySelector("#current-password")','pending account not routed to change password')
+  await go(b,'/sites')
+  await until(b,'location.pathname==="/change-password"&&!!document.querySelector("#current-password")','pending direct site navigation not blocked')
+  const change=async(password)=>{
+   await type(b,'#current-password',password)
+   await type(b,'#new-password',cfg.newPassword)
+   await type(b,'#confirm-password',cfg.newPassword)
+   await click(b,'form button[type=submit]','initial password change submit')
+  }
+  await change(cfg.password+'wrong')
+  await until(b,'location.pathname==="/change-password"&&document.body.innerText.includes("目前密碼或首次改密驗證失敗")','wrong current password not denied')
+  check(await evaluate(b,'[...document.querySelectorAll("input[type=password]")].every(x=>x.value==="")'),'password fields retained after refusal')
+  await change(cfg.password)
+  await until(b,'location.pathname==="/login"&&!!document.querySelector("#login-account")','initial password did not require re-login')
+  await login(cfg.newPassword)
+  await identity(b,'Browser C','團隊老闆')
+  await go(b,'/sites')
+  await site(b,'Browser C site')
+  check(!unexpectedDialog,'unexpected password change dialog')
+  console.log('Chromium React initial password: pending route, wrong password denied, mandatory re-login passed')
+ }else if(cfg.mode==='react'&&cfg.secret){
   const b=await tab(true)
   await type(b,'#login-account',cfg.email)
   await type(b,'#login-password',cfg.password)

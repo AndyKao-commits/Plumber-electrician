@@ -18,10 +18,20 @@ describe('candidate application repository scope',()=>{
   expect(f.select).toHaveBeenCalledWith(profile,true)
  })
  it('does not read root when scope missing or unavailable',async()=>{
-  f.rpc.mockResolvedValueOnce({data:null,error:null})
+  f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:null,error:null})
   await expect(authRepos.getCurrentUser()).resolves.toBeNull()
   f.rpc.mockResolvedValueOnce({data:null,error:{message:'unavailable'}})
   await expect(authRepos.getCurrentUser()).rejects.toThrow()
+  expect(f.select).not.toHaveBeenCalled()
+ })
+ it('permits only a narrowly scoped pending-password bootstrap',async()=>{
+  const pending={id:account,organization_id:org,name:'Pending',role:'boss',created_at:'2026-01-01',must_change_password:true}
+  f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:pending,error:null})
+  await expect(authRepos.getCurrentUser()).resolves.toMatchObject({id:account,must_change_password:true,finance_authorized:false})
+  expect(f.rpc).toHaveBeenLastCalledWith('candidate_initial_password_status')
+  expect(f.select).not.toHaveBeenCalled()
+  f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:{...pending,id:profile},error:null})
+  await expect(authRepos.getCurrentUser()).rejects.toThrow('首次登入身分不符')
   expect(f.select).not.toHaveBeenCalled()
  })
  it('rejects foreign account, inconsistent organization and unknown password state',async()=>{
