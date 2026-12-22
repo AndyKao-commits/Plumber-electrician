@@ -194,11 +194,16 @@
 ### 2026-12-22：候選 Web 媒體服務實際 Auth/DB 驗收
 - 發現正式 upload adapter 用 Auth user.id 直接讀取 profiles，對候選 B 團隊的獨立 profile 不成立；不能以 root profile 或前端傳入的團隊 ID 作為替代。
 - 新增未接入正式 index.ts 的候選 upload adapter：先驗證真實 JWT，再用同一 token 讀候選 session scope；service-only reservation RPC 在資料庫重新核對 account/session/AAL/profile/org、R2 模式及用途，沿用既有工地權限、額度鎖、上傳雜湊及保守容量處理。已開始的上傳仍遵循既有不自動重試、不在不確定時釋放容量的規則；未宣稱能撤回已進行的物件操作。
-- CI 隔離空白 stack 使用既有 mode transition 切到 R2，整合真實 Auth/PostgREST、實際上傳/讀取/刪除 handler、真實 ledger 與可觀測的記憶體物件 transport；驗證 A/B 路徑及歸屬、拒絕異團隊工地與讀取/下載/刪除、B 刪除確認與容量釋放、service-only 預留、拒絕 scope/AAL 代換、B 2GB 滿額不影響 A。此輪需等待 CI 實際結果；不是 Cloudflare R2 連線驗收，未動正式環境或歷史 Migration。
+- CI 隔離空白 stack 使用既有 mode transition 切到 R2，整合真實 Auth/PostgREST、實際上傳/讀取/刪除 handler、真實 ledger 與可觀測的記憶體物件 transport；驗證 A/B 路徑及歸屬、拒絕異團隊工地與讀取/下載/刪除、B 刪除確認與容量釋放、service-only 預留、拒絕 scope/AAL 代換、B 2GB 滿額不影響 A。後續 commit 已確認該輪 CI 通過；不是 Cloudflare R2 連線驗收，未動正式環境或歷史 Migration。
 
 ### 2026-12-22：正式網站程式接入 loopback 候選
 - 上輪 commit `639124afdfe4979da5047fd31bb687d9b35b2213` 四套 CI（Build #746、Database #624、LINE #586、Phone #87）全數通過；真實 Auth/DB 媒體 handler 與隔離物件 transport 驗收完成，不等於 Cloudflare R2 真實連線。
 - 本輪只在 `VITE_CANONICAL_WORKSPACE_CI=true`、`ci-canonical`、精確 loopback API 與瀏覽器 origin 同時成立時接入候選。任何錯誤設定皆不退回正式 backend；一般正式與預覽環境仍使用原契約。
 - 上線程式的 auth repository 先以已驗證 Auth 帳號確認 DB session scope，再以獨立 team profile 取得角色與權限；拒絕帳號、團隊、profile、狀態不一致與未知改密狀態，不回退至 root。成員清單的既有 DB 函式在候選 fixture 中改用驗證的當前 profile，保留原本 account_for 根帳號關聯。
 - 候選 root 及切換使用 tab-local Supabase session；沿用原網站的 switchFormalWorkspace 與完整頁面 reload，不撤銷其他分頁可能仍用的舊 session。兩個現有切換入口新增僅候選可見的單次密碼確認欄。候選邀請建立／加入／改密仍封閉，未完成 MFA 登入畫面、原團隊停權後登入、LINE、通知及正式身分遷移／復原驗收。
-- Chromium 測試改為實際網站 auth、teams、sites repository，以及 switchFormalWorkspace；驗證根帳號 A 老闆、B 師傅正確 profile/角色與雙向成員資格、錯密碼不切換、reload、兩分頁、手機 viewport、資料隔離及 local logout。測試入口仍為 CI harness，非完整 React 頁面操作驗收；待本輪 CI 實際結果。
+- Chromium 測試改為實際網站 auth、teams、sites repository，以及 switchFormalWorkspace；驗證根帳號 A 老闆、B 師傅正確 profile/角色與雙向成員資格、錯密碼不切換、reload、兩分頁、手機 viewport、資料隔離及 local logout。測試入口仍為 CI harness，非完整 React 頁面操作驗收。Commit `6b5fa0febcc06e9ae3c511e1c89b2e35afda58ad` 四套 CI（Build #747、Database #625、LINE #587、Phone #88）通過；此項不再重做同等手動驗收。
+
+### 2026-12-22：實際 React 頁面候選驗收（待 CI）
+- 以同一隔離 loopback stack 另行建置網站原始 `src/main.tsx`，不使用 mock repository、假登入狀態或替代 React 頁面；保留既有直接 repository harness 作為自動回歸。
+- 新增 Chromium DOM 測試：兩分頁的登入表單、本機手機 viewport、A 老闆／B 師傅顯示、錯密碼確認時不換頁且清除密碼、首頁頂部及管理我的團隊兩個切換入口、工地清單不混入其他團隊、成員帳號管理頁權限拒絕、返回自己團隊、單分頁登出後另一分頁仍能讀取。測試使用僅限 CI 的合成帳號及真實 GoTrue/PostgREST；未新增 Auth 帳號的數量檢查延續。
+- 本機 Vite 實際 React bundle 建置及 CDP 腳本語法檢查通過；本機沒有可運行的 Chromium/隔離 Supabase stack，端到端結果以本輪 GitHub CI 為準，未宣稱通過或正式部署。MFA、改密、LINE 明確路由、實際 Cloudflare R2、舊身分遷移與回復及備份仍是發布門檻。

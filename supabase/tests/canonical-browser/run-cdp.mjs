@@ -18,7 +18,18 @@ try{
  await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true})})
  let seq=0
  const pending=new Map()
- ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){const fn=pending.get(m.id);pending.delete(m.id);fn(m)}})
+ const switchDialogs=new Map()
+ let unexpectedDialog=false
+ ws.addEventListener('message',e=>{
+  const m=JSON.parse(e.data)
+  if(m.id&&pending.has(m.id)){const fn=pending.get(m.id);pending.delete(m.id);fn(m)}
+  if(m.method==='Page.javascriptDialogOpening'){
+   const expected=cfg.mode==='react'&&m.params.type==='confirm'&&m.params.message==='切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？'
+   if(expected)switchDialogs.set(m.sessionId,(switchDialogs.get(m.sessionId)??0)+1)
+   else unexpectedDialog=true
+   void cdp('Page.handleJavaScriptDialog',{accept:expected},m.sessionId).catch(()=>{unexpectedDialog=true})
+  }
+ })
  function cdp(method,params={},sessionId){
   return new Promise((resolve,reject)=>{
    const id=++seq
@@ -36,16 +47,110 @@ try{
   for(let i=0;i<100;i++){try{if(await evaluate(tab,'Boolean(window.ciBrowser)'))return}catch{}await sleep(100)}
   throw Error('browser fixture not ready')
  }
+ async function until(tab,expression,label){
+  for(let i=0;i<160;i++){
+   try{if(await evaluate(tab,expression))return}catch{}
+   await sleep(125)
+  }
+  throw Error(label)
+ }
  async function tab(mobile=false){
   const {targetId}=await cdp('Target.createTarget',{url:'about:blank'})
   const {sessionId}=await cdp('Target.attachToTarget',{targetId,flatten:true})
   await cdp('Page.enable',{},sessionId)
   if(mobile)await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true},sessionId)
-  await cdp('Page.navigate',{url:'http://127.0.0.1:18081/'},sessionId)
-  await ready(sessionId)
+  await cdp('Network.enable',{},sessionId)
+  // All test Auth/API traffic is loopback HTTP. Block external HTTPS services.
+  await cdp('Network.setBlockedURLs',{urls:['https://*']},sessionId)
+  await cdp('Page.navigate',{url:'http://127.0.0.1:18081/'+(cfg.mode==='react'?'sites':'')},sessionId)
+  if(cfg.mode==='react')await until(sessionId,"location.pathname==='/login'&&!!document.querySelector('#login-account')",'React login route not ready')
+  else await ready(sessionId)
   if(mobile)check(await evaluate(sessionId,'innerWidth===390'),'mobile viewport mismatch')
   return sessionId
  }
+ // The React test only interacts with actual rendered DOM and browser routes.
+ // No fixture API, direct repository calls, injected profile, or mocked responses.
+ async function click(tab,selector,label){
+  await until(tab,'Boolean(document.querySelector('+JSON.stringify(selector)+')&&!document.querySelector('+JSON.stringify(selector)+').disabled)',label)
+  await evaluate(tab,'setTimeout(()=>document.querySelector('+JSON.stringify(selector)+').click(),0)')
+ }
+ async function type(tab,selector,value){
+  await cdp('Page.bringToFront',{},tab)
+  await until(tab,'Boolean(document.querySelector('+JSON.stringify(selector)+'))','React input missing')
+  await evaluate(tab,'document.querySelector('+JSON.stringify(selector)+').focus();document.querySelector('+JSON.stringify(selector)+').select()')
+  await cdp('Input.insertText',{text:value},tab)
+ }
+ async function go(tab,path){
+  await cdp('Page.navigate',{url:'http://127.0.0.1:18081'+path},tab)
+ }
+ async function identity(tab,name,role){
+  await until(tab,'document.querySelector(".workspace-team-name")?.textContent==='+JSON.stringify(name)+'&&document.querySelector(".workspace-identity")?.innerText.includes('+JSON.stringify(role)+')','React team/role not rendered')
+ }
+ async function site(tab,name){
+  await until(tab,'location.pathname==="/sites"&&Array.from(document.querySelectorAll(".workspace-site-card h2")).map(n=>n.textContent).join(",")==='+JSON.stringify(name),'React site cards not isolated')
+ }
+ async function reactLogin(tab){
+  await type(tab,'#login-account',cfg.email)
+  await type(tab,'#login-password',cfg.password)
+  await click(tab,'.workspace-login-form button[type=submit]','React login submit')
+  await identity(tab,'Browser A','團隊老闆')
+  await site(tab,'Browser A site')
+ }
+ async function reactSwitch(tab,entry,team,password){
+  const before=switchDialogs.get(tab)??0
+  const selector=entry==='header'?'dialog[open] button.refined-team-card':'.refined-manage-teams button.refined-team-card'
+  if(entry==='header')await click(tab,'.workspace-team-trigger','React team dialog unavailable')
+  else{
+   await click(tab,'.workspace-team-trigger','React team dialog unavailable')
+   await click(tab,'dialog[open] a[href="/manage-teams"]','React manage teams link unavailable')
+   await until(tab,'location.pathname==="/manage-teams"','React manage teams route unavailable')
+  }
+  await until(tab,'document.querySelector('+JSON.stringify(selector)+')?.innerText.includes('+JSON.stringify(team)+')','React target team missing')
+  await click(tab,selector,'React target team disabled')
+  await until(tab,'!!document.querySelector("input[name=password]")','React reauthentication form missing')
+  check((switchDialogs.get(tab)??0)===before+1&&!unexpectedDialog,'React switch confirmation missing')
+  await type(tab,'input[name=password]',password)
+  await click(tab,entry==='header'?'dialog[open] form button[type=submit]':'.refined-manage-teams form button[type=submit]','React reauthentication submit')
+ }
+ if(cfg.mode==='react'){
+  const a=await tab(),b=await tab(true)
+  await reactLogin(a)
+  await reactLogin(b)
+  // Incorrect credentials may not replace the tab or expose the other team's site.
+  const original=await evaluate(b,'performance.timeOrigin')
+  await reactSwitch(b,'header','Browser B',cfg.password+'wrong')
+  await until(b,'document.querySelector("dialog[open] [role=alert]")?.innerText.includes("團隊切換驗證失敗")','React incorrect password not rejected')
+  check(await evaluate(b,'performance.timeOrigin==='+original+'&&document.querySelector("input[name=password]").value===""'),'React failed switch replaced document or retained password')
+  await identity(b,'Browser A','團隊老闆')
+  await site(b,'Browser A site')
+  // Re-use the existing open reauth form, not a second switch action.
+  await type(b,'input[name=password]',cfg.password)
+  await click(b,'dialog[open] form button[type=submit]','React retry submit')
+  await identity(b,'Browser B','師傅')
+  check(await evaluate(b,'performance.timeOrigin!=='+original+'&&location.pathname==="/"'),'React switch did not replace document')
+  await go(b,'/sites')
+  await site(b,'Browser B site')
+  await identity(a,'Browser A','團隊老闆')
+  await site(a,'Browser A site')
+  await go(b,'/access')
+  await until(b,'location.pathname==="/access"&&Array.from(document.querySelectorAll("h1")).some(h=>h.textContent==="目前無法使用此功能")','React member opened boss access page')
+  await go(a,'/access')
+  await until(a,'location.pathname==="/access"&&Array.from(document.querySelectorAll("h1")).some(h=>h.textContent==="帳號與管理")','React boss access page unavailable')
+  // The second real UI switch entry point must allow returning to the owned team.
+  await reactSwitch(b,'manage','Browser A',cfg.password)
+  await identity(b,'Browser A','團隊老闆')
+  await go(b,'/sites')
+  await site(b,'Browser A site')
+  await click(b,'.workspace-team-trigger','React logout dialog unavailable')
+  await until(b,'Array.from(document.querySelectorAll("dialog[open] button")).some(n=>n.textContent.includes("登出"))','React logout missing')
+  await evaluate(b,'setTimeout(()=>Array.from(document.querySelectorAll("dialog[open] button")).find(n=>n.textContent.includes("登出")).click(),0)')
+  await until(b,'location.pathname==="/login"&&!!document.querySelector("#login-account")','React logout did not return to login')
+  await go(a,'/sites')
+  await identity(a,'Browser A','團隊老闆')
+  await site(a,'Browser A site')
+  check(!unexpectedDialog,'Unexpected browser dialog')
+  console.log('Chromium React: login, role-based pages, two team switch entry points, isolation and local logout passed')
+ }else{
  const call=(tab,method,args=[])=>evaluate(tab,'window.ciBrowser.'+method+'(...'+JSON.stringify(args)+')')
  const a=await tab(),b=await tab(true)
  const [aRoot,bRoot]=await Promise.all([call(a,'login',[cfg.email,cfg.password]),call(b,'login',[cfg.email,cfg.password])])
@@ -77,6 +182,7 @@ try{
  check(await call(b,'actualProfile')===null,'local application logout did not clear profile')
  check((await call(a,'refresh'))?.organizationId===cfg.A,'other tab lost session after logout')
  console.log('Chromium: independent tabs, mobile viewport, reload, RLS, refresh, local logout passed')
+ }
 }finally{
  ws?.close();proc.kill();await new Promise(r=>{if(proc.exitCode!==null||proc.signalCode!==null)r();else{proc.once('exit',r);setTimeout(r,2000)}})
  await rm(profile,{recursive:true,force:true}).catch(()=>{})

@@ -9,7 +9,7 @@ check(Deno.env.get('GITHUB_ACTIONS')==='true'&&url==='http://127.0.0.1:54321'&&a
 const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}
 const admin=createClient(url,serviceKey,options)
 const origin='http://127.0.0.1:18081'
-Deno.test('Chromium actual multi-tab and mobile viewport candidate handoff',async()=>{
+Deno.test('Chromium actual multi-tab repository and React candidate handoff',async()=>{
  const A=crypto.randomUUID(),B=crypto.randomUUID(),password='CI-'+crypto.randomUUID()+'!'
  const orgs=await admin.from('organizations').insert([{id:A,name:'Browser A'},{id:B,name:'Browser B'}])
  check(!orgs.error,'browser org fixture')
@@ -37,28 +37,37 @@ Deno.test('Chromium actual multi-tab and mobile viewport candidate handoff',asyn
  const before=await admin.auth.admin.listUsers()
  check(!before.error,'browser account count before')
  const handler=createCanonicalSwitchHandler({url,anonKey:anon,serviceKey,allowedOrigin:origin})
+ let react=false
  const server=Deno.serve({hostname:'127.0.0.1',port:18081,onListen:()=>{}},async(req)=>{
   const pathname=new URL(req.url).pathname
   if(pathname==='/switch')return handler(req)
   if(req.method!=='GET')return new Response(null,{status:405})
   if(pathname==='/config')return Response.json({url,anon},{headers:{'Cache-Control':'no-store'}})
-  const name=pathname==='/'?'index.html':pathname.slice(1)
-  if(name!=='index.html'&&!/^assets\/[a-zA-Z0-9._-]+\.js$/.test(name))return new Response(null,{status:404})
-  try{return new Response(await Deno.readFile(dist+'/'+name),{headers:{'Content-Type':name.endsWith('.js')?'text/javascript':'text/html','Cache-Control':'no-store'}})}catch{return new Response(null,{status:404})}
+  // Only explicit test routes and built assets; no arbitrary file reads.
+  const page=pathname==='/'||pathname==='/login'||pathname==='/sites'||pathname==='/access'||pathname==='/manage-teams'
+  const name=page?(react?'app.html':'index.html'):pathname.slice(1)
+  const types:Record<string,string>={html:'text/html',js:'text/javascript',css:'text/css',png:'image/png',webp:'image/webp',svg:'image/svg+xml'}
+  if(!page && !/^assets\/[a-zA-Z0-9._-]+\.(js|css|png|webp|svg)$/.test(name)&&name!=='app-icon-v2-192.png')return new Response(null,{status:404})
+  try{return new Response(await Deno.readFile(dist+'/'+name),{headers:{'Content-Type':types[name.split('.').pop()??'']??'application/octet-stream','Cache-Control':'no-store'}})}catch{return new Response(null,{status:404})}
  })
  try{
   const chrome=Deno.env.get('CANONICAL_CHROME_PATH'),pathEnv=Deno.env.get('PATH'),home=Deno.env.get('HOME')
   check(chrome&&pathEnv&&home,'browser executable configuration')
   // Do not inherit even the isolated service-role key into the browser process.
-  const child=new Deno.Command('node',{args:['supabase/tests/canonical-browser/run-cdp.mjs'],clearEnv:true,env:{GITHUB_ACTIONS:'true',CANONICAL_CHROME_PATH:chrome,PATH:pathEnv,HOME:home},stdin:'piped',stdout:'piped',stderr:'piped'}).spawn()
-  const writer=child.stdin.getWriter()
-  await writer.write(new TextEncoder().encode(JSON.stringify({email:a.email,password,account:a.id,A,B,profile:joined.data.profile_id})))
-  await writer.close()
-  const output=await child.output()
-  // Only fixed diagnostic messages; never print browser JS or Auth payloads.
-  if(!output.success)throw Error('Chromium fixture failed: '+new TextDecoder().decode(output.stderr).split('\n').find(s=>s.startsWith('Error:'))?.slice(0,150))
-  check(new TextDecoder().decode(output.stdout).includes('Chromium: independent tabs'),'Chromium proof missing')
-  console.log('Chromium independently verified browser handoff, reload, mobile viewport and logout')
+  async function runBrowser(mode:'fixture'|'react',proof:string) {
+   const child=new Deno.Command('node',{args:['supabase/tests/canonical-browser/run-cdp.mjs'],clearEnv:true,env:{GITHUB_ACTIONS:'true',CANONICAL_CHROME_PATH:chrome,PATH:pathEnv,HOME:home},stdin:'piped',stdout:'piped',stderr:'piped'}).spawn()
+   const writer=child.stdin.getWriter()
+   await writer.write(new TextEncoder().encode(JSON.stringify({mode,email:a.email,password,account:a.id,A,B,profile:joined.data.profile_id})))
+   await writer.close()
+   const output=await child.output()
+   // Only fixed diagnostic messages; never print browser JS or Auth payloads.
+   if(!output.success)throw Error('Chromium '+mode+' failed: '+new TextDecoder().decode(output.stderr).split('\n').find(s=>s.startsWith('Error:'))?.slice(0,150))
+   check(new TextDecoder().decode(output.stdout).includes(proof),'Chromium '+mode+' proof missing')
+   console.log(proof)
+  }
+  await runBrowser('fixture','Chromium: independent tabs')
+  react=true
+  await runBrowser('react','Chromium React: login, role-based pages, two team switch entry points, isolation and local logout passed')
   const after=await admin.auth.admin.listUsers()
   check(!after.error&&after.data.users.length===before.data.users.length,'browser created extra Auth account')
  }finally{await server.shutdown()}
