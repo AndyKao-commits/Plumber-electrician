@@ -280,3 +280,10 @@
 - 邀請沿用既有 API，但在 candidate SQL 內以目前 team profile 鎖定真正老闆，保留 24 小時及每團隊最多 10 組未使用邀請碼，只允許 admin/member。根帳號在另一團隊的角色不能取得目前團隊的邀請權。
 - 新增前端流程測試、真實 Auth CI 的 authenticated join、匿名／直接 service RPC／不合法 action／重用／名額／師傅拒絕，以及 SQL 的 secondary owner 建立／邀請歸屬、admin/member 拒絕、MFA 拒絕、邀請消耗後稽核及原 session 不自動換隊檢查。本機 workspaceSession 12 組測試及 TypeScript build check 通過；SQL／live Auth 以此 commit 的 CI 為準。
 - 無正式 Migration、正式設定或業務資料變動；後續處理成員停權及退出、資料匯出與其歷史資料保全；最終實體操作集中人工驗收。
+
+### 2026-12-23：本團隊成員停權與舊帳號入口隔離
+- 前一筆 `67cbea2b52fac7a80c6cfa26ee3cc729606eb044` 的 Build #771、Database #649、LINE #611、Phone #112 全數通過，候選邀請／建立／加入不再重做。
+- 成員狀態改走 authenticated `candidate_set_member_status`：從已驗證 session 找目前團隊實際老闆 profile，鎖定來源與同團隊非老闆成員，僅改 account_status，原子記錄正確 actor/organization 的稽核；拒絕直接 authenticated 狀態 UPDATE、自身、異隊、非老闆及無成員資格目標。既有 LINE context 失效 trigger 保留。原個人資料 RLS 與稽核改用候選 scope profile，避免第二團隊寫入時被 root identity 拒絕。
+- 候選 UI 隱藏舊全域刪帳入口，使用本團隊停權；候選 fixture 撤回舊 profile purge 的 execute。舊 admin-create/delete Edge 使用合約與 DB marker 雙重檢查，僅在 legacy 且 marker 確實不存在時允許啟動，不將網路或權限錯誤視為 legacy。候選開通全新 Auth 的安全接合仍未完成，暫時隱藏舊開通入口；既有帳號邀請不受影響。此為防護與明確發布缺口，不宣稱候選全部帳號功能已完成。
+- 新增 DB/live Auth 檢查 scoped suspension、foreign/self/worker/direct write/purge 拒絕、第二團隊 owner 稽核及原 Auth 保留；前端避免狀態操作附帶清空暱稱等欄位，無 legacy fallback。CI 結果待本 commit 驗證。停用期間已存在 session 無法操作；重新啟用可能恢復尚有效的 session（既有設計），如需永久撤銷或退出尚須另做。原始團隊停權但其他團隊仍有效時的 React 登入接合，以及新 Auth 安全開通、退出、匯出仍待處理。
+- 未改正式環境、歷史 Migration、未刪真實使用者資料；不提前發布。

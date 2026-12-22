@@ -6,6 +6,8 @@ import { assertAccountStatus, normalizeProfileFields, normalizeProfileName } fro
 import type { AppUser } from '@/domain/types'
 import { AppError, toUserMessage } from '@/lib/errors'
 import { sb } from './client'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
+import { runOnlineOperation } from '@/lib/onlineOperation'
 import { PROFILE_SELECT_CORE, PROFILE_SELECT, isPurgedDirectoryMember, mapUser } from './profileRows'
 
 export const membersRepos = {
@@ -17,6 +19,7 @@ export const membersRepos = {
     actor: AppUser,
     input: { name: string; account: string; roleGroupName?: string | null },
   ): Promise<{ user: AppUser; message: string }> {
+    if (isCanonicalWorkspaceCandidate()) throw new AppError('共用身分模式的新帳號開通入口尚未完成安全接合')
     if (!isBossLike(actor)) throw new AppError('僅管理員可建立新帳號')
     const { data, error } = await sb().functions.invoke('admin-create-member', {
       body: {
@@ -70,6 +73,19 @@ export const membersRepos = {
     const self = actor.id === tid
     if (!self && !isBossLike(actor)) {
       throw new AppError('僅本人或管理員可更新資料')
+    }
+    if (input.accountStatus != null && isCanonicalWorkspaceCandidate()) {
+      if (actor.role !== 'boss' || self) throw new AppError('僅團隊老闆可調整其他成員的狀態')
+      if (Object.keys(input).some(key => key !== 'accountStatus')) throw new AppError('請分開儲存個人資料與成員狀態')
+      return runOnlineOperation(async check => {
+        const { data, error } = await sb().rpc('candidate_set_member_status', {
+          p_target: tid, p_status: assertAccountStatus(input.accountStatus),
+        })
+        check()
+        if (error || !data || data.id !== tid || data.organization_id !== actor.organizationId ||
+          data.account_status !== input.accountStatus) throw new AppError('無法確認本團隊成員狀態，請重新讀取')
+        return mapUser(data)
+      })
     }
     const fields = normalizeProfileFields(input)
     const payload: Record<string, unknown> = {
@@ -166,6 +182,7 @@ export const membersRepos = {
     actor: AppUser,
     input: { targetUserId: string; confirmName: string },
   ): Promise<{ message: string; mode: string }> {
+    if (isCanonicalWorkspaceCandidate()) throw new AppError('請停用本團隊成員，無法刪除共用登入帳號')
     assertFeature(actor, 'account')
     const confirmName = input.confirmName.trim()
     if (!confirmName) throw new AppError('請填寫被刪除者姓名以確認')

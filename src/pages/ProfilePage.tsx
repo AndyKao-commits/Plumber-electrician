@@ -412,6 +412,7 @@ export function ProfilePage() {
               .filter(
                 (m) =>
                   m.id !== user.id &&
+                  (!isCanonicalWorkspaceCandidate() || m.role !== 'boss') &&
                   !(m.name ?? '').includes('（已刪除）'),
               )
               .map((m) => (
@@ -428,7 +429,7 @@ export function ProfilePage() {
                     className="btn btn-ghost"
                     disabled={statusMutation.isPending}
                     onClick={() =>
-                      void statusMutation.mutateAsync({
+                      statusMutation.mutate({
                         targetUserId: m.id,
                         accountStatus:
                           m.accountStatus === 'disabled' ? 'active' : 'disabled',
@@ -439,6 +440,7 @@ export function ProfilePage() {
                   </button>
                 </div>
               ))}
+            {statusMutation.error && <p role="alert">{toUserMessage(statusMutation.error)}</p>}
           </RefinedDisclosure>}
         </section>
       ) : null}

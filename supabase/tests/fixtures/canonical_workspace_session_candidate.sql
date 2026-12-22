@@ -267,6 +267,52 @@ BEGIN
 END $$;
 
 
+-- Team-local suspension preserves all business records and the one Auth
+-- identity. Only the actual owner of this scope can change a non-owner.
+CREATE FUNCTION public.candidate_set_member_status(p_target uuid,p_status text)
+RETURNS public.profiles LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_actor uuid:=workspace_private.candidate_current_profile();
+ v_owner public.profiles%ROWTYPE; v_target public.profiles%ROWTYPE; v_before text;
+BEGIN
+ IF p_status IS NULL OR p_status NOT IN ('active','disabled') OR p_target IS NULL OR p_target=v_actor
+ THEN RAISE EXCEPTION 'invalid member status action' USING ERRCODE='42501'; END IF;
+ SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND role::text IN ('boss','owner')
+   AND account_status='active' AND NOT must_change_password FOR UPDATE;
+ IF NOT FOUND OR workspace_private.candidate_current_profile() IS DISTINCT FROM v_owner.id
+ THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
+ SELECT * INTO v_target FROM public.profiles WHERE id=p_target AND organization_id=v_owner.organization_id
+   AND role::text NOT IN ('boss','owner') FOR UPDATE;
+ IF NOT FOUND OR NOT EXISTS(
+  SELECT 1 FROM public.organization_memberships m
+  LEFT JOIN workspace_private.account_actors a ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+  WHERE m.organization_id=v_owner.organization_id AND m.relationship='member'
+   AND coalesce(a.actor_id,m.user_id)=v_target.id)
+ THEN RAISE EXCEPTION 'invalid target membership' USING ERRCODE='42501'; END IF;
+ v_before:=v_target.account_status;
+ IF v_before IS DISTINCT FROM p_status THEN
+  UPDATE public.profiles SET account_status=p_status WHERE id=v_target.id RETURNING * INTO v_target;
+  INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,before_json,after_json,result)
+  VALUES(v_owner.organization_id,v_owner.id,v_owner.name,'permission.update','profile',v_target.id::text,
+   jsonb_build_object('account_status',v_before)::text,jsonb_build_object('account_status',p_status)::text,'ok');
+ END IF;
+ RETURN v_target;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_set_member_status(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_set_member_status(uuid,text) TO authenticated;
+
+-- No direct authenticated status writes, including those from the old UI.
+-- Other profile columns retain their original RLS and audit protections.
+CREATE FUNCTION workspace_private.candidate_guard_member_status()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF current_user='authenticated' AND NEW.account_status IS DISTINCT FROM OLD.account_status
+ THEN RAISE EXCEPTION 'use scoped member status operation' USING ERRCODE='42501'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_guard_member_status() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER candidate_guard_member_status BEFORE UPDATE OF account_status ON public.profiles
+ FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_guard_member_status();
+
 -- LINE identity belongs only to the canonical account. Team profile IDs
 -- are resolved from current membership, never from a postback or a copied
 -- line_user_id. One context per private chat; no draft is transferred.
@@ -618,7 +664,7 @@ BEGIN
  FOREACH signature IN ARRAY ARRAY[
   'public.current_user_org_id()','public.current_user_role()','public.current_user_is_boss_like()',
   'public.current_user_feature_enabled(text)','workspace_private.is_platform_operator()',
-  'workspace_private.list_my_workspaces()',
+  'workspace_private.list_my_workspaces()','public.guard_audit_profile_update()',
   'public.clock_in_with_address_atomic(double precision,double precision,text,text)',
   'public.clock_out_with_address_atomic(double precision,double precision,text,text)',
   'public.audit_authenticated_field_finance()','public.audit_authenticated_salary_write()','public.audit_own_todo_completion()',
@@ -661,7 +707,7 @@ BEGIN
  ('attendance_corrections','v11_correction_rejection_only'),
  ('line_flow_drafts','line_flow_drafts_select_own'),
  ('location_checkins','location_checkins_select_own_or_boss'),('location_checkins','location_checkins_insert_own'),
- ('audit_logs','v11_audit_actor_insert'),
+ ('audit_logs','v11_audit_actor_insert'),('profiles','profiles_update_own'),
  ('cash_receipt_reports','cash_receipt_reports_insert_own'),('cash_receipt_reports','cash_receipt_reports_read_own_or_manager'),
  ('employee_advances','employee_advances_insert_own'),('employee_advances','employee_advances_select_own_or_boss'),
  ('expense_reports','expense_reports_insert_own'),('expense_reports','expense_reports_read_own_or_manager'),
@@ -795,3 +841,8 @@ REVOKE EXECUTE ON FUNCTION public.workspace_prepare_actor(uuid,uuid,text),
 -- wrapper as well; an older Edge worker cannot reserve with root identity.
 REVOKE EXECUTE ON FUNCTION public.r2_reserve_media(uuid,uuid,uuid,uuid,text,bigint,text,text),
  r2_private.reserve_media(uuid,uuid,uuid,uuid,text,bigint,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Account destruction cannot be a team-level operation under one Auth.
+-- The legacy server must not reach profile purge or Auth deletion.
+REVOKE EXECUTE ON FUNCTION public.admin_purge_member_profile(uuid,text),
+ public.admin_purge_unlinked_profile(uuid,text) FROM PUBLIC,anon,authenticated,service_role;

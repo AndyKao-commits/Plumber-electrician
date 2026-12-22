@@ -24,6 +24,7 @@ import {
 } from '@/domain/roleGroups'
 import { useUser, userKeys } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { toUserMessage } from '@/lib/errors'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
@@ -40,6 +41,7 @@ function FeatureChecklist(props: {
 export function AccessPage() {
   const { user } = useUser()
   const formal = isFormalMode()
+  const candidate = isCanonicalWorkspaceCandidate()
   const queryClient = useQueryClient()
   const isBoss = isBossLike(user)
   const canManageAccounts = hasFeature(user, 'account')
@@ -308,7 +310,7 @@ export function AccessPage() {
   return (
     <div className="stack fade-up workspace-detail mock-workspace refined-access">
       <RefinedTitle title="帳號與管理" back="/profile" />
-      {isBoss ? <section className="panel stack">
+      {isBoss && !candidate ? <section className="panel stack">
         <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="person" /></span><span>開通新帳號</span></strong>
         <form className="stack refined-create-member" onSubmit={onCreateSubmit}>
           <div className="field">
@@ -354,6 +356,7 @@ export function AccessPage() {
         ) : null}
       </section> : null}
 
+      {candidate && isBoss && <p className="muted">共用身分的新帳號開通入口尚未完成安全接合；既有帳號可使用團隊邀請。</p>}
       <section className="panel stack refined-member-list">
         <SectionHeading icon="team">團隊成員（{directoryQuery.isSuccess && !directoryQuery.error ? members.length+1 : '—'} 人）</SectionHeading>
         {directoryQuery.isLoading && <p role="status">載入中…</p>}
@@ -362,7 +365,7 @@ export function AccessPage() {
         {[user,...members].map(m=><button key={m.id} type="button" className="refined-member-row" disabled={!accessReady||!isBoss||m.id===user.id||m.role==='boss'} onClick={()=>{setSelectedMemberId(m.id);setSelectedGroup('');setOverrideUserId(null);setAccessMessage('');setOverrideDraft(effectiveFeatures(m))}}><span className="refined-avatar">{Array.from(m.name || '師')[0]}</span><strong>{m.name}</strong><span className="badge steel">{roleLevelNameOf(m)}</span>{m.id!==user.id && <span className={`badge ${m.accountStatus==='disabled'?'cancel':'ok'}`}>{m.accountStatus==='disabled'?'停用':'啟用'}</span>}<WorkIcon name="chevron" /></button>)}
       </section>
 
-      <RefinedDisclosure icon="trash" title="刪除帳號" description="須再次確認姓名">
+      {candidate ? <section className="panel stack"><p className="muted">停用成員僅影響本團隊，不刪除共用登入帳號或歷史紀錄。</p><Link className="btn btn-ghost" to="/profile">管理成員帳號狀態</Link></section> : <RefinedDisclosure icon="trash" title="刪除帳號" description="須再次確認姓名">
         <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
           刪除前需再次確認，並正確填寫被刪除者姓名。不可刪除主要管理員帳號。
         </p>
@@ -444,7 +447,7 @@ export function AccessPage() {
             {deleteMessage}
           </p>
         ) : null}
-      </RefinedDisclosure>
+      </RefinedDisclosure>}
 
       {isBoss ? (
         <>

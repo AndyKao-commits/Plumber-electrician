@@ -62,6 +62,10 @@ DO $$ BEGIN
  OR has_function_privilege('anon','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
  OR NOT has_function_privilege('authenticated','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_set_member_status(uuid,text)','EXECUTE')
+ OR has_function_privilege('service_role','public.candidate_set_member_status(uuid,text)','EXECUTE')
+ OR NOT has_function_privilege('authenticated','public.candidate_set_member_status(uuid,text)','EXECUTE')
+ OR has_function_privilege('authenticated','public.admin_purge_member_profile(uuid,text)','EXECUTE')
  OR has_function_privilege('anon','public.candidate_liff_scope(uuid)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_liff_scope(uuid)','EXECUTE')
  OR NOT has_function_privilege('authenticated','public.candidate_liff_scope(uuid)','EXECUTE')
@@ -237,5 +241,28 @@ DO $$ BEGIN
  OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id=current_setting('ci.canonical_d_org')::uuid
   AND actor_id=current_setting('ci.b_d_profile')::uuid AND action='workspace.join')
  THEN RAISE EXCEPTION 'secondary owner invitation consumption or audit incorrect'; END IF;
+END $$;
+-- D owner is not its canonical root. Status changes must affect only D's
+-- member profile and preserve both the Auth account and B owner's history.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000003',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000007"}',true);
+DO $$ BEGIN
+ IF (public.candidate_set_member_status(current_setting('ci.b_d_profile')::uuid,'disabled')).account_status IS DISTINCT FROM 'disabled'
+ THEN RAISE EXCEPTION 'D owner cannot suspend secondary profile'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id=current_setting('ci.canonical_d_org')::uuid
+  AND actor_id=current_setting('ci.canonical_d_profile')::uuid AND action='permission.update' AND target_id=current_setting('ci.b_d_profile'))
+ THEN RAISE EXCEPTION 'D status audit wrong actor'; END IF;
+ PERFORM public.candidate_set_member_status(current_setting('ci.b_d_profile')::uuid,'active');
+ -- Own profile edits must also use D's scoped actor, not the A member root.
+ UPDATE public.profiles SET nickname='CI D nickname' WHERE id=current_setting('ci.canonical_d_profile')::uuid;
+ IF NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE actor_id=current_setting('ci.canonical_d_profile')::uuid
+  AND action='permission.update' AND target_id=current_setting('ci.canonical_d_profile'))
+ THEN RAISE EXCEPTION 'D profile audit wrong actor'; END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='bc720000-0000-4000-8000-000000000002' AND account_status='active')
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002') THEN RAISE EXCEPTION 'D changed B root identity'; END IF;
 END $$;
 ROLLBACK;

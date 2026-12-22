@@ -4,6 +4,7 @@
  * Default password = account. Sets must_change_password.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import { legacyMemberMutationAllowed } from '../_shared/workspace-runtime.ts'
 import { canProvisionMember } from './authorization.ts'
 
 const AUTH_LOGIN_EMAIL_DOMAIN = 'login.eg.local'
@@ -70,6 +71,10 @@ Deno.serve(async (req) => {
     global: { headers: { Authorization: authHeader } },
   })
   const admin = createClient(supabaseUrl, serviceKey)
+  if (!await legacyMemberMutationAllowed(Deno.env.get('WORKSPACE_IDENTITY_CONTRACT'),()=>admin.rpc('candidate_runtime_contract'))) {
+    return json({ error: '共用身分模式不使用舊帳號管理入口' }, 409)
+  }
+
 
   const {
     data: { user: actorAuth },
