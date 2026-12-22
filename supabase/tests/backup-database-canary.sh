@@ -47,6 +47,10 @@ cat > "$work/bin/pg_dump" <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${PGHOST:-}" == 127.0.0.1 && "${PGDATABASE:-}" == ci_backup_source ]]
+# pg_dump recognizes --version only as the first command-line argument.
+if [[ "$#" == 1 && "$1" == --version ]]; then
+  exec docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" pg_dump --version
+fi
 exec docker exec -i --user postgres -e PGOPTIONS='-c default_transaction_read_only=on' "$CI_POSTGRES_CONTAINER" pg_dump -U supabase_admin -d ci_backup_source "$@"
 WRAPPER
 chmod 700 "$work/bin/pg_dump"
