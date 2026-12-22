@@ -36,6 +36,35 @@ python3 scripts/backup-database.py verify \
 
 驗證讀至整個密文結束、檢查 hash 與認證標記，明文輸出至 /dev/null。這只代表密文完整且能解密，**不代表 PostgreSQL 還原成功**。
 
+## 已實作：R2 獨立加密附件快照（候選）
+
+使用同一組離線保管憑證、明確 PG 連線及受保護的備份目錄。另需 AWS CLI v2 和僅限目標 bucket 的 R2 **Object Read only** 運維憑證（受保護的 AWS profile，勿沿用網站的可寫金鑰）。不在 GitHub 或 CI 放正式憑證。目標為最終 R2 provider mode，任何 unresolved reservation／delete、verified-only legacy copy、尚存 site-photos Storage 物件均停止；不改 catalog 或 R2。維護窗口必須先完成外部寫入停止、在途作業排空及 DB 快照，兩次清冊一致不能代替停寫。若不能確認維護窗口，不執行。
+
+```sh
+AWS_PROFILE="$R2_BACKUP_PROFILE" python3 scripts/backup-r2.py create \
+  --directory "$BACKUP_DIRECTORY" \
+  --endpoint "$R2_ACCOUNT_ENDPOINT" --bucket "$R2_BUCKET" \
+  --recipient-cert "$BACKUP_PUBLIC_CERT" \
+  --recipient-sha256 "$VERIFIED_CERT_FINGERPRINT" \
+  --maintenance-window-confirmed --encrypted-scratch-confirmed
+```
+
+標準 R2 account endpoint 不含 bucket 路徑。每次完整 ListObjectsV2 分頁，逐一比對 ledger stored 及 legacy active 物件的 key 與大小，使用 ETag 條件 GET，依 ledger SHA-256 驗證每個下載檔案，最後再比對兩份 DB 清冊與實體 R2 清冊（包含 ETag 及 LastModified）。漏檔、額外物件、重複 key、分頁不完整、大小或雜湊不同均失敗；不移除未知物件。AWS CLI 每次只暫存一個明文物件至 **已加密的本機磁碟**，之後立即 unlink，不等同安全抹除，異常斷電可能殘留，務必使用加密且私有的磁碟。此工具不驗證磁碟是否真的加密，旗標由運維人員確認。整份 tar 串流 CMS AES-256-GCM；物件 key、catalog 及逐檔 SHA-256 只在加密內部 manifest，外部 manifest 只記錄總數、密文 hash 與證書指紋。無自動上傳、覆蓋、刪除、還原或排程。此流程會消耗 R2 List/GET 操作與本地磁碟容量，先核對費用與維護窗口。
+
+```sh
+python3 scripts/backup-r2.py verify \
+  --backup "$R2_SNAPSHOT_DIRECTORY" \
+  --recipient-cert "$BACKUP_PUBLIC_CERT" \
+  --recipient-sha256 "$VERIFIED_CERT_FINGERPRINT" \
+  --private-key "$OFFLINE_PRIVATE_KEY"
+```
+
+驗證不解壓到磁碟、不寫入 R2：檢查每個 tar member 的大小／SHA-256、內外 manifest 數量及完整 AEAD；必須等 OpenSSL 成功結束才信任結果。不能拿驗證當實際物件還原。外部 manifest 及密文 hash 需依 DB 快照相同方式獨立保存。R2 桶必須專屬此目標清冊；共用桶的非工程管家物件不得自動忽略。Supabase Storage（包含個人背景）只記錄未備份物件數量 **不包含在此加密 R2 archive**；需另建獨立備份、實際還原及 DB／附件共用快照識別。未執行正式 R2 下載或復原，不解除發布閘門。
+
+本機 5 組 synthetic catalog/AWS transport 測試配合真實 OpenSSL：加密解密、重算外部 hash 後仍拒絕篡改、分頁、目錄不一致、SHA/ETag 錯誤及未確認加密磁碟均 fail closed。Database CI 執行這些測試及在已遷移 PostgreSQL 17 上驗證唯讀清冊 SQL；不是 live R2 驗收。相同 DB 及 R2 維護窗口的一致快照、Storage 獨立備份、實際復原與保存位置仍待確認。
+
+官方參考：https://developers.cloudflare.com/r2/api/s3/api/ 、https://docs.aws.amazon.com/cli/latest/reference/s3api/list-objects-v2.html 。
+
 ## 實際復原流程與邊界
 
 1. 停止業務寫入、LINE 存取及各寫入工作，排空在途操作；保存當前狀態及最新資料，不就地覆蓋正在使用的資料庫。
@@ -48,7 +77,7 @@ python3 scripts/backup-database.py verify \
 
 - 三組本機 CLI/真實 OpenSSL 測試：加密與解密、修改密文且重算 manifest hash 仍拒絕、失敗 dump 不發布、非 TLS／不安全目錄拒絕。這裡的 pg_dump 是 synthetic byte stream，不是資料庫實測。
 - Database CI 加入真正的 PostgreSQL 17 custom dump + CMS encryption + 解密驗證 + distinct disposable DB 的 pg_restore canary。合成資料覆蓋七個 schema、FK、ACL/RLS、Auth/歷史/ledger 資料及錯誤憑證、tamper、truncate 等拒絕。此為備份工具的 DB roundtrip，不是全工程管家正式 schema、真實 GoTrue 或 managed restore 驗收。Database #637 的 CI 啟動參數修正後，#638 已實際生成並驗證加密 dump，還原遇到 template0 既有空 public schema 與 archive CREATE SCHEMA 衝突。僅在明確檢查新建空白 CI target 後 DROP SCHEMA public RESTRICT，再完整 pg_restore；不使用 --clean 或接觸正式環境。Database #639 已還原全部 canary 資料列；authenticated 讀取受限於 template public 初始 ACL 未重建。改在合成來源明確設定 schema USAGE（先撤 PUBLIC，僅授 authenticated，先驗來源 RLS），要求 archive 還原相同 grants，禁止在還原目標額外補權掩蓋備份缺陷。正式流程仍需檢查 managed schema 預設 ACL 及明確 grants 差異。最終結果以該 commit 的 CI 為準。
-- 下一步：以既有完整應用 schema 做恢復演練；完成真實附件獨立備份與一致性清冊、部署設定及 secrets 的受保護復原清單，確認實際保存位置／憑證可用性、保留週期與正式快照及復原證據。目前未建立正式備份或啟用付費功能，不可解除發布閘門。
+- 下一步：以既有完整應用 schema 做恢復演練；完成 Supabase Storage 獨立備份、R2／Storage 真實快照與一致性清冊、部署設定及 secrets 的受保護復原清單，確認實際保存位置／憑證可用性、保留週期與正式快照及復原證據。目前未建立正式備份或啟用付費功能，不可解除發布閘門。
 
 官方參考：
 - https://supabase.com/docs/guides/platform/backups

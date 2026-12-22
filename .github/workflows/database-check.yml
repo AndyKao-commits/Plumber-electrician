@@ -139,6 +139,7 @@ jobs:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           python3 scripts/test-backup-database.py
+          python3 scripts/test-backup-r2.py
           bash supabase/tests/backup-database-canary.sh
       - name: Verify PostgreSQL 17 application prerequisites
         run: bash supabase/tests/initialize-schema-baseline.sh --preflight
@@ -159,6 +160,10 @@ jobs:
         run: bash supabase/tests/verify-baseline-platform.sh
       - name: Replay only newer migrations after the verified baseline
         run: bash supabase/tests/replay-post-baseline.sh
+      - name: Verify R2 backup inventory query on migrated PostgreSQL 17 catalog
+        run: |
+          set -o pipefail
+          PGOPTIONS='-c default_transaction_read_only=on' psql -XAt -w -v ON_ERROR_STOP=1 -f scripts/backup-r2-inventory.sql | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["mode"] in ("legacy","frozen","migrating","r2"); assert all(type(d[k]) is int and d[k]>=0 for k in ("unresolved","legacy_storage","other_storage")); assert isinstance(d["objects"],list)'
       - name: Populated legacy identity cutover and pre-commit rollback
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/canonical_cutover_rehearsal.sql
       - name: Canonical identity and immutable team session candidate (rollback only)
