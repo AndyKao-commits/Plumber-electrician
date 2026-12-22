@@ -46,15 +46,23 @@ async function assertScope(token:string,org:string|null,role:string|null,site:st
 }
 
 Deno.test('real Auth session binding, business RLS, member revocation and independent refresh',async()=>{
- // A retry is solely the disposable PostgREST schema cache readiness check.
+ // The pre-existing organizations table can be visible before NOTIFY reloads
+ // the newly installed candidate RPC. Poll that exact contract, only for a
+ // missing/schema-cache error, in this disposable integration test. No runtime
+ // retry, alternate contract, or permission bypass.
  let ready=false
- for(let i=0;i<30;i++){
-  const r=await admin.from('organizations').select('id').limit(1)
-  if(!r.error){ready=true;break}
+ for(let i=0;i<60;i++){
+  const marker=await admin.rpc('candidate_runtime_contract')
+  if(!marker.error){
+   check(await canonicalRuntimeReady(()=>Promise.resolve(marker)),'candidate DB marker mismatch')
+   ready=true;break
+  }
+  check(['PGRST202','PGRST002'].includes(marker.error.code),'candidate DB marker error: '+marker.error.code)
   await new Promise(r=>setTimeout(r,500))
  }
- check(ready,'PostgREST candidate schema not visible')
- check(await canonicalRuntimeReady(()=>admin.rpc('candidate_runtime_contract')),'candidate DB marker unavailable')
+ check(ready,'PostgREST candidate contract not visible after schema reload')
+ const organizations=await admin.from('organizations').select('id').limit(1)
+ check(!organizations.error,'PostgREST organizations not visible')
  check(!await canonicalRuntimeReady(()=>client().rpc('candidate_runtime_contract')),'anonymous runtime marker exposed')
  const seeded=await admin.from('organizations').insert([{id:A,name:'CI A'},{id:B,name:'CI B'},{id:C,name:'CI C'}])
  check(!seeded.error,'organizations seed')
