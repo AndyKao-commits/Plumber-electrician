@@ -10,11 +10,23 @@ const profile=await mkdtemp(path.join(tmpdir(),'canonical-chrome-'))
 const proc=spawn(process.env.CANONICAL_CHROME_PATH,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'})
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 let ws
+let launchError
+proc.once('error',error=>{launchError=error.code??'spawn error'})
 function check(x,label){if(!x)throw Error(label)}
 try{
  let info
- for(let i=0;i<100;i++){try{info=(await readFile(path.join(profile,'DevToolsActivePort'),'utf8')).trim().split('\n');break}catch{await sleep(100)}}
- check(info?.length>=2,'Chromium debug port unavailable')
+ // Only allow a longer wait for the browser process to become ready.
+ // Do not retry or relax any application security assertion.
+ for(let i=0;i<300;i++){
+  if(launchError)throw Error('Chromium launch failed: '+launchError)
+  if(proc.exitCode!==null||proc.signalCode!==null)throw Error('Chromium exited before DevTools ready: '+(proc.exitCode??proc.signalCode))
+  try{
+   const candidate=(await readFile(path.join(profile,'DevToolsActivePort'),'utf8')).trim().split('\n')
+   if(candidate.length>=2&&/^\d{1,5}$/.test(candidate[0])&&candidate[1].startsWith('/devtools/browser/')){info=candidate;break}
+  }catch{}
+  await sleep(100)
+ }
+ check(info?.length>=2,'Chromium debug port unavailable after 30 seconds')
  ws=new WebSocket('ws://127.0.0.1:'+info[0]+info[1])
  await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true})})
  let seq=0
