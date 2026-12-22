@@ -17,6 +17,23 @@ CREATE TABLE workspace_private.candidate_session_scopes (
 ALTER TABLE workspace_private.candidate_session_scopes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON workspace_private.candidate_session_scopes FROM PUBLIC,anon,authenticated,service_role;
 
+-- Departed membership snapshots preserve the canonical-to-historical actor
+-- link without keeping an active membership slot occupied.
+CREATE TABLE workspace_private.candidate_departed_memberships (
+ membership_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ organization_id uuid NOT NULL,
+ profile_id uuid NOT NULL UNIQUE,
+ departed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE workspace_private.candidate_departed_memberships ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.candidate_departed_memberships FROM PUBLIC,anon,authenticated,service_role;
+CREATE OR REPLACE FUNCTION workspace_private.account_for(p_actor uuid)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT coalesce((SELECT a.account_id FROM workspace_private.account_actors a WHERE a.actor_id=p_actor),
+ (SELECT d.account_id FROM workspace_private.candidate_departed_memberships d WHERE d.profile_id=p_actor),p_actor)
+$$;
+
 -- Read current Auth assurance from the protected catalog, rather than
 -- trusting the caller's declared AAL or an older signed claim alone.
 -- An AAL1 session is ineligible as soon as a factor is verified. An AAL2
@@ -190,7 +207,7 @@ BEGIN
   JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id) AND p.organization_id=m.organization_id
   WHERE m.user_id=p_account AND (p_org IS NULL OR m.organization_id=p_org)
    AND p.account_status='active' AND NOT p.must_change_password
-  ORDER BY (p.id=v_current) DESC NULLS LAST, (p.id=p_account) DESC, p.id
+  ORDER BY (p.id=v_current) DESC NULLS LAST, (p.id=p_account) DESC, (m.relationship='owner') DESC, p.id
   LIMIT 1
  );
 END $$;
@@ -202,7 +219,7 @@ GRANT EXECUTE ON FUNCTION public.candidate_resolve_workspace(uuid,uuid,uuid) TO 
 -- a distinct session with the same assurance and verified membership.
 CREATE FUNCTION public.candidate_login_fallback_target()
 RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE v_sid text:=auth.jwt()->>'session_id'; v_home uuid; v_target uuid;
+DECLARE v_sid text:=auth.jwt()->>'session_id'; v_target jsonb;
 BEGIN
  IF auth.uid() IS NULL OR v_sid IS NULL OR v_sid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
  THEN RETURN NULL; END IF;
@@ -211,11 +228,10 @@ BEGIN
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=auth.uid())
  OR EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=v_sid::uuid)
  THEN RETURN NULL; END IF;
- SELECT organization_id INTO v_home FROM public.profiles
- WHERE id=auth.uid() AND account_status='disabled' AND NOT must_change_password;
- IF NOT FOUND THEN RETURN NULL; END IF;
- v_target:=(public.candidate_resolve_workspace(auth.uid(),v_sid::uuid,NULL)->>'organization_id')::uuid;
- IF v_target IS DISTINCT FROM v_home THEN RETURN v_target; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=auth.uid() AND account_status='disabled' AND NOT must_change_password)
+ THEN RETURN NULL; END IF;
+ v_target:=public.candidate_resolve_workspace(auth.uid(),v_sid::uuid,NULL);
+ IF (v_target->>'profile_id')::uuid IS DISTINCT FROM auth.uid() THEN RETURN (v_target->>'organization_id')::uuid; END IF;
  RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION public.candidate_login_fallback_target() FROM PUBLIC,anon,authenticated,service_role;
@@ -323,6 +339,95 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.candidate_set_member_status(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_set_member_status(uuid,text) TO authenticated;
+
+-- Voluntary departure is initiated from the account's surviving owned team.
+-- This avoids stranding the account or mutating the current session's scope.
+-- Bind the request to the exact membership instance, not just an org ID.
+CREATE FUNCTION public.candidate_leave_joined_workspace(p_membership uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_account uuid:=auth.uid(); v_source uuid; v_owned_org uuid;
+ v_member public.organization_memberships%ROWTYPE; v_profile public.profiles%ROWTYPE;
+BEGIN
+ IF p_membership IS NULL OR v_account IS NULL THEN RAISE EXCEPTION 'invalid departure' USING ERRCODE='42501'; END IF;
+ PERFORM 1 FROM public.profiles WHERE id=v_account FOR UPDATE;
+ v_source:=workspace_private.candidate_current_profile();
+ SELECT p.organization_id INTO v_owned_org FROM public.profiles p
+ JOIN public.organization_memberships m ON m.user_id=v_account AND m.organization_id=p.organization_id
+ WHERE p.id=v_source AND p.role::text IN ('boss','owner') AND p.account_status='active'
+ AND NOT p.must_change_password AND m.relationship='owner' FOR UPDATE OF p,m;
+ IF NOT FOUND THEN RAISE EXCEPTION 'switch to owned team first' USING ERRCODE='42501'; END IF;
+ SELECT * INTO v_member FROM public.organization_memberships WHERE id=p_membership AND user_id=v_account
+ AND relationship='member' AND organization_id<>v_owned_org FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'invalid departure membership' USING ERRCODE='42501'; END IF;
+ SELECT p.* INTO v_profile FROM public.profiles p
+ WHERE p.id=coalesce((SELECT a.actor_id FROM workspace_private.account_actors a
+ WHERE a.account_id=v_account AND a.organization_id=v_member.organization_id),v_account)
+ AND p.organization_id=v_member.organization_id AND p.role::text NOT IN ('boss','owner') FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'invalid departure profile' USING ERRCODE='42501'; END IF;
+ IF EXISTS(SELECT 1 FROM public.attendance WHERE user_id=v_profile.id AND organization_id=v_member.organization_id AND status='clocked_in')
+ OR EXISTS(SELECT 1 FROM public.line_flow_drafts WHERE profile_id=v_profile.id AND organization_id=v_member.organization_id
+ AND flow_status IN ('collecting','awaiting_confirmation','processing','paused'))
+ OR EXISTS(SELECT 1 FROM r2_private.media_objects WHERE actor_id=v_profile.id AND organization_id=v_member.organization_id
+ AND state IN ('reserved','writing','delete_pending'))
+ THEN RAISE EXCEPTION 'unfinished team work' USING ERRCODE='55000'; END IF;
+ INSERT INTO workspace_private.candidate_departed_memberships(membership_id,account_id,organization_id,profile_id)
+ VALUES(v_member.id,v_account,v_member.organization_id,v_profile.id);
+ UPDATE public.profiles SET account_status='disabled' WHERE id=v_profile.id;
+ -- Remove only the live mapping/slot. Retain every profile and business row.
+ DELETE FROM workspace_private.account_actors WHERE account_id=v_account AND organization_id=v_member.organization_id;
+ DELETE FROM public.organization_memberships WHERE id=v_member.id;
+ INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,before_json,after_json,result)
+ VALUES(v_member.organization_id,v_profile.id,v_profile.name,'workspace.leave','profile',v_profile.id::text,
+ jsonb_build_object('membership_id',v_member.id,'account_status',v_profile.account_status)::text,
+ jsonb_build_object('account_status','disabled','membership_removed',true)::text,'ok');
+ RETURN v_member.organization_id;
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_leave_joined_workspace(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_leave_joined_workspace(uuid) TO authenticated;
+
+-- Rejoining uses a fresh invitation and a fresh team profile; old bound
+-- sessions, permissions and history must never become active again.
+CREATE FUNCTION workspace_private.candidate_guard_departed_profile()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF NEW.account_status='active' AND EXISTS(SELECT 1 FROM workspace_private.candidate_departed_memberships d WHERE d.profile_id=NEW.id)
+ THEN RAISE EXCEPTION 'departed profile cannot be reactivated' USING ERRCODE='42501'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_guard_departed_profile() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER candidate_guard_departed_profile BEFORE UPDATE OF account_status ON public.profiles
+ FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_guard_departed_profile();
+
+-- Serialize new open shifts / R2 reservations against departure's profile
+-- lock. A pre-exit in-flight operation completes first or is refused after
+-- suspension. Stored media and historical attendance remain untouched.
+CREATE FUNCTION workspace_private.candidate_guard_open_attendance()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF NEW.status='clocked_in' THEN
+  PERFORM 1 FROM public.profiles p WHERE p.id=NEW.user_id AND p.organization_id=NEW.organization_id
+  AND p.account_status='active' FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'inactive attendance actor' USING ERRCODE='42501'; END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_guard_open_attendance() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER candidate_guard_open_attendance BEFORE INSERT ON public.attendance
+ FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_guard_open_attendance();
+
+CREATE FUNCTION workspace_private.candidate_guard_pending_media()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF NEW.state IN ('reserved','writing') THEN
+  PERFORM 1 FROM public.profiles p WHERE p.id=NEW.actor_id AND p.organization_id=NEW.organization_id
+  AND p.account_status='active' FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'inactive media actor' USING ERRCODE='42501'; END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_guard_pending_media() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER candidate_guard_pending_media BEFORE INSERT OR UPDATE OF state ON r2_private.media_objects
+ FOR EACH ROW EXECUTE FUNCTION workspace_private.candidate_guard_pending_media();
 
 -- Only the trusted account-creation service may register a newly created
 -- Auth account. Revalidate the exact owner scope after external Auth I/O.
@@ -776,7 +881,7 @@ BEGIN
  FOREACH signature IN ARRAY ARRAY[
   'public.current_user_org_id()','public.current_user_role()','public.current_user_is_boss_like()',
   'public.current_user_feature_enabled(text)','workspace_private.is_platform_operator()',
-  'workspace_private.list_my_workspaces()','public.guard_audit_profile_update()',
+  'public.guard_audit_profile_update()',
   'public.clock_in_with_address_atomic(double precision,double precision,text,text)',
   'public.clock_out_with_address_atomic(double precision,double precision,text,text)',
   'public.audit_authenticated_field_finance()','public.audit_authenticated_salary_write()','public.audit_own_todo_completion()',
@@ -804,6 +909,29 @@ BEGIN
   EXECUTE replace(definition,'auth.uid()','workspace_private.candidate_current_profile()');
  END LOOP;
 END $$;
+-- The exact membership ID is read-only and changes on a new invitation.
+CREATE OR REPLACE FUNCTION workspace_private.list_my_workspaces()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_actor uuid:=workspace_private.candidate_current_profile(); v_result jsonb;
+BEGIN
+ IF v_actor IS NULL OR public.current_user_org_id() IS NULL THEN
+  RAISE EXCEPTION '尚未登入或帳號未啟用' USING ERRCODE='42501';
+ END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object(
+ 'user_id',v_actor,'membership_id',m.id,'organization_id',m.organization_id,'relationship',m.relationship,
+ 'role',CASE WHEN m.relationship='owner' THEN 'owner' WHEN p.id IS NULL THEN m.role
+ WHEN p.role::text='admin' OR p.access_template IN ('owner','admin') THEN 'admin' ELSE 'member' END,
+ 'switchable',coalesce(p.account_status='active' AND NOT p.must_change_password,false),
+ 'organizations',jsonb_build_object('name',o.name))
+ ORDER BY (m.relationship='owner') DESC,m.created_at),'[]'::jsonb)
+ INTO v_result FROM public.organization_memberships m
+ JOIN public.organizations o ON o.id=m.organization_id
+ LEFT JOIN workspace_private.account_actors a ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+ LEFT JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id) AND p.organization_id=m.organization_id
+ WHERE m.user_id=auth.uid();
+ RETURN v_result;
+END $$;
+
 -- Explicitly reviewed business-profile policies. Preserve original role,
 -- permissive/restrictive status, operations and every other predicate.
 -- Do not replace auth.uid() in account identity/LINE/platform policies here.

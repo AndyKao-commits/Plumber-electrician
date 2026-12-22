@@ -305,3 +305,11 @@
 - 原團隊停權但另一團隊有效時，僅明確重新輸入密碼並完成所需 MFA 才可查詢候選 fallback target。DB RPC 驗證既有 Auth session/AAL、無綁定 scope、原 profile 停權且無待改密，並由受信任 membership resolver 找出另一有效團隊；只回傳組織 ID，不授權業務讀寫。原有 scope 停權、兩隊皆停權、錯誤 AAL 及未確認身分不得自動切換。
 - 沿用既有重新驗證及獨立 session handoff，核對新 token、同帳號、同 AAL、指定團隊及有效 profile，再完整重載登入頁。普通 refresh 不走此 fallback；沒有離線寫入或自動重試。新增 SQL 邊界、React 密碼/MFA 登入及隔離工地測試；本機 28 組 Vitest 與 TypeScript build check 通過，SQL 與 React CI 待確認。測試使用服務端 fixture 停權原 profile，不表示允許正式老闆被停權；不替代使用者最終實機驗收。
 - 尚未改正式 migration 或服務設定；後續仍需團隊退出／匯出、備份復原、條款和最終發布準備。
+
+
+### 2026-12-23：退出加入的團隊及歷史資料保全（候選）
+- 前一筆 `7c1bccc9468b13bb1da837a87e51738b8521a7e5` 四套 CI 通過（Build #776、Database #654、LINE #616、Phone #117）；原團隊停權後的 React/MFA 登入接合結案。
+- 從仍有效的自有團隊，使用者可自行退出另一加入團隊（含已停權的成員資格）。RPC 由目前 verified Auth/AAL、實際老闆 scope 和精確 membership UUID 查核，拒絕他人、老闆資格、過期 membership、未完成出勤/LINE 草稿/R2 操作。退出只停用舊 profile、封存使用者與歷史 actor 關聯、移除 live membership/actor mapping 並原子寫入該團隊稽核；保留 Auth、出勤、薪資、帳務、照片、R2 quota 及所有業務紀錄。新增 open attendance/reservation profile locks 降低退出競爭；已在途的其他業務操作仍需最終併發驗收，不宣稱所有寫入已排空。
+- 舊 profile 禁止再啟用，重新加入須新邀請並建立新 team profile，舊 session 不會因重新加入而恢復。原始成員 profile 退出後仍保留 canonical Auth，同一帳號的新登入可進剩餘自有團隊。清單回傳 read-only membership ID，避免舊畫面退出新一輪加入。
+- 本機 30 組 Vitest 與 TypeScript build check 通過；新增 SQL 退出/重邀/歷史保存、原始 profile 退出、過期 scope、R2 reserved 拒絕等測試與 rollback 物件檢查，完整 CI 待確認。尚未實體驗收或正式啟用。
+- **限制：** 暫不允許退出唯一的加入團隊，要求先保有自有團隊，避免沒有可驗證業務 scope 的孤立帳號；單團隊退出、新帳號後續生命週期、老闆解散團隊、資料匯出與完整並行／通知安全須另行完成。未改歷史 Migration、不刪正式資料。

@@ -1,5 +1,5 @@
 import { beforeEach,afterEach,describe,expect,it,vi } from 'vitest'
-import { switchFormalWorkspace,provisionWorkspace,createWorkspaceInvite } from './workspaceSession'
+import { switchFormalWorkspace,provisionWorkspace,createWorkspaceInvite,leaveJoinedWorkspace } from './workspaceSession'
 const f=vi.hoisted(()=>({invoke:vi.fn(),rpc:vi.fn(),candidate:false,verify:vi.fn(),profile:vi.fn(),sourceSignOut:vi.fn(),nextSignOut:vi.fn(),stop:vi.fn(),client:vi.fn(),pushStop:vi.fn(),online:true}))
 vi.mock('./supabase',()=>({supabase:{rpc:f.rpc,functions:{invoke:f.invoke},auth:{signOut:f.sourceSignOut}},createWorkspaceClient:f.client,WORKSPACE_SESSION_KEY:'active-key'}))
 vi.mock('./phoneNotifications',()=>({stopPhoneNotificationsOnLogout:f.pushStop}))
@@ -104,5 +104,29 @@ describe('canonical team provisioning',()=>{
   f.rpc.mockResolvedValue({data:{code:org,expires_at:'2026-12-23T00:00:00Z'},error:null})
   await expect(createWorkspaceInvite('admin')).resolves.toEqual({code:org,expiresAt:'2026-12-23T00:00:00Z'})
   expect(f.rpc).toHaveBeenCalledWith('workspace_create_invite',{p_role:'admin'})
+ })
+})
+
+describe('candidate team departure',()=>{
+ it('uses the exact membership instance, checks confirmation, and leaves current scope intact',async()=>{
+  f.candidate=true;f.rpc.mockResolvedValue({data:org,error:null})
+  await expect(leaveJoinedWorkspace(actor,org)).resolves.toBeUndefined()
+  expect(f.rpc).toHaveBeenCalledWith('candidate_leave_joined_workspace',{p_membership:actor})
+  expect(f.invoke).not.toHaveBeenCalled();expect(replace).not.toHaveBeenCalled()
+ })
+ it('never retries or accepts a mismatched departure response',async()=>{
+  f.candidate=true;f.rpc.mockResolvedValue({data:other,error:null})
+  await expect(leaveJoinedWorkspace(actor,org)).rejects.toThrow()
+  f.rpc.mockResolvedValue({data:null,error:{code:'55000'}})
+  await expect(leaveJoinedWorkspace(actor,org)).rejects.toThrow('未下班')
+  f.online=false
+  await expect(leaveJoinedWorkspace(actor,org)).rejects.toThrow()
+  expect(f.rpc).toHaveBeenCalledTimes(2)
+ })
+ it('refuses legacy and invalid membership requests without a write',async()=>{
+  await expect(leaveJoinedWorkspace(actor,org)).rejects.toThrow()
+  f.candidate=true
+  await expect(leaveJoinedWorkspace('invalid',org)).rejects.toThrow()
+  expect(f.rpc).not.toHaveBeenCalled()
  })
 })

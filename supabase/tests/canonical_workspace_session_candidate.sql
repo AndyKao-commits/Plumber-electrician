@@ -64,6 +64,10 @@ DO $$ BEGIN
  OR has_function_privilege('anon','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
  OR NOT has_function_privilege('authenticated','public.candidate_provision_my_workspace(uuid,text)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_leave_joined_workspace(uuid)','EXECUTE')
+ OR has_function_privilege('service_role','public.candidate_leave_joined_workspace(uuid)','EXECUTE')
+ OR NOT has_function_privilege('authenticated','public.candidate_leave_joined_workspace(uuid)','EXECUTE')
+ OR has_table_privilege('authenticated','workspace_private.candidate_departed_memberships','SELECT')
  OR has_function_privilege('anon','public.candidate_set_member_status(uuid,text)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_set_member_status(uuid,text)','EXECUTE')
  OR NOT has_function_privilege('authenticated','public.candidate_set_member_status(uuid,text)','EXECUTE')
@@ -300,4 +304,89 @@ DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='bc720000-0000-4000-8000-000000000002' AND account_status='active')
  OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002') THEN RAISE EXCEPTION 'D changed B root identity'; END IF;
 END $$;
+-- Departure tests: exact membership, owner-only source, historical actor,
+-- rejoin via fresh invitation, and a bound session cannot resurrect.
+SELECT set_config('ci.departure_b_d_id',id::text,true) FROM public.organization_memberships
+ WHERE user_id='bc720000-0000-4000-8000-000000000002' AND organization_id=current_setting('ci.canonical_d_org')::uuid;
+SELECT set_config('ci.departure_d_a_id',id::text,true) FROM public.organization_memberships
+ WHERE user_id='bc720000-0000-4000-8000-000000000003' AND relationship='member';
+SELECT set_config('ci.departure_b_owner_id',id::text,true) FROM public.organization_memberships
+ WHERE user_id='bc720000-0000-4000-8000-000000000002' AND relationship='owner';
+INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES
+ ('dc720000-0000-4000-8000-000000000008','bc720000-0000-4000-8000-000000000002',now(),now()),
+ ('dc720000-0000-4000-8000-000000000009','bc720000-0000-4000-8000-000000000003',now(),now());
+SET LOCAL ROLE service_role;
+SELECT public.candidate_bind_workspace_session('bc720000-0000-4000-8000-000000000002','dc720000-0000-4000-8000-000000000003','dc720000-0000-4000-8000-000000000008',current_setting('ci.canonical_d_org')::uuid);
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000008"}',true);
+DO $$ BEGIN
+ BEGIN PERFORM public.candidate_leave_joined_workspace(current_setting('ci.departure_b_d_id')::uuid); RAISE EXCEPTION 'member scope departure accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('ci.departure_shift',(public.clock_in_with_address_atomic(25.04,121.52,'CI D','CI departure address')).id::text,true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(public.list_my_workspaces()) AS item(value) WHERE item.value->>'membership_id'=current_setting('ci.departure_b_d_id'))
+ THEN RAISE EXCEPTION 'departure instance missing from own list'; END IF;
+ BEGIN PERFORM public.candidate_leave_joined_workspace(current_setting('ci.departure_d_a_id')::uuid); RAISE EXCEPTION 'foreign departure accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_leave_joined_workspace(current_setting('ci.departure_b_owner_id')::uuid); RAISE EXCEPTION 'owner departure accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_leave_joined_workspace(current_setting('ci.departure_b_d_id')::uuid); RAISE EXCEPTION 'open shift departure accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+END $$;
+RESET ROLE;
+UPDATE public.attendance SET status='clocked_out',clock_out_at=now() WHERE id=current_setting('ci.departure_shift')::uuid;
+INSERT INTO r2_private.media_objects(id,organization_id,actor_id,purpose,object_key,content_type,byte_size,sha256,state)
+ SELECT 'f6720000-0000-4000-8000-000000000001',current_setting('ci.canonical_d_org')::uuid,current_setting('ci.b_d_profile')::uuid,
+ 'receipt',current_setting('ci.canonical_d_org')||'/'||current_setting('ci.b_d_profile')||'/r2/f6720000-0000-4000-8000-000000000001',
+ 'image/jpeg',100,repeat('a',64),'reserved';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ BEGIN PERFORM public.candidate_leave_joined_workspace(current_setting('ci.departure_b_d_id')::uuid); RAISE EXCEPTION 'pending media departure accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+END $$;
+RESET ROLE;
+UPDATE r2_private.media_objects SET state='stored' WHERE id='f6720000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ IF public.candidate_leave_joined_workspace(current_setting('ci.departure_b_d_id')::uuid) IS DISTINCT FROM current_setting('ci.canonical_d_org')::uuid
+ OR public.current_user_org_id() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000002'::uuid
+ THEN RAISE EXCEPTION 'departure changed current team'; END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.attendance WHERE id=current_setting('ci.departure_shift')::uuid AND user_id=current_setting('ci.b_d_profile')::uuid AND status='clocked_out')
+ OR NOT EXISTS(SELECT 1 FROM r2_private.media_objects WHERE id='f6720000-0000-4000-8000-000000000001' AND actor_id=current_setting('ci.b_d_profile')::uuid AND state='stored' AND byte_size=100)
+ OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=current_setting('ci.b_d_profile')::uuid AND account_status='disabled')
+ OR NOT EXISTS(SELECT 1 FROM workspace_private.candidate_departed_memberships WHERE membership_id=current_setting('ci.departure_b_d_id')::uuid AND profile_id=current_setting('ci.b_d_profile')::uuid)
+ OR EXISTS(SELECT 1 FROM public.organization_memberships WHERE id=current_setting('ci.departure_b_d_id')::uuid)
+ OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id=current_setting('ci.canonical_d_org')::uuid AND actor_id=current_setting('ci.b_d_profile')::uuid AND action='workspace.leave')
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002') THEN RAISE EXCEPTION 'departure history/slot/identity incorrect'; END IF;
+ BEGIN UPDATE public.profiles SET account_status='active' WHERE id=current_setting('ci.b_d_profile')::uuid; RAISE EXCEPTION 'departed actor reactivated'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000008"}',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'departed tab retains access'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000003',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000007"}',true);
+SELECT set_config('ci.departure_reinvite',public.workspace_create_invite('member')->>'code',true);
+-- D leaves original A membership while remaining D owner.
+SELECT public.candidate_leave_joined_workspace(current_setting('ci.departure_d_a_id')::uuid);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000003","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000009"}',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR public.candidate_login_fallback_target() IS DISTINCT FROM current_setting('ci.canonical_d_org')::uuid
+ THEN RAISE EXCEPTION 'departed root cannot recover remaining team'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+SELECT set_config('ci.departure_new_profile',public.candidate_provision_my_workspace(current_setting('ci.departure_reinvite')::uuid,NULL)->>'profile_id',true);
+DO $$ BEGIN
+ IF current_setting('ci.departure_new_profile')=current_setting('ci.b_d_profile') THEN RAISE EXCEPTION 'old actor reused'; END IF;
+ BEGIN PERFORM public.candidate_leave_joined_workspace(current_setting('ci.departure_b_d_id')::uuid); RAISE EXCEPTION 'stale membership departure accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000008"}',true);
+DO $$ BEGIN
+ IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'old tab revived after rejoin'; END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;

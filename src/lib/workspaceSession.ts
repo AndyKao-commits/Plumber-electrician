@@ -50,6 +50,18 @@ export async function provisionWorkspace(action:'create'|'join',value:string):Pr
   })
 }
 
+/** Leave only the exact joined membership while retaining the owned team. */
+export async function leaveJoinedWorkspace(membershipId:string,organizationId:string):Promise<void> {
+  if(!supabase||isPreviewReadOnly()||!isCanonicalWorkspaceCandidate()||!uuid.test(membershipId)||!uuid.test(organizationId))
+    throw new Error('無法確認退出團隊資訊')
+  await runOnlineOperation(async check=>{
+    const {data,error}=await supabase!.rpc('candidate_leave_joined_workspace',{p_membership:membershipId})
+    check()
+    if(error?.code==='55000')throw new Error('該團隊仍有未下班、未完成 LINE 操作或照片處理，請先完成或請團隊老闆協助。')
+    if(error||data!==organizationId)throw new Error('無法確認退出結果，請重新讀取團隊清單。')
+  })
+}
+
 /** Execute switch using a fresh tab-local session and full document reload.
  * No query cache, previous actor token or pending UI mutation is re-scoped.
  */

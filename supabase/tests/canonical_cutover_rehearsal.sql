@@ -125,6 +125,8 @@ SELECT pg_temp.assert_legacy_cutover_rows_unchanged();
 DO $$ BEGIN
  IF to_regprocedure('public.candidate_runtime_contract()') IS NOT NULL
  OR to_regclass('workspace_private.candidate_session_scopes') IS NOT NULL
+ OR to_regclass('workspace_private.candidate_departed_memberships') IS NOT NULL
+ OR to_regprocedure('public.candidate_leave_joined_workspace(uuid)') IS NOT NULL
  OR NOT has_function_privilege('service_role','public.workspace_provision_actor(uuid,uuid,text,uuid,text)','EXECUTE')
  OR NOT has_function_privilege('service_role','public.workspace_switch_target(uuid,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'legacy schema/authority did not recover'; END IF;
