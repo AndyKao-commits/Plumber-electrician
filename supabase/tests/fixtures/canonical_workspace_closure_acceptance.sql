@@ -76,6 +76,7 @@ DO $closure_acceptance$ BEGIN
  BEGIN PERFORM public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
   RAISE EXCEPTION 'closure without exports accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
 END $closure_acceptance$;
+RESET ROLE;
 
 -- Permanent deletion remains unavailable. A service worker can only obtain a
 -- bounded plan after the waiting period and an independently recorded restore drill.
