@@ -1382,6 +1382,12 @@ BEGIN
  INSERT INTO workspace_private.workspace_closure_tx_context(transaction_id,request_id,organization_id)
  VALUES(txid_current(),p_request,v_request.organization_id);
 
+ -- Break the nullable, same-tenant profiles.role_group_id ->
+ -- org_role_groups.created_by FK cycle. This remains inside the atomic closure
+ -- transaction and rolls back with every later assertion.
+ UPDATE public.profiles SET role_group_id=NULL
+ WHERE organization_id=v_request.organization_id AND role_group_id IS NOT NULL;
+
  -- Delete only rows carrying the exact tenant column. FK failures are retried
  -- after their child tables; unresolved or unscoped references roll back all work.
  FOR v_round IN 1..100 LOOP
