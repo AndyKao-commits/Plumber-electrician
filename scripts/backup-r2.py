@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Operator-only R2 backup; no cloud writes or automatic restore."""
+"""Operator-only encrypted R2 backup and guarded recovery-bucket restore."""
 import argparse
 import datetime as dt
 import hashlib
@@ -207,6 +207,7 @@ def read_tar(stream, meta):
     # Read through EOF before trusting OpenSSL's final authentication status.
     while stream.read(1024 * 1024):
         pass
+    return inner
 
 
 def verify(args):
@@ -234,12 +235,70 @@ def verify(args):
     print("R2 archive authenticated and all member hashes verified; Storage and restoration remain separate.")
 
 
+
+def restore(args):
+    require(args.recovery_target_empty_confirmed, "Confirm an empty disposable recovery target.")
+    require(args.encrypted_scratch_confirmed, "Confirm encrypted recovery scratch storage.")
+    folder, scratch_root = common.private_dir(args.backup), common.private_dir(args.scratch_directory)
+    archive, meta_path = folder / ARCHIVE, folder / "manifest.json"
+    for p in (archive, meta_path):
+        require(p.is_file() and not p.is_symlink() and p.stat().st_uid == os.getuid()
+                and not p.stat().st_mode & 0o077, "Missing or non-private backup component.")
+    meta = json.loads(meta_path.read_text())
+    require(meta.get("format") == FORMAT
+            and meta.get("recipient_certificate_sha256") == args.recipient_sha256.lower()
+            and meta.get("encrypted_bytes") == archive.stat().st_size
+            and meta.get("encrypted_sha256") == common.sha256(archive),
+            "R2 encrypted archive integrity mismatch.")
+    common.validated_certificate(args.recipient_cert, args.recipient_sha256)
+    key = args.private_key.resolve(strict=True)
+    require(key.is_file() and key.stat().st_uid == os.getuid() and not key.stat().st_mode & 0o077
+            and common.REPO not in key.parents, "Invalid private recovery key.")
+    require(list_bucket(args) == {}, "Recovery bucket is not empty.")
+    stage = Path(tempfile.mkdtemp(prefix=".incomplete-r2-restore-", dir=scratch_root))
+    try:
+        plain = stage / "verified.tar"
+        with plain.open("xb") as out:
+            result = subprocess.run(["openssl", "cms", "-decrypt", "-binary", "-inform", "DER",
+                                     "-in", str(archive), "-recip", str(args.recipient_cert),
+                                     "-inkey", str(key)], stdout=out, stderr=subprocess.DEVNULL)
+        require(result.returncode == 0 and plain.stat().st_size > 0, "R2 archive authentication failed.")
+        with plain.open("rb") as stream:
+            inner = read_tar(stream, meta)
+        require((args.endpoint, args.bucket) != (inner.get("endpoint"), inner.get("bucket")),
+                "Restore must target a distinct recovery bucket.")
+        catalog = inner["catalog"]
+        with tarfile.open(plain, mode="r:") as tar:
+            require(tar.next().name == "manifest.json", "Invalid recovery archive.")
+            for index, row in enumerate(catalog["objects"]):
+                entry, object_path = tar.next(), stage / "object.tmp"
+                require(entry is not None and entry.isfile() and entry.name == member_name(index)
+                        and entry.size == row["byte_size"], "Missing recovery object.")
+                h = hashlib.sha256()
+                try:
+                    with tar.extractfile(entry) as src, object_path.open("xb") as dst:
+                        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                            h.update(chunk); dst.write(chunk)
+                    require(h.hexdigest() == row["sha256"], "Recovery object hash mismatch.")
+                    aws(args, "put-object", "--key", row["object_key"], "--body", str(object_path),
+                        "--content-type", row["content_type"], "--metadata", "sha256=" + row["sha256"])
+                    head = aws(args, "head-object", "--key", row["object_key"])
+                    require(head.get("ContentLength") == row["byte_size"]
+                            and head.get("Metadata", {}).get("sha256") == row["sha256"],
+                            "Recovery object verification failed.")
+                finally:
+                    object_path.unlink(missing_ok=True)
+        reconcile(catalog, list_bucket(args))
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    print("R2 recovery bucket populated and verified; source bucket was not modified.")
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    make, check = sub.add_parser("create"), sub.add_parser("verify")
-    for p in (make, check):
+    make, check, recover = sub.add_parser("create"), sub.add_parser("verify"), sub.add_parser("restore")
+    for p in (make, check, recover):
         p.add_argument("--recipient-cert", required=True, type=Path)
         p.add_argument("--recipient-sha256", required=True)
     make.add_argument("--directory", required=True)
@@ -249,9 +308,16 @@ def main():
     make.add_argument("--encrypted-scratch-confirmed", action="store_true")
     check.add_argument("--backup", required=True)
     check.add_argument("--private-key", required=True, type=Path)
+    recover.add_argument("--backup", required=True)
+    recover.add_argument("--private-key", required=True, type=Path)
+    recover.add_argument("--scratch-directory", required=True)
+    recover.add_argument("--endpoint", required=True)
+    recover.add_argument("--bucket", required=True)
+    recover.add_argument("--recovery-target-empty-confirmed", action="store_true")
+    recover.add_argument("--encrypted-scratch-confirmed", action="store_true")
     args = parser.parse_args()
     try:
-        (create if args.command == "create" else verify)(args)
+        {"create": create, "verify": verify, "restore": restore}[args.command](args)
     except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         # Never expose object keys, credentials, provider output or catalog records.
         parser.exit(1, f"R2 backup failed ({type(exc).__name__}). See operator checklist.\n")

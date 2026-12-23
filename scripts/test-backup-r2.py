@@ -122,5 +122,32 @@ class R2BackupTests(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
 
 
+    def test_restore_requires_empty_distinct_bucket_and_verifies_upload(self):
+        folder = self.create()
+        self.args.backup, self.args.scratch_directory = folder, self.out
+        self.args.bucket, self.args.recovery_target_empty_confirmed = "recovery-bucket", True
+        uploaded = {}
+        def api(args, action, *params):
+            if action == "put-object":
+                key = params[params.index("--key") + 1]
+                uploaded[key] = Path(params[params.index("--body") + 1]).read_bytes()
+                return {"ETag": '"restored"'}
+            if action == "head-object":
+                key = params[params.index("--key") + 1]
+                return {"ContentLength": len(uploaded[key]), "Metadata": {"sha256": DIGEST}}
+            self.fail(action)
+        restored = {KEY: (len(DATA), '"restored"', "2026-01-02T00:00:00Z")}
+        with patch.object(r2, "list_bucket", side_effect=[{}, restored]), \
+             patch.object(r2, "aws", side_effect=api), contextlib.redirect_stdout(io.StringIO()):
+            r2.restore(self.args)
+        self.assertEqual(uploaded, {KEY: DATA})
+        self.assertFalse(any(p.name.startswith(".incomplete-r2-restore-") for p in self.out.iterdir()))
+        self.args.bucket = "test-bucket"
+        with patch.object(r2, "list_bucket", return_value={}):
+            with self.assertRaises(ValueError): r2.restore(self.args)
+        self.args.bucket = "recovery-bucket"
+        with patch.object(r2, "list_bucket", return_value={"occupied": (1, "etag", "date")}):
+            with self.assertRaises(ValueError): r2.restore(self.args)
+
 if __name__ == "__main__":
     unittest.main()
