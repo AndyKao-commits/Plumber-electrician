@@ -146,6 +146,11 @@ export function LoginPage() {
             <p role="alert">系統連線設定異常，請聯絡管理者。</p>
           )}
         </section>
+        <nav className="row" aria-label="法律文件" style={{ justifyContent: 'center', fontSize: '0.82rem' }}>
+          <a href="/privacy.html">隱私政策草案</a>
+          <span aria-hidden="true">·</span>
+          <a href="/terms.html">服務條款草案</a>
+        </nav>
       </div>
     </div>
   )

@@ -30,6 +30,8 @@ export function MorePage() {
       </Link>)}
       <Link className="more-menu-item" to="/liff"><span className="mock-row-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">LINE 工作選單</span><WorkIcon name="chevron" /></Link>
       <Link className="more-menu-item" to="/manage-teams"><span className="mock-row-icon"><WorkIcon name="team" /></span><span className="workspace-menu-label">管理我的團隊</span><WorkIcon name="chevron" /></Link>
+      <a className="more-menu-item" href="/privacy.html"><span className="mock-row-icon"><WorkIcon name="shield" /></span><span className="workspace-menu-label">隱私政策草案</span><WorkIcon name="chevron" /></a>
+      <a className="more-menu-item" href="/terms.html"><span className="mock-row-icon"><WorkIcon name="shield" /></span><span className="workspace-menu-label">服務條款草案</span><WorkIcon name="chevron" /></a>
       {isBoss && <><Link className="more-menu-item" to="/nlp-training"><span className="mock-row-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">語意培訓中心</span><WorkIcon name="chevron" /></Link>
       <Link className="more-menu-item" to="/nlp-test"><span className="mock-row-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">語意測試</span><WorkIcon name="chevron" /></Link></>}
     </section>
