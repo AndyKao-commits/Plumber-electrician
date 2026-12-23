@@ -1208,6 +1208,8 @@ BEGIN
  SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND organization_id=v_request.organization_id AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password FOR UPDATE;
  IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=auth.uid() AND organization_id=v_request.organization_id AND relationship='owner')
  THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
+ IF v_request.objects_prepared_at IS NOT NULL
+ THEN RAISE EXCEPTION 'closure execution already started' USING ERRCODE='55000'; END IF;
  UPDATE workspace_private.workspace_closure_requests SET cancelled_at=clock_timestamp(),cancelled_by=v_actor WHERE id=v_request.id;
  INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,before_json,after_json,result)
  VALUES(v_request.organization_id,v_actor,v_owner.name,'workspace.closure.cancel','organization',v_request.id::text,jsonb_build_object('scheduled_for',v_request.scheduled_for)::text,jsonb_build_object('cancelled',true)::text,'ok');

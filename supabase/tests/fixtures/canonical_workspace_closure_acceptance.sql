@@ -131,6 +131,17 @@ BEGIN
  THEN RAISE EXCEPTION 'closure receipt preparation invalid'; END IF;
 END $closure_acceptance$;
 RESET ROLE;
+-- Preparing objects commits the transition to irreversible execution.
+SET LOCAL ROLE authenticated;
+DO $cancel_prepared$ BEGIN
+ BEGIN
+  PERFORM public.candidate_cancel_workspace_closure('ef720000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'prepared closure was cancelled';
+ EXCEPTION WHEN object_not_in_prerequisite_state THEN
+  IF SQLERRM<>'closure execution already started' THEN RAISE; END IF;
+ END;
+END $cancel_prepared$;
+RESET ROLE;
 INSERT INTO workspace_private.workspace_closure_object_receipts(request_id,kind,object_key,logical_path,byte_size,sha256)
 VALUES('ef720000-0000-4000-8000-000000000002','media','test/receipt-only','test/receipt-only',1,'fixture');
 SET LOCAL ROLE service_role;
