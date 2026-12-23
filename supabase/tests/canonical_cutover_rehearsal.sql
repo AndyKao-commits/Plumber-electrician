@@ -89,7 +89,6 @@ CREATE TEMP VIEW legacy_cutover_rows AS
  SELECT 'auth.users' AS relation,to_jsonb(u) AS row_data FROM auth.users u
  UNION ALL SELECT 'auth.sessions',to_jsonb(s) FROM auth.sessions s
  UNION ALL SELECT 'profiles',to_jsonb(p) FROM public.profiles p
- UNION ALL SELECT 'memberships',to_jsonb(m) FROM public.organization_memberships m
  UNION ALL SELECT 'sites',to_jsonb(s) FROM public.sites s
  UNION ALL SELECT 'attendance',to_jsonb(a) FROM public.attendance a
  UNION ALL SELECT 'salary',to_jsonb(s) FROM public.salary_entries s
@@ -108,6 +107,19 @@ END $$;
 SAVEPOINT before_candidate;
 \ir fixtures/canonical_workspace_session_candidate.sql
 SELECT pg_temp.assert_legacy_cutover_rows_unchanged();
+DO $ BEGIN
+ IF EXISTS(SELECT 1 FROM public.organization_memberships
+  WHERE id=(SELECT membership_id FROM workspace_private.candidate_departed_memberships
+   WHERE profile_id='bc730000-0000-4000-8000-000000000002'))
+ OR NOT EXISTS(SELECT 1 FROM workspace_private.candidate_departed_memberships
+  WHERE profile_id='bc730000-0000-4000-8000-000000000002'
+   AND account_id='bc730000-0000-4000-8000-000000000002'
+   AND organization_id='ac730000-0000-4000-8000-000000000001')
+ OR EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+  WHERE conrelid='public.organization_memberships'::regclass
+   AND conname='organization_memberships_user_id_fkey' AND NOT convalidated)
+ THEN RAISE EXCEPTION 'legacy membership reconciliation or Auth FK validation failed'; END IF;
+END $;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc730000-0000-4000-8000-000000000001',true);
 SELECT set_config('request.jwt.claims','{"sub":"bc730000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc730000-0000-4000-8000-000000000001","role":"authenticated"}',true);

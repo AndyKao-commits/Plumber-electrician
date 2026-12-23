@@ -13,6 +13,16 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
         WHERE m.user_id=p.id AND m.organization_id=p.organization_id)),
   'active_profiles_without_auth', (SELECT count(*) FROM public.profiles p
       WHERE p.account_status='active' AND NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=p.id)),
+  'non_disabled_memberships_without_auth', (SELECT count(*) FROM public.organization_memberships m
+      LEFT JOIN public.profiles p ON p.id=m.user_id
+      WHERE NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=m.user_id)
+       AND (p.id IS NULL OR p.account_status<>'disabled')),
+  'account_actor_accounts_without_auth', (SELECT count(*) FROM workspace_private.account_actors a
+      WHERE NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=a.account_id)),
+  'reconcilable_disabled_memberships_without_auth', (SELECT count(*) FROM public.organization_memberships m
+      JOIN public.profiles p ON p.id=m.user_id AND p.organization_id=m.organization_id
+      WHERE p.account_status='disabled'
+       AND NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=m.user_id)),
   'auth_without_profile', (SELECT count(*) FROM auth.users u
       WHERE NOT EXISTS(SELECT 1 FROM public.profiles p WHERE p.id=u.id)),
   'unlinked_profiles_with_line', (SELECT count(*) FROM public.profiles p
@@ -35,7 +45,8 @@ DECLARE blockers jsonb;
 BEGIN
  SELECT coalesce(jsonb_object_agg(key,value),'{}'::jsonb) INTO blockers
  FROM jsonb_each(pg_temp.canonical_cutover_inventory())
- WHERE key<>'preserved_disabled_profiles_without_auth' AND value<> '0'::jsonb;
+ WHERE key NOT IN ('preserved_disabled_profiles_without_auth','reconcilable_disabled_memberships_without_auth')
+  AND value<> '0'::jsonb;
  IF blockers<>'{}'::jsonb THEN
   -- Counts only; never log login identifiers, LINE IDs, tokens or business rows.
   RAISE EXCEPTION 'canonical cutover requires manual reconciliation: %', blockers USING ERRCODE='55000';

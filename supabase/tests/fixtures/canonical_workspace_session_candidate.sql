@@ -8,13 +8,40 @@
 \ir canonical_cutover_preflight.sql
 SELECT pg_temp.assert_canonical_cutover_ready();
 
+-- Disabled profiles without Auth remain immutable business-history actors, but
+-- cannot occupy a live account membership once account IDs are rooted in
+-- auth.users. Move only that explicitly inventoried legacy shape to a private
+-- departure record in the same rollbackable transaction.
+CREATE TABLE workspace_private.candidate_departed_memberships (
+ membership_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ organization_id uuid NOT NULL,
+ profile_id uuid NOT NULL UNIQUE,
+ departed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ last_membership boolean NOT NULL DEFAULT false
+);
+ALTER TABLE workspace_private.candidate_departed_memberships ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.candidate_departed_memberships FROM PUBLIC,anon,authenticated,service_role;
+INSERT INTO workspace_private.candidate_departed_memberships(
+ membership_id,account_id,organization_id,profile_id,last_membership)
+SELECT m.id,m.user_id,m.organization_id,p.id,true
+FROM public.organization_memberships m
+JOIN public.profiles p ON p.id=m.user_id AND p.organization_id=m.organization_id
+WHERE p.account_status='disabled'
+ AND NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=m.user_id);
+DELETE FROM public.organization_memberships m
+USING public.profiles p
+WHERE p.id=m.user_id AND p.organization_id=m.organization_id
+ AND p.account_status='disabled'
+ AND NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=m.user_id);
+
 -- Canonical account identifiers belong to auth.users, not to one team's
--- business profile. This lets an Auth identity survive its owned team's
--- dissolution while an independently scoped joined-team actor remains.
+-- business profile. Validation is immediate after legacy reconciliation; a
+-- half-migrated NOT VALID constraint is not an acceptable release state.
 ALTER TABLE public.organization_memberships
  DROP CONSTRAINT organization_memberships_user_id_fkey,
  ADD CONSTRAINT organization_memberships_user_id_fkey
-  FOREIGN KEY(user_id) REFERENCES auth.users(id) ON DELETE CASCADE NOT VALID;
+  FOREIGN KEY(user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 ALTER TABLE workspace_private.account_actors
  DROP CONSTRAINT account_actors_account_id_fkey,
  ADD CONSTRAINT account_actors_account_id_fkey
@@ -29,18 +56,7 @@ CREATE TABLE workspace_private.candidate_session_scopes (
 ALTER TABLE workspace_private.candidate_session_scopes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON workspace_private.candidate_session_scopes FROM PUBLIC,anon,authenticated,service_role;
 
--- Departed membership snapshots preserve the canonical-to-historical actor
--- link without keeping an active membership slot occupied.
-CREATE TABLE workspace_private.candidate_departed_memberships (
- membership_id uuid PRIMARY KEY,
- account_id uuid NOT NULL,
- organization_id uuid NOT NULL,
- profile_id uuid NOT NULL UNIQUE,
- departed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- last_membership boolean NOT NULL DEFAULT false
-);
-ALTER TABLE workspace_private.candidate_departed_memberships ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON workspace_private.candidate_departed_memberships FROM PUBLIC,anon,authenticated,service_role;
+-- Departed membership snapshots preserve the canonical-to-historical actor link.
 CREATE OR REPLACE FUNCTION workspace_private.account_for(p_actor uuid)
 RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT coalesce((SELECT a.account_id FROM workspace_private.account_actors a WHERE a.actor_id=p_actor),
