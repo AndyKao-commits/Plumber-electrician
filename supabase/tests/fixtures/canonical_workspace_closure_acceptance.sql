@@ -195,9 +195,24 @@ DO $closure_acceptance$ BEGIN
  OR EXISTS(SELECT 1 FROM public.organization_memberships WHERE organization_id='ac720000-0000-4000-8000-000000000002')
  OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002')
  OR NOT EXISTS(SELECT 1 FROM public.organizations WHERE id=current_setting('ci.canonical_d_org')::uuid)
+ OR NOT EXISTS(SELECT 1 FROM public.organization_memberships
+  WHERE user_id='bc720000-0000-4000-8000-000000000002' AND organization_id=current_setting('ci.canonical_d_org')::uuid)
+ OR NOT EXISTS(SELECT 1 FROM workspace_private.account_actors
+  WHERE account_id='bc720000-0000-4000-8000-000000000002' AND organization_id=current_setting('ci.canonical_d_org')::uuid)
  OR NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
   WHERE id='ef720000-0000-4000-8000-000000000002' AND completed_at IS NOT NULL)
  OR NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_final_audit
   WHERE request_id='ef720000-0000-4000-8000-000000000002' AND owner_account_id='bc720000-0000-4000-8000-000000000002')
  THEN RAISE EXCEPTION 'closure finalization isolation invalid'; END IF;
+END $closure_acceptance$;
+DO $closure_acceptance$ DECLARE v_session uuid;v_actor uuid;
+BEGIN
+ SELECT s.id INTO v_session FROM auth.sessions s
+ WHERE s.user_id='bc720000-0000-4000-8000-000000000002'
+  AND (s.not_after IS NULL OR s.not_after>now())
+ ORDER BY s.created_at DESC LIMIT 1;
+ v_actor:=workspace_private.candidate_profile_for('bc720000-0000-4000-8000-000000000002',v_session);
+ IF v_actor IS NULL OR NOT EXISTS(SELECT 1 FROM public.profiles
+  WHERE id=v_actor AND organization_id=current_setting('ci.canonical_d_org')::uuid)
+ THEN RAISE EXCEPTION 'surviving Auth identity cannot resolve joined workspace'; END IF;
 END $closure_acceptance$;

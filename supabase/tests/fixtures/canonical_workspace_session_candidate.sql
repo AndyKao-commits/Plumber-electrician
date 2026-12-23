@@ -8,6 +8,18 @@
 \ir canonical_cutover_preflight.sql
 SELECT pg_temp.assert_canonical_cutover_ready();
 
+-- Canonical account identifiers belong to auth.users, not to one team's
+-- business profile. This lets an Auth identity survive its owned team's
+-- dissolution while an independently scoped joined-team actor remains.
+ALTER TABLE public.organization_memberships
+ DROP CONSTRAINT organization_memberships_user_id_fkey,
+ ADD CONSTRAINT organization_memberships_user_id_fkey
+  FOREIGN KEY(user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE workspace_private.account_actors
+ DROP CONSTRAINT account_actors_account_id_fkey,
+ ADD CONSTRAINT account_actors_account_id_fkey
+  FOREIGN KEY(account_id) REFERENCES auth.users(id) ON DELETE RESTRICT;
+
 CREATE TABLE workspace_private.candidate_session_scopes (
   session_id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
@@ -74,7 +86,8 @@ BEGIN
  OR NOT workspace_private.candidate_after_last_departure(p_account,p_source_session)
  OR NOT workspace_private.candidate_after_last_departure(p_account,p_session)
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
- OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id=p_account)
+ OR EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND must_change_password) THEN
   RAISE EXCEPTION 'invalid canonical session' USING ERRCODE='42501';
  END IF;
  -- Hold both existing Auth rows through the binding transaction. Never
@@ -112,7 +125,8 @@ BEGIN
  OR workspace_private.candidate_session_aal(p_account,p_session) IS NULL
  OR NOT workspace_private.candidate_after_last_departure(p_account,p_session)
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
- OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN RETURN NULL; END IF;
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id=p_account)
+ OR EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND must_change_password) THEN RETURN NULL; END IF;
  SELECT * INTO v_scope FROM workspace_private.candidate_session_scopes WHERE session_id=p_session;
  IF FOUND THEN
   IF v_scope.account_id IS DISTINCT FROM p_account THEN RETURN NULL; END IF;
@@ -124,10 +138,18 @@ BEGIN
    AND p.id=v_scope.profile_id AND p.account_status='active' AND NOT p.must_change_password;
   RETURN v_profile;
  END IF;
- -- Normal password login defaults to original team, never for a revoked scope.
- SELECT p.id INTO v_profile FROM public.profiles p
- JOIN public.organization_memberships m ON m.user_id=p.id AND m.organization_id=p.organization_id
- WHERE p.id=p_account AND p.account_status='active' AND NOT p.must_change_password;
+ -- An unbound login defaults to the owned team. After that team is
+ -- dissolved, the same Auth identity falls back to its one surviving joined
+ -- team actor. Capacity constraints make this deterministic.
+ SELECT p.id INTO v_profile
+ FROM public.organization_memberships m
+ LEFT JOIN workspace_private.account_actors a
+  ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+ JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id)
+  AND p.organization_id=m.organization_id
+ WHERE m.user_id=p_account AND p.account_status='active' AND NOT p.must_change_password
+ ORDER BY (m.relationship='owner') DESC,m.created_at
+ LIMIT 1;
  RETURN v_profile;
 END $$;
 REVOKE ALL ON FUNCTION workspace_private.candidate_profile_for(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
@@ -210,7 +232,8 @@ BEGIN
  OR workspace_private.candidate_session_aal(p_account,p_source_session) IS NULL
  OR NOT workspace_private.candidate_after_last_departure(p_account,p_source_session)
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
- OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password)
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id=p_account)
+ OR EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND must_change_password)
  THEN RETURN NULL; END IF;
  v_current:=workspace_private.candidate_profile_for(p_account,p_source_session);
  IF v_current IS NULL AND EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes WHERE session_id=p_source_session)
