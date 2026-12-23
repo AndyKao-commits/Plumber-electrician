@@ -1124,7 +1124,7 @@ ALTER TABLE workspace_private.workspace_closure_requests ENABLE ROW LEVEL SECURI
 REVOKE ALL ON workspace_private.workspace_closure_requests FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE FUNCTION public.candidate_workspace_closure_status(p_organization uuid)
-RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
 DECLARE v_actor uuid:=workspace_private.candidate_current_profile();v_owner public.profiles%ROWTYPE;
 BEGIN
  SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND organization_id=p_organization AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password;
@@ -1132,9 +1132,9 @@ BEGIN
  THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
  RETURN (SELECT jsonb_build_object('request_id',id,'organization_id',organization_id,'requested_at',requested_at,'scheduled_for',scheduled_for)
  FROM workspace_private.workspace_closure_requests WHERE organization_id=p_organization AND cancelled_at IS NULL AND completed_at IS NULL);
-END $;
+END $closure$;
 CREATE FUNCTION public.candidate_request_workspace_closure(p_organization uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
 DECLARE v_actor uuid:=workspace_private.candidate_current_profile();v_owner public.profiles%ROWTYPE;v_request workspace_private.workspace_closure_requests%ROWTYPE;
 BEGIN
  SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND organization_id=p_organization AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password FOR UPDATE;
@@ -1153,9 +1153,9 @@ BEGIN
  INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,after_json,result)
  VALUES(p_organization,v_actor,v_owner.name,'workspace.closure.request','organization',v_request.id::text,jsonb_build_object('scheduled_for',v_request.scheduled_for)::text,'ok');
  RETURN jsonb_build_object('request_id',v_request.id,'organization_id',v_request.organization_id,'requested_at',v_request.requested_at,'scheduled_for',v_request.scheduled_for);
-END $;
+END $closure$;
 CREATE FUNCTION public.candidate_cancel_workspace_closure(p_request uuid)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
 DECLARE v_actor uuid:=workspace_private.candidate_current_profile();v_owner public.profiles%ROWTYPE;v_request workspace_private.workspace_closure_requests%ROWTYPE;
 BEGIN
  SELECT * INTO v_request FROM workspace_private.workspace_closure_requests WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
@@ -1167,7 +1167,7 @@ BEGIN
  INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,before_json,after_json,result)
  VALUES(v_request.organization_id,v_actor,v_owner.name,'workspace.closure.cancel','organization',v_request.id::text,jsonb_build_object('scheduled_for',v_request.scheduled_for)::text,jsonb_build_object('cancelled',true)::text,'ok');
  RETURN true;
-END $;
+END $closure$;
 REVOKE ALL ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) TO authenticated;
 
