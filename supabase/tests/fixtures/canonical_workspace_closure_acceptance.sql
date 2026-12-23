@@ -159,6 +159,29 @@ RESET ROLE;
 UPDATE workspace_private.workspace_closure_object_receipts SET status='deleted',deleted_at=coalesce(deleted_at,clock_timestamp()),
  receipt=coalesce(receipt,'fixture-r2-delete-204-head-404'),lease_token=NULL,lease_until=NULL
  WHERE request_id='ef720000-0000-4000-8000-000000000002';
+SAVEPOINT closure_without_receipts;
+DELETE FROM workspace_private.workspace_closure_object_receipts
+ WHERE request_id='ef720000-0000-4000-8000-000000000002';
+SET LOCAL ROLE service_role;
+DO $missing_receipts$ BEGIN
+ BEGIN
+  PERFORM public.candidate_finalize_workspace_closure('ef720000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'closure unexpectedly completed without R2 receipts';
+ EXCEPTION WHEN object_not_in_prerequisite_state THEN
+  IF SQLERRM<>'verified R2 deletion receipts required' THEN RAISE; END IF;
+ END;
+END $missing_receipts$;
+RESET ROLE;
+DO $missing_receipts$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.organizations WHERE id='ac720000-0000-4000-8000-000000000002')
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002')
+ OR EXISTS(SELECT 1 FROM workspace_private.workspace_closure_final_audit
+  WHERE request_id='ef720000-0000-4000-8000-000000000002')
+ THEN RAISE EXCEPTION 'rejected closure changed tenant, Auth or final audit'; END IF;
+END $missing_receipts$;
+ROLLBACK TO SAVEPOINT closure_without_receipts;
+RELEASE SAVEPOINT closure_without_receipts;
+
 DO $closure_acceptance$ DECLARE v_document uuid;
 BEGIN
  SELECT id INTO v_document FROM public.billing_documents
