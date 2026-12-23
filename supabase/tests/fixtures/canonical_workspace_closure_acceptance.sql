@@ -47,9 +47,6 @@ BEGIN
 
  IF NOT public.candidate_cancel_workspace_closure(v_id)
  OR public.candidate_workspace_closure_status('ac720000-0000-4000-8000-000000000002') IS NOT NULL
- OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
-  AND actor_id='bc720000-0000-4000-8000-000000000002' AND action='workspace.closure.cancel'
-  AND target_id=v_id::text)
  THEN RAISE EXCEPTION 'closure cancellation invalid'; END IF;
 END $closure_acceptance$;
 RESET ROLE;
@@ -60,6 +57,10 @@ DO $closure_acceptance$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
   WHERE organization_id='ac720000-0000-4000-8000-000000000002'
   AND cancelled_at IS NOT NULL AND completed_at IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+  AND actor_id='bc720000-0000-4000-8000-000000000002' AND action='workspace.closure.cancel'
+  AND target_id IN (SELECT id::text FROM workspace_private.workspace_closure_requests
+   WHERE organization_id='ac720000-0000-4000-8000-000000000002' AND cancelled_at IS NOT NULL))
  OR NOT EXISTS(SELECT 1 FROM public.organizations WHERE id='ac720000-0000-4000-8000-000000000002')
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='bc720000-0000-4000-8000-000000000002')
  OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002')
