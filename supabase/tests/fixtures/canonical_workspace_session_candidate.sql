@@ -1194,7 +1194,7 @@ BEGIN
  THEN v_blockers:=array_append(v_blockers,'unfinished_work'); END IF;
  SELECT count(*),coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.kind,x.logical_path),'[]'::jsonb)
  INTO v_object_count,v_manifest FROM (
-  SELECT 'media'::text AS kind,storage_path AS logical_path,object_key,byte_size,sha256
+  SELECT 'media'::text AS kind,object_key AS logical_path,object_key,byte_size,sha256
   FROM r2_private.media_objects WHERE organization_id=v_request.organization_id AND state<>'released'
   UNION ALL
   SELECT 'legacy'::text,source_name,object_key,byte_size,sha256
