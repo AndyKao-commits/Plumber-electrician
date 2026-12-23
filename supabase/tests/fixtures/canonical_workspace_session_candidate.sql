@@ -1353,7 +1353,8 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_te
 DECLARE
  v_request workspace_private.workspace_closure_requests%ROWTYPE;v_plan jsonb;v_owner_account uuid;
  v_auth_ids uuid[];v_missing bigint;v_receipts bigint;v_deleted bigint:=0;v_rows bigint;
- v_progress bigint;v_remaining bigint;v_round integer;v_remaining_tables jsonb:='[]'::jsonb;spec record;
+ v_progress bigint;v_remaining bigint;v_round integer;v_remaining_tables jsonb:='[]'::jsonb;
+ v_profile_references jsonb:='[]'::jsonb;spec record;
 BEGIN
  SELECT * INTO v_request FROM workspace_private.workspace_closure_requests
  WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
@@ -1428,7 +1429,25 @@ BEGIN
   END IF;
  END LOOP;
  IF v_remaining<>0 THEN
-  RAISE EXCEPTION 'tenant rows remain after ordered cleanup: %',v_remaining_tables USING ERRCODE='55000';
+  FOR spec IN
+   SELECT child_ns.nspname schema_name,child.relname table_name,child_col.attname column_name
+   FROM pg_catalog.pg_constraint fk
+   JOIN pg_catalog.pg_class child ON child.oid=fk.conrelid
+   JOIN pg_catalog.pg_namespace child_ns ON child_ns.oid=child.relnamespace
+   JOIN pg_catalog.pg_attribute child_col ON child_col.attrelid=child.oid AND child_col.attnum=fk.conkey[1]
+   WHERE fk.contype='f' AND fk.confrelid='public.profiles'::regclass
+    AND cardinality(fk.conkey)=1 AND cardinality(fk.confkey)=1
+  LOOP
+   EXECUTE format('SELECT count(*) FROM %I.%I c JOIN public.profiles p ON c.%I=p.id WHERE p.organization_id=$1',
+    spec.schema_name,spec.table_name,spec.column_name)
+    INTO v_rows USING v_request.organization_id;
+   IF v_rows<>0 THEN
+    v_profile_references:=v_profile_references||jsonb_build_array(jsonb_build_object(
+     'schema',spec.schema_name,'table',spec.table_name,'column',spec.column_name,'rows',v_rows));
+   END IF;
+  END LOOP;
+  RAISE EXCEPTION 'tenant rows remain after ordered cleanup: %, profile references: %',
+   v_remaining_tables,v_profile_references USING ERRCODE='55000';
  END IF;
  DELETE FROM r2_private.legacy_copies WHERE split_part(source_name,'/',1)=v_request.organization_id::text;
  GET DIAGNOSTICS v_rows=ROW_COUNT;v_deleted:=v_deleted+v_rows;
