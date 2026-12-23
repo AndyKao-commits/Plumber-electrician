@@ -138,18 +138,24 @@ BEGIN
    AND p.id=v_scope.profile_id AND p.account_status='active' AND NOT p.must_change_password;
   RETURN v_profile;
  END IF;
- -- An unbound login defaults to the owned team. After that team is
- -- dissolved, the same Auth identity falls back to its one surviving joined
- -- team actor. Capacity constraints make this deterministic.
- SELECT p.id INTO v_profile
- FROM public.organization_memberships m
- LEFT JOIN workspace_private.account_actors a
-  ON a.account_id=m.user_id AND a.organization_id=m.organization_id
- JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id)
-  AND p.organization_id=m.organization_id
- WHERE m.user_id=p_account AND p.account_status='active' AND NOT p.must_change_password
- ORDER BY (p.id=p_account) DESC,(m.relationship='owner') DESC,m.created_at
- LIMIT 1;
+ -- While the original home profile exists, an unbound login may resolve
+ -- only that profile. Disabled home-team fallback remains an explicit,
+ -- separately authorized flow. After completed dissolution physically removes
+ -- the home profile, the same Auth identity may resolve its one surviving team.
+ IF EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account) THEN
+  SELECT p.id INTO v_profile FROM public.profiles p
+  JOIN public.organization_memberships m ON m.user_id=p.id AND m.organization_id=p.organization_id
+  WHERE p.id=p_account AND p.account_status='active' AND NOT p.must_change_password;
+ ELSE
+  SELECT p.id INTO v_profile
+  FROM public.organization_memberships m
+  LEFT JOIN workspace_private.account_actors a
+   ON a.account_id=m.user_id AND a.organization_id=m.organization_id
+  JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id)
+   AND p.organization_id=m.organization_id
+  WHERE m.user_id=p_account AND p.account_status='active' AND NOT p.must_change_password
+  ORDER BY (m.relationship='owner') DESC,m.created_at LIMIT 1;
+ END IF;
  RETURN v_profile;
 END $$;
 REVOKE ALL ON FUNCTION workspace_private.candidate_profile_for(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
