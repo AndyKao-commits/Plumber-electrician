@@ -47,23 +47,31 @@ BEGIN
 
  IF NOT public.candidate_cancel_workspace_closure(v_id)
  OR public.candidate_workspace_closure_status('ac720000-0000-4000-8000-000000000002') IS NOT NULL
- OR NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
-  WHERE id=v_id AND cancelled_at IS NOT NULL AND completed_at IS NULL)
  OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
   AND actor_id='bc720000-0000-4000-8000-000000000002' AND action='workspace.closure.cancel'
   AND target_id=v_id::text)
  THEN RAISE EXCEPTION 'closure cancellation invalid'; END IF;
+END $;
+RESET ROLE;
 
- -- A new request must fail closed once either required export proof is absent.
- DELETE FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
-  AND action='workspace.attachment_export';
- BEGIN PERFORM public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
-  RAISE EXCEPTION 'closure without exports accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
-
- -- Scheduling/cancellation are reversible metadata only.
- IF NOT EXISTS(SELECT 1 FROM public.organizations WHERE id='ac720000-0000-4000-8000-000000000002')
+-- Internal integrity checks run as the database test owner. The application
+-- role remains unable to inspect closure metadata directly.
+DO $ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
+  WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+  AND cancelled_at IS NOT NULL AND completed_at IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM public.organizations WHERE id='ac720000-0000-4000-8000-000000000002')
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='bc720000-0000-4000-8000-000000000002')
  OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002')
- THEN RAISE EXCEPTION 'closure request deleted live data'; END IF;
-END $$;
+ THEN RAISE EXCEPTION 'closure request altered or deleted live data'; END IF;
+END $;
+
+-- A new request must fail closed once either required export proof is absent.
+DELETE FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+ AND action='workspace.attachment_export';
+SET LOCAL ROLE authenticated;
+DO $ BEGIN
+ BEGIN PERFORM public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'closure without exports accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+END $;
 RESET ROLE;
