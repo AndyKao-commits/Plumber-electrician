@@ -1,5 +1,5 @@
 import { beforeEach,afterEach,describe,expect,it,vi } from 'vitest'
-import { switchFormalWorkspace,provisionWorkspace,createWorkspaceInvite,leaveJoinedWorkspace,endDepartedWorkspaceSession } from './workspaceSession'
+import { switchFormalWorkspace,provisionWorkspace,createWorkspaceInvite,leaveJoinedWorkspace,endDepartedWorkspaceSession,getWorkspaceClosureStatus,requestWorkspaceClosure,cancelWorkspaceClosure } from './workspaceSession'
 const f=vi.hoisted(()=>({invoke:vi.fn(),rpc:vi.fn(),candidate:false,verify:vi.fn(),profile:vi.fn(),sourceSignOut:vi.fn(),nextSignOut:vi.fn(),stop:vi.fn(),client:vi.fn(),pushStop:vi.fn(),online:true}))
 vi.mock('./supabase',()=>({supabase:{rpc:f.rpc,functions:{invoke:f.invoke},auth:{signOut:f.sourceSignOut,stopAutoRefresh:f.stop}},createWorkspaceClient:f.client,WORKSPACE_SESSION_KEY:'active-key'}))
 vi.mock('./phoneNotifications',()=>({stopPhoneNotificationsOnLogout:f.pushStop}))
@@ -139,5 +139,26 @@ describe('candidate team departure',()=>{
   f.candidate=true
   await expect(leaveJoinedWorkspace('invalid',org)).rejects.toThrow()
   expect(f.rpc).not.toHaveBeenCalled()
+ })
+})
+
+describe('candidate workspace closure request',()=>{
+ const status={request_id:actor,organization_id:org,requested_at:'2026-12-23T00:00:00Z',scheduled_for:'2026-12-30T00:00:00Z'}
+ beforeEach(()=>{f.candidate=true})
+ it('reads, schedules, and cancels only explicit scoped identifiers',async()=>{
+  f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:status,error:null}).mockResolvedValueOnce({data:true,error:null})
+  await expect(getWorkspaceClosureStatus(org)).resolves.toBeNull()
+  await expect(requestWorkspaceClosure(org)).resolves.toEqual({requestId:actor,organizationId:org,requestedAt:status.requested_at,scheduledFor:status.scheduled_for})
+  await expect(cancelWorkspaceClosure(actor)).resolves.toBeUndefined()
+  expect(f.rpc.mock.calls).toEqual([['candidate_workspace_closure_status',{p_organization:org}],['candidate_request_workspace_closure',{p_organization:org}],['candidate_cancel_workspace_closure',{p_request:actor}]])
+ })
+ it('fails closed for missing exports, malformed responses, invalid ids, and offline requests',async()=>{
+  f.rpc.mockResolvedValueOnce({data:null,error:{code:'55000'}})
+  await expect(requestWorkspaceClosure(org)).rejects.toThrow('匯出')
+  f.rpc.mockResolvedValueOnce({data:{...status,request_id:'bad'},error:null})
+  await expect(requestWorkspaceClosure(org)).rejects.toThrow('申請狀態')
+  await expect(cancelWorkspaceClosure('bad')).rejects.toThrow()
+  f.online=false;await expect(getWorkspaceClosureStatus(org)).rejects.toThrow()
+  expect(f.rpc).toHaveBeenCalledTimes(2)
  })
 })

@@ -1112,6 +1112,65 @@ GRANT EXECUTE ON FUNCTION public.candidate_reserve_line_media(text,uuid,uuid,tex
  public.candidate_claim_line_media(text,uuid,uuid,text,uuid,uuid),
  public.candidate_register_line_media(text,uuid,uuid,text,uuid,uuid,text) TO service_role;
 
+
+-- Authenticated callers may only schedule/cancel. Permanent deletion is not exposed.
+CREATE TABLE workspace_private.workspace_closure_requests (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),organization_id uuid NOT NULL,requested_by uuid NOT NULL,
+ requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),scheduled_for timestamptz NOT NULL DEFAULT clock_timestamp()+interval '7 days',
+ cancelled_at timestamptz,cancelled_by uuid,completed_at timestamptz);
+CREATE UNIQUE INDEX workspace_closure_one_active ON workspace_private.workspace_closure_requests(organization_id)
+ WHERE cancelled_at IS NULL AND completed_at IS NULL;
+ALTER TABLE workspace_private.workspace_closure_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.workspace_closure_requests FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.candidate_workspace_closure_status(p_organization uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+DECLARE v_actor uuid:=workspace_private.candidate_current_profile();v_owner public.profiles%ROWTYPE;
+BEGIN
+ SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND organization_id=p_organization AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=auth.uid() AND organization_id=p_organization AND relationship='owner')
+ THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
+ RETURN (SELECT jsonb_build_object('request_id',id,'organization_id',organization_id,'requested_at',requested_at,'scheduled_for',scheduled_for)
+ FROM workspace_private.workspace_closure_requests WHERE organization_id=p_organization AND cancelled_at IS NULL AND completed_at IS NULL);
+END $;
+CREATE FUNCTION public.candidate_request_workspace_closure(p_organization uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+DECLARE v_actor uuid:=workspace_private.candidate_current_profile();v_owner public.profiles%ROWTYPE;v_request workspace_private.workspace_closure_requests%ROWTYPE;
+BEGIN
+ SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND organization_id=p_organization AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password FOR UPDATE;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=auth.uid() AND organization_id=p_organization AND relationship='owner')
+ THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
+ IF EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests WHERE organization_id=p_organization AND cancelled_at IS NULL AND completed_at IS NULL)
+ THEN RAISE EXCEPTION 'closure already requested' USING ERRCODE='55000'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id=p_organization AND actor_id=v_actor AND action='workspace.export' AND result='ok' AND created_at>=clock_timestamp()-interval '24 hours')
+ OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id=p_organization AND actor_id=v_actor AND action='workspace.attachment_export' AND result='ok' AND created_at>=clock_timestamp()-interval '24 hours')
+ THEN RAISE EXCEPTION 'recent exports required' USING ERRCODE='55000'; END IF;
+ IF EXISTS(SELECT 1 FROM public.attendance WHERE organization_id=p_organization AND status='clocked_in')
+ OR EXISTS(SELECT 1 FROM public.line_flow_drafts WHERE organization_id=p_organization AND flow_status IN ('collecting','awaiting_confirmation','processing','paused'))
+ OR EXISTS(SELECT 1 FROM r2_private.media_objects WHERE organization_id=p_organization AND state IN ('reserved','writing','delete_pending'))
+ THEN RAISE EXCEPTION 'unfinished team work' USING ERRCODE='55000'; END IF;
+ INSERT INTO workspace_private.workspace_closure_requests(organization_id,requested_by) VALUES(p_organization,v_actor) RETURNING * INTO v_request;
+ INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,after_json,result)
+ VALUES(p_organization,v_actor,v_owner.name,'workspace.closure.request','organization',v_request.id::text,jsonb_build_object('scheduled_for',v_request.scheduled_for)::text,'ok');
+ RETURN jsonb_build_object('request_id',v_request.id,'organization_id',v_request.organization_id,'requested_at',v_request.requested_at,'scheduled_for',v_request.scheduled_for);
+END $;
+CREATE FUNCTION public.candidate_cancel_workspace_closure(p_request uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+DECLARE v_actor uuid:=workspace_private.candidate_current_profile();v_owner public.profiles%ROWTYPE;v_request workspace_private.workspace_closure_requests%ROWTYPE;
+BEGIN
+ SELECT * INTO v_request FROM workspace_private.workspace_closure_requests WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'active closure request required' USING ERRCODE='42501'; END IF;
+ SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND organization_id=v_request.organization_id AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password FOR UPDATE;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=auth.uid() AND organization_id=v_request.organization_id AND relationship='owner')
+ THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
+ UPDATE workspace_private.workspace_closure_requests SET cancelled_at=clock_timestamp(),cancelled_by=v_actor WHERE id=v_request.id;
+ INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,before_json,after_json,result)
+ VALUES(v_request.organization_id,v_actor,v_owner.name,'workspace.closure.cancel','organization',v_request.id::text,jsonb_build_object('scheduled_for',v_request.scheduled_for)::text,jsonb_build_object('cancelled',true)::text,'ok');
+ RETURN true;
+END $;
+REVOKE ALL ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) TO authenticated;
+
 -- Installed only at the end of the candidate database contract. A configured
 -- Edge runtime cannot activate against a legacy or incomplete database.
 CREATE FUNCTION public.candidate_runtime_contract()

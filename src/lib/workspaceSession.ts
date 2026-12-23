@@ -5,6 +5,7 @@ import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, canonicalWorkspaceEnd
 import { adoptCandidateWorkspace } from './candidateWorkspaceSession'
 
 export type WorkspaceReauth = {password:string;totp?:{factorId:string;code:string}}
+export type WorkspaceClosureStatus = {requestId:string;organizationId:string;requestedAt:string;scheduledFor:string}
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 async function requestWorkspace(body:Record<string,unknown>) {
@@ -73,6 +74,28 @@ export async function endDepartedWorkspaceSession():Promise<void> {
     if(key&&/^eg-workspace-[0-9a-f-]{36}$/.test(key))sessionStorage.removeItem(key)
     sessionStorage.removeItem(WORKSPACE_SESSION_KEY)
   } finally {window.location.replace('/login')}
+}
+
+
+function parseClosureStatus(value:unknown):WorkspaceClosureStatus {
+  const row=value as Record<string,unknown>|null
+  const requestId=String(row?.request_id??''),organizationId=String(row?.organization_id??'')
+  const requestedAt=String(row?.requested_at??''),scheduledFor=String(row?.scheduled_for??'')
+  if(!uuid.test(requestId)||!uuid.test(organizationId)||!Number.isFinite(Date.parse(requestedAt))||!Number.isFinite(Date.parse(scheduledFor)))
+    throw new Error('無法確認解散申請狀態')
+  return {requestId,organizationId,requestedAt,scheduledFor}
+}
+export async function getWorkspaceClosureStatus(organizationId:string):Promise<WorkspaceClosureStatus|null> {
+  if(!supabase||isPreviewReadOnly()||!isCanonicalWorkspaceCandidate()||!uuid.test(organizationId))throw new Error('無法確認團隊資訊')
+  return runOnlineOperation(async check=>{const {data,error}=await supabase!.rpc('candidate_workspace_closure_status',{p_organization:organizationId});check();if(error)throw new Error('無法讀取解散申請');return data==null?null:parseClosureStatus(data)})
+}
+export async function requestWorkspaceClosure(organizationId:string):Promise<WorkspaceClosureStatus> {
+  if(!supabase||isPreviewReadOnly()||!isCanonicalWorkspaceCandidate()||!uuid.test(organizationId))throw new Error('無法確認團隊資訊')
+  return runOnlineOperation(async check=>{const {data,error}=await supabase!.rpc('candidate_request_workspace_closure',{p_organization:organizationId});check();if(error?.code==='55000')throw new Error('請先完成團隊資料與附件清冊匯出，並確認所有打卡、LINE 操作及照片寫入均已完成。');if(error)throw new Error('無法建立解散申請');return parseClosureStatus(data)})
+}
+export async function cancelWorkspaceClosure(requestId:string):Promise<void> {
+  if(!supabase||isPreviewReadOnly()||!isCanonicalWorkspaceCandidate()||!uuid.test(requestId))throw new Error('無法確認解散申請')
+  await runOnlineOperation(async check=>{const {data,error}=await supabase!.rpc('candidate_cancel_workspace_closure',{p_request:requestId});check();if(error||data!==true)throw new Error('無法取消解散申請')})
 }
 
 /** Execute switch using a fresh tab-local session and full document reload.

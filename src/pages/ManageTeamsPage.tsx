@@ -3,7 +3,7 @@ import { downloadTeamRecords } from '@/lib/teamRecordsExport'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { CandidateWorkspaceReauth } from '@/components/CandidateWorkspaceReauth'
 import type { WorkspaceReauth } from '@/lib/workspaceSession'
-import { createWorkspaceInvite, endDepartedWorkspaceSession, leaveJoinedWorkspace, provisionWorkspace, switchFormalWorkspace } from '@/lib/workspaceSession'
+import { cancelWorkspaceClosure, createWorkspaceInvite, endDepartedWorkspaceSession, getWorkspaceClosureStatus, leaveJoinedWorkspace, provisionWorkspace, requestWorkspaceClosure, switchFormalWorkspace } from '@/lib/workspaceSession'
 import { TeamStorageUsage } from '@/components/TeamStorageUsage'
 import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
 import { useState } from 'react'
@@ -33,6 +33,7 @@ export function ManageTeamsPage() {
   const [feedback,setFeedback]=useState('')
   const [attachmentManifest,setAttachmentManifest]=useState<AttachmentManifest|null>(null)
   const [attachmentBatch,setAttachmentBatch]=useState(0)
+  const [closureConfirm,setClosureConfirm]=useState('')
 
   const org = useWorkspaceOrganization(user, formal)
   const membershipQuery = useWorkspaceMemberships(user, formal)
@@ -41,6 +42,11 @@ export function ManageTeamsPage() {
     queryKey: [...userKeys.directory(), 'teams-overview', user?.organizationId],
     enabled: Boolean(user && canViewDirectory),
     queryFn: async () => user ? supabaseRepos.listOrgProfiles(user) : [],
+  })
+  const closureQuery=useQuery({
+    queryKey:['workspace-closure',user?.organizationId],
+    enabled:Boolean(candidate&&formal&&user?.role==='boss'&&user.organizationId),
+    queryFn:()=>getWorkspaceClosureStatus(user!.organizationId),
   })
   if (!user) return <div className="empty">請先登入</div>
   const name = org.data?.name || '目前團隊'
@@ -101,6 +107,19 @@ export function ManageTeamsPage() {
     } catch(e){setSwitchError(e instanceof Error?e.message:'無法匯出附件')}
     finally{setBusy(false)}
   }
+
+  async function requestClosure() {
+    if(!canExport||busy||switching||closureConfirm!==name||!user?.organizationId||!window.confirm('確定申請解散 '+name+'？系統會保留 7 天取消期，這一步不會立即刪除資料。'))return
+    setBusy(true);setSwitchError('');setFeedback('')
+    try {await requestWorkspaceClosure(user.organizationId);setClosureConfirm('');setFeedback('已建立解散申請。等待期內仍可取消，資料尚未刪除。');await closureQuery.refetch()}
+    catch(e){setSwitchError(e instanceof Error?e.message:'無法建立解散申請')}finally{setBusy(false)}
+  }
+  async function cancelClosure() {
+    if(!closureQuery.data||busy||switching||!window.confirm('確定取消團隊解散申請？'))return
+    setBusy(true);setSwitchError('');setFeedback('')
+    try {await cancelWorkspaceClosure(closureQuery.data.requestId);setFeedback('已取消解散申請，團隊資料維持不變。');await closureQuery.refetch()}
+    catch(e){setSwitchError(e instanceof Error?e.message:'無法取消解散申請')}finally{setBusy(false)}
+  }
   const joined=activeTeams.find(t=>!t.owned)
   const soleLeave=activeTeams.length===1&&joined?.id===user.organizationId&&joined.switchable
   const canLeave=candidate&&Boolean(joined?.membershipId)&&(soleLeave||actualOwner&&activeTeams.some(t=>t.owned&&t.id===user.organizationId))
@@ -145,6 +164,18 @@ export function ManageTeamsPage() {
           <select id="attachment-batch" value={attachmentBatch} disabled={busy||switching} onChange={e=>setAttachmentBatch(Number(e.target.value))}>{batches.map((batch,i)=><option key={i} value={i}>第 {i+1} / {batches.length} 批（{batch.length} 個檔案）</option>)}</select>
           <button type="button" className="btn btn-primary" disabled={busy||switching} onClick={()=>void exportAttachments()}>下載這一批（ZIP）</button>
         </>}
+      </>}
+    </section>}
+
+    {canExport && <section className="panel stack"><SectionHeading icon="team">解散團隊</SectionHeading>
+      <p className="muted">解散前必須先完成上方 JSON 與附件清冊匯出。申請後有 7 天等待期，可隨時取消；目前不會立即刪除資料或帳號。</p>
+      {closureQuery.isLoading?<p role="status">讀取解散申請中…</p>:closureQuery.error?<p role="alert">無法讀取解散申請，請稍後重試。</p>:closureQuery.data?<>
+        <p role="status">已申請解散，預定最早處理時間：{new Date(closureQuery.data.scheduledFor).toLocaleString('zh-TW')}</p>
+        <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void cancelClosure()}>取消解散申請</button>
+      </>:<>
+        <label htmlFor="closure-confirm">輸入團隊名稱「{name}」確認</label>
+        <input id="closure-confirm" value={closureConfirm} onChange={e=>setClosureConfirm(e.target.value)} autoComplete="off"/>
+        <button type="button" className="btn btn-danger" disabled={busy||switching||closureConfirm!==name} onClick={()=>void requestClosure()}>申請解散團隊</button>
       </>}
     </section>}
     {canLeave && <section className="panel stack"><SectionHeading icon="team">退出加入的團隊</SectionHeading>

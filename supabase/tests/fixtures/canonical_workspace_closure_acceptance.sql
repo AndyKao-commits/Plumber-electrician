@@ -1,0 +1,59 @@
+-- Candidate-only acceptance: owner may schedule and cancel a reversible
+-- closure request after both exports. No business row or Auth identity is
+-- deleted by these browser-callable functions.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
+
+DO $$ DECLARE v jsonb; v_id uuid;
+BEGIN
+ IF has_function_privilege('anon','public.candidate_request_workspace_closure(uuid)','EXECUTE')
+ OR has_function_privilege('service_role','public.candidate_request_workspace_closure(uuid)','EXECUTE')
+ OR NOT has_function_privilege('authenticated','public.candidate_request_workspace_closure(uuid)','EXECUTE')
+ OR has_function_privilege('anon','public.candidate_cancel_workspace_closure(uuid)','EXECUTE')
+ OR has_function_privilege('service_role','public.candidate_cancel_workspace_closure(uuid)','EXECUTE')
+ OR NOT has_function_privilege('authenticated','public.candidate_cancel_workspace_closure(uuid)','EXECUTE')
+ OR has_table_privilege('authenticated','workspace_private.workspace_closure_requests','SELECT')
+ THEN RAISE EXCEPTION 'closure ACL invalid'; END IF;
+
+ v:=public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
+ v_id:=(v->>'request_id')::uuid;
+ IF (v->>'organization_id')::uuid IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000002'::uuid
+ OR (v->>'scheduled_for')::timestamptz < clock_timestamp()+interval '6 days 23 hours'
+ OR (public.candidate_workspace_closure_status('ac720000-0000-4000-8000-000000000002')->>'request_id')::uuid IS DISTINCT FROM v_id
+ THEN RAISE EXCEPTION 'closure request shape invalid'; END IF;
+
+ IF NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+  AND actor_id='bc720000-0000-4000-8000-000000000002' AND action='workspace.closure.request'
+  AND target_id=v_id::text)
+ THEN RAISE EXCEPTION 'closure request audit invalid'; END IF;
+
+ BEGIN PERFORM public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'duplicate closure accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+ BEGIN PERFORM public.candidate_request_workspace_closure(current_setting('ci.canonical_d_org')::uuid);
+  RAISE EXCEPTION 'foreign closure accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.candidate_cancel_workspace_closure(gen_random_uuid());
+  RAISE EXCEPTION 'foreign cancellation accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+ IF NOT public.candidate_cancel_workspace_closure(v_id)
+ OR public.candidate_workspace_closure_status('ac720000-0000-4000-8000-000000000002') IS NOT NULL
+ OR NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
+  WHERE id=v_id AND cancelled_at IS NOT NULL AND completed_at IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+  AND actor_id='bc720000-0000-4000-8000-000000000002' AND action='workspace.closure.cancel'
+  AND target_id=v_id::text)
+ THEN RAISE EXCEPTION 'closure cancellation invalid'; END IF;
+
+ -- A new request must fail closed once either required export proof is absent.
+ DELETE FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+  AND action='workspace.attachment_export';
+ BEGIN PERFORM public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'closure without exports accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+
+ -- Scheduling/cancellation are reversible metadata only.
+ IF NOT EXISTS(SELECT 1 FROM public.organizations WHERE id='ac720000-0000-4000-8000-000000000002')
+ OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='bc720000-0000-4000-8000-000000000002')
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002')
+ THEN RAISE EXCEPTION 'closure request deleted live data'; END IF;
+END $$;
+RESET ROLE;
