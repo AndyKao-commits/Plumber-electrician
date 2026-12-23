@@ -1353,7 +1353,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_te
 DECLARE
  v_request workspace_private.workspace_closure_requests%ROWTYPE;v_plan jsonb;v_owner_account uuid;
  v_auth_ids uuid[];v_missing bigint;v_receipts bigint;v_deleted bigint:=0;v_rows bigint;
- v_progress bigint;v_remaining bigint;v_round integer;spec record;
+ v_progress bigint;v_remaining bigint;v_round integer;v_remaining_tables jsonb:='[]'::jsonb;spec record;
 BEGIN
  SELECT * INTO v_request FROM workspace_private.workspace_closure_requests
  WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
@@ -1416,8 +1416,14 @@ BEGIN
   EXECUTE format('SELECT count(*) FROM %I.%I WHERE organization_id=$1',spec.schema_name,spec.table_name)
    INTO v_rows USING v_request.organization_id;
   v_remaining:=v_remaining+v_rows;
+  IF v_rows<>0 THEN
+   v_remaining_tables:=v_remaining_tables||jsonb_build_array(jsonb_build_object(
+    'schema',spec.schema_name,'table',spec.table_name,'rows',v_rows));
+  END IF;
  END LOOP;
- IF v_remaining<>0 THEN RAISE EXCEPTION 'tenant rows remain after ordered cleanup' USING ERRCODE='55000'; END IF;
+ IF v_remaining<>0 THEN
+  RAISE EXCEPTION 'tenant rows remain after ordered cleanup: %',v_remaining_tables USING ERRCODE='55000';
+ END IF;
  DELETE FROM r2_private.legacy_copies WHERE split_part(source_name,'/',1)=v_request.organization_id::text;
  GET DIAGNOSTICS v_rows=ROW_COUNT;v_deleted:=v_deleted+v_rows;
  DELETE FROM public.organizations WHERE id=v_request.organization_id;
