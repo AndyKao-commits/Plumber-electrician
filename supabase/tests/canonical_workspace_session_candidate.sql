@@ -389,4 +389,5 @@ DO $$ BEGIN
  IF public.current_user_org_id() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites) THEN RAISE EXCEPTION 'old tab revived after rejoin'; END IF;
 END $$;
 RESET ROLE;
+\ir fixtures/canonical_team_export_acceptance.sql
 ROLLBACK;

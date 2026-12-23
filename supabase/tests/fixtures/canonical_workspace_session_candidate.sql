@@ -1086,3 +1086,5 @@ REVOKE EXECUTE ON FUNCTION public.r2_reserve_media(uuid,uuid,uuid,uuid,text,bigi
 -- The legacy server must not reach profile purge or Auth deletion.
 REVOKE EXECUTE ON FUNCTION public.admin_purge_member_profile(uuid,text),
  public.admin_purge_unlinked_profile(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+
+\ir canonical_team_export.sql

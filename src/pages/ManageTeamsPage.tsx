@@ -1,3 +1,4 @@
+import { downloadTeamRecords } from '@/lib/teamRecordsExport'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { CandidateWorkspaceReauth } from '@/components/CandidateWorkspaceReauth'
 import type { WorkspaceReauth } from '@/lib/workspaceSession'
@@ -68,6 +69,17 @@ export function ManageTeamsPage() {
     } catch(e){setSwitchError(e instanceof Error?e.message:'無法確認團隊操作')}
     finally{await membershipQuery.refetch();setBusy(false)}
   }
+  const canExport=candidate&&actualOwner&&activeTeams.some(t=>t.owned&&t.id===user.organizationId)
+  async function exportRecords() {
+    if(!canExport||busy||switching||!user?.organizationId||
+      !window.confirm('匯出含薪資、帳務及出勤位置等敏感資料，請妥善保存。照片及附件原檔不包含在內。確定下載？'))return
+    setBusy(true);setSwitchError('');setFeedback('')
+    try {
+      await downloadTeamRecords(user.organizationId)
+      setFeedback('已送出團隊資料下載，請確認下載檔案。')
+    } catch(e){setSwitchError(e instanceof Error?e.message:'無法匯出團隊資料')}
+    finally{setBusy(false)}
+  }
   const joined=activeTeams.find(t=>!t.owned)
   const canLeave=candidate&&actualOwner&&activeTeams.some(t=>t.owned&&t.id===user.organizationId)&&Boolean(joined?.membershipId)
   async function leave() {
@@ -97,6 +109,10 @@ export function ManageTeamsPage() {
         {membershipQuery.data?.some(t=>t.id===user.organizationId) ? <small className="muted">已擁有 {membershipQuery.data.filter(t=>t.owned).length} / 1 個團隊，已加入 {membershipQuery.data.filter(t=>!t.owned).length} / 1 個團隊。</small> : <p role="alert" className="muted">尚未確認目前團隊的成員資格。</p>}
         <small className="muted">切換團隊會重新登入該團隊身分。LINE 綁定維持原團隊，手機通知請在切換後重新啟用。</small>
       </>}
+    </section>}
+    {canExport && <section className="panel stack"><SectionHeading icon="team">團隊資料匯出</SectionHeading>
+      <p className="muted">僅匯出目前自有團隊的業務紀錄（JSON），含敏感個人及帳務資料，不含照片、附件原檔及登入憑證。請妥善保存。</p>
+      <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void exportRecords()}>匯出團隊資料（JSON）</button>
     </section>}
     {canLeave && <section className="panel stack"><SectionHeading icon="team">退出加入的團隊</SectionHeading>
       <p className="muted">只會退出 {joined?.name||'加入的團隊'}，不會刪除原團隊紀錄或影響自己的團隊。</p>

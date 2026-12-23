@@ -313,3 +313,10 @@
 - 舊 profile 禁止再啟用，重新加入須新邀請並建立新 team profile，舊 session 不會因重新加入而恢復。原始成員 profile 退出後仍保留 canonical Auth，同一帳號的新登入可進剩餘自有團隊。清單回傳 read-only membership ID，避免舊畫面退出新一輪加入。
 - 本機 30 組 Vitest 與 TypeScript build check 通過；新增 SQL 退出/重邀/歷史保存、原始 profile 退出、過期 scope、R2 reserved 拒絕等測試與 rollback 物件檢查，完整 CI 待確認。尚未實體驗收或正式啟用。
 - **限制：** 暫不允許退出唯一的加入團隊，要求先保有自有團隊，避免沒有可驗證業務 scope 的孤立帳號；單團隊退出、新帳號後續生命週期、老闆解散團隊、資料匯出與完整並行／通知安全須另行完成。未改歷史 Migration、不刪正式資料。
+
+### 團隊業務資料匯出（候選）
+- 前一筆 `063fc893f604c82a7671b54e3eeee4d4acb2b47f` 四套 CI 通過（Build #777、Database #655、LINE #617、Phone #118），退出另一團隊的候選驗收結案，不重做。
+- 由目前有效且經 Auth/AAL 驗證的自有團隊老闆手動下載 JSON。RPC 綁定畫面預期 organization UUID、實際 team profile 及 owner membership；固定投影逐表 scope，歷史停權成員資料保留。成功產生快照才在同一交易寫入 team-local 稽核；不記錄匯出內容。
+- 明確列出 45 組業務資料集（含帳務／薪資／出勤／工程／待辦／照片參照與 R2 新物件 metadata）。不含 Auth 憑證、LINE 私密綁定、個人聯絡欄位、原始 audit payload、legacy copy ledger、照片與附件原檔；不是完整資料庫備份。每表 10,000 列、快照 8,000,000 bytes 上限，超出拒絕而非截斷，較大團隊與附件須另提供可控完整匯出流程。
+- 下載前核對所有列所屬團隊、列數及資料集，保留原始 SQL JSON 數字精度；網路中斷不下載或自動重試。檔案由使用者明確下載，不在網站暫存。新增 SQL 權限、歷史保存、稽核歸屬及 rollback 檢查；本機 18 組 Vitest、TypeScript build check 通過，完整 CI 待驗證。
+- 未正式啟用，備份／回復、完整附件可攜性、唯一團隊退出／解散、法律審查及實機驗收仍為發布門檻。
