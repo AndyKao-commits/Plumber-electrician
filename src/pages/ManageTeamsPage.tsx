@@ -1,3 +1,4 @@
+import { attachmentBatches,downloadTeamAttachmentBatch,loadTeamAttachmentManifest,type AttachmentManifest } from '@/lib/teamAttachmentExport'
 import { downloadTeamRecords } from '@/lib/teamRecordsExport'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { CandidateWorkspaceReauth } from '@/components/CandidateWorkspaceReauth'
@@ -30,6 +31,8 @@ export function ManageTeamsPage() {
   const [joinCode,setJoinCode]=useState('')
   const [teamName,setTeamName]=useState('')
   const [feedback,setFeedback]=useState('')
+  const [attachmentManifest,setAttachmentManifest]=useState<AttachmentManifest|null>(null)
+  const [attachmentBatch,setAttachmentBatch]=useState(0)
 
   const org = useWorkspaceOrganization(user, formal)
   const membershipQuery = useWorkspaceMemberships(user, formal)
@@ -80,6 +83,24 @@ export function ManageTeamsPage() {
     } catch(e){setSwitchError(e instanceof Error?e.message:'無法匯出團隊資料')}
     finally{setBusy(false)}
   }
+  const activeManifest=canExport&&attachmentManifest?.organization_id===user.organizationId?attachmentManifest:null
+  const batches=activeManifest?attachmentBatches(activeManifest):[]
+  async function listAttachments() {
+    if(!canExport||busy||switching||!user?.organizationId)return
+    setBusy(true);setSwitchError('');setFeedback('');setAttachmentManifest(null);setAttachmentBatch(0)
+    try {setAttachmentManifest(await loadTeamAttachmentManifest(user.organizationId))}
+    catch(e){setSwitchError(e instanceof Error?e.message:'無法讀取附件清冊')}
+    finally{setBusy(false)}
+  }
+  async function exportAttachments() {
+    if(!activeManifest||busy||switching||!window.confirm('確定下載本批施工照片及收據原檔？請妥善保存。'))return
+    setBusy(true);setSwitchError('');setFeedback('')
+    try {
+      await downloadTeamAttachmentBatch(activeManifest,attachmentBatch)
+      setFeedback('已送出第 '+(attachmentBatch+1)+' 批下載，請確認檔案。')
+    } catch(e){setSwitchError(e instanceof Error?e.message:'無法匯出附件')}
+    finally{setBusy(false)}
+  }
   const joined=activeTeams.find(t=>!t.owned)
   const canLeave=candidate&&actualOwner&&activeTeams.some(t=>t.owned&&t.id===user.organizationId)&&Boolean(joined?.membershipId)
   async function leave() {
@@ -113,6 +134,16 @@ export function ManageTeamsPage() {
     {canExport && <section className="panel stack"><SectionHeading icon="team">團隊資料匯出</SectionHeading>
       <p className="muted">僅匯出目前自有團隊的業務紀錄（JSON），含敏感個人及帳務資料，不含照片、附件原檔及登入憑證。請妥善保存。</p>
       <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void exportRecords()}>匯出團隊資料（JSON）</button>
+      <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void listAttachments()}>讀取照片及收據清冊</button>
+      {activeManifest && <>
+        <p role="status">可匯出 {activeManifest.files.length} 個原檔，共 {batches.length} 批。</p>
+        {(activeManifest.blocked_count>0||activeManifest.unregistered_count>0)&&<p role="alert">另有 {activeManifest.blocked_count} 個無法確認的登記附件、{activeManifest.unregistered_count} 個未登記儲存項目。本次不包含，請聯絡平台協助核對。</p>}
+        {batches.length>0&&<>
+          <label htmlFor="attachment-batch">選擇下載批次</label>
+          <select id="attachment-batch" value={attachmentBatch} disabled={busy||switching} onChange={e=>setAttachmentBatch(Number(e.target.value))}>{batches.map((batch,i)=><option key={i} value={i}>第 {i+1} / {batches.length} 批（{batch.length} 個檔案）</option>)}</select>
+          <button type="button" className="btn btn-primary" disabled={busy||switching} onClick={()=>void exportAttachments()}>下載這一批（ZIP）</button>
+        </>}
+      </>}
     </section>}
     {canLeave && <section className="panel stack"><SectionHeading icon="team">退出加入的團隊</SectionHeading>
       <p className="muted">只會退出 {joined?.name||'加入的團隊'}，不會刪除原團隊紀錄或影響自己的團隊。</p>

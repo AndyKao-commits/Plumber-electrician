@@ -1088,3 +1088,5 @@ REVOKE EXECUTE ON FUNCTION public.admin_purge_member_profile(uuid,text),
  public.admin_purge_unlinked_profile(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 
 \ir canonical_team_export.sql
+
+\ir canonical_attachment_export.sql

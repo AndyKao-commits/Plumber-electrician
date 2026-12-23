@@ -128,6 +128,7 @@ DO $$ BEGIN
  OR to_regclass('workspace_private.candidate_departed_memberships') IS NOT NULL
  OR to_regprocedure('public.candidate_leave_joined_workspace(uuid)') IS NOT NULL
  OR to_regprocedure('public.candidate_export_team_records(uuid)') IS NOT NULL
+ OR to_regprocedure('public.candidate_export_attachment_manifest(uuid)') IS NOT NULL
  OR to_regprocedure('workspace_private.candidate_team_export_snapshot(uuid)') IS NOT NULL
  OR NOT has_function_privilege('service_role','public.workspace_provision_actor(uuid,uuid,text,uuid,text)','EXECUTE')
  OR NOT has_function_privilege('service_role','public.workspace_switch_target(uuid,uuid)','EXECUTE')
