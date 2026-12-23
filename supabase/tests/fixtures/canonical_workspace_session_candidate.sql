@@ -1117,7 +1117,7 @@ GRANT EXECUTE ON FUNCTION public.candidate_reserve_line_media(text,uuid,uuid,tex
 CREATE TABLE workspace_private.workspace_closure_requests (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),organization_id uuid NOT NULL,requested_by uuid NOT NULL,
  requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),scheduled_for timestamptz NOT NULL DEFAULT clock_timestamp()+interval '7 days',
- cancelled_at timestamptz,cancelled_by uuid,completed_at timestamptz);
+ cancelled_at timestamptz,cancelled_by uuid,objects_prepared_at timestamptz,completed_at timestamptz);
 CREATE UNIQUE INDEX workspace_closure_one_active ON workspace_private.workspace_closure_requests(organization_id)
  WHERE cancelled_at IS NULL AND completed_at IS NULL;
 ALTER TABLE workspace_private.workspace_closure_requests ENABLE ROW LEVEL SECURITY;
@@ -1235,6 +1235,7 @@ BEGIN
  SELECT p_request,'legacy',object_key,source_name,byte_size,sha256::text FROM r2_private.legacy_copies
  WHERE split_part(source_name,'/',1)=v_request.organization_id::text AND state IN ('active','delete_pending')
  ON CONFLICT(request_id,kind,object_key) DO NOTHING;
+ UPDATE workspace_private.workspace_closure_requests SET objects_prepared_at=coalesce(objects_prepared_at,clock_timestamp()) WHERE id=p_request;
  SELECT count(*),count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleting'),count(*) FILTER(WHERE status='deleted')
  INTO v_total,v_pending,v_deleting,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
  RETURN jsonb_build_object('request_id',p_request,'total',v_total,'pending',v_pending,'deleting',v_deleting,'deleted',v_deleted);
@@ -1310,6 +1311,102 @@ GRANT EXECUTE ON FUNCTION public.candidate_prepare_workspace_closure_objects(uui
  public.candidate_claim_workspace_closure_objects(uuid,integer),
  public.candidate_record_workspace_object_deleted(uuid,uuid,text,text,text),
  public.candidate_workspace_closure_object_status(uuid) TO service_role;
+
+CREATE TABLE workspace_private.workspace_closure_final_audit (
+ request_id uuid PRIMARY KEY,organization_id uuid NOT NULL,owner_account_id uuid NOT NULL,
+ completed_at timestamptz NOT NULL,deleted_rows bigint NOT NULL,r2_receipts bigint NOT NULL,
+ preserved_auth_ids uuid[] NOT NULL);
+ALTER TABLE workspace_private.workspace_closure_final_audit ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.workspace_closure_final_audit FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.candidate_finalize_workspace_closure(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
+DECLARE
+ v_request workspace_private.workspace_closure_requests%ROWTYPE;v_plan jsonb;v_owner_account uuid;
+ v_auth_ids uuid[];v_missing bigint;v_receipts bigint;v_deleted bigint:=0;v_rows bigint;
+ v_progress bigint;v_remaining bigint;v_round integer;spec record;
+BEGIN
+ SELECT * INTO v_request FROM workspace_private.workspace_closure_requests
+ WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
+ IF NOT FOUND OR v_request.objects_prepared_at IS NULL
+ THEN RAISE EXCEPTION 'prepared active closure required' USING ERRCODE='55000'; END IF;
+ v_plan:=public.candidate_workspace_closure_execution_plan(p_request);
+ IF NOT (v_plan->>'ready')::boolean THEN RAISE EXCEPTION 'closure plan not ready' USING ERRCODE='55000'; END IF;
+ SELECT count(*) INTO v_missing FROM (
+  SELECT 'media'::text kind,object_key FROM r2_private.media_objects
+   WHERE organization_id=v_request.organization_id AND state<>'released'
+  UNION ALL
+  SELECT 'legacy',object_key FROM r2_private.legacy_copies
+   WHERE split_part(source_name,'/',1)=v_request.organization_id::text AND state IN ('active','delete_pending')
+ ) o WHERE NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_object_receipts r
+  WHERE r.request_id=p_request AND r.kind=o.kind AND r.object_key=o.object_key AND r.status='deleted');
+ IF v_missing<>0 OR EXISTS(SELECT 1 FROM workspace_private.workspace_closure_object_receipts
+  WHERE request_id=p_request AND status<>'deleted')
+ THEN RAISE EXCEPTION 'verified R2 deletion receipts required' USING ERRCODE='55000'; END IF;
+ SELECT count(*) INTO v_receipts FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ SELECT m.user_id INTO v_owner_account FROM public.organization_memberships m
+ WHERE m.organization_id=v_request.organization_id AND m.relationship='owner' LIMIT 1;
+ IF v_owner_account IS NULL THEN RAISE EXCEPTION 'owner account required' USING ERRCODE='55000'; END IF;
+ SELECT coalesce(array_agg(DISTINCT user_id),'{}'::uuid[]) INTO v_auth_ids
+ FROM public.organization_memberships WHERE organization_id=v_request.organization_id;
+ IF NOT (v_owner_account=ANY(v_auth_ids)) THEN v_auth_ids:=array_append(v_auth_ids,v_owner_account); END IF;
+
+ -- Delete only rows carrying the exact tenant column. FK failures are retried
+ -- after their child tables; unresolved or unscoped references roll back all work.
+ FOR v_round IN 1..100 LOOP
+  v_progress:=0;
+  FOR spec IN
+   SELECT n.nspname schema_name,c.relname table_name
+   FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+   JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='organization_id' AND NOT a.attisdropped
+   WHERE c.relkind IN ('r','p') AND n.nspname IN ('public','private','workspace_private','r2_private')
+    AND NOT (n.nspname='public' AND c.relname='organizations')
+    AND NOT (n.nspname='workspace_private' AND c.relname IN ('workspace_closure_requests','workspace_closure_final_audit'))
+   ORDER BY n.nspname,c.relname
+  LOOP
+   BEGIN
+    EXECUTE format('DELETE FROM %I.%I WHERE organization_id=$1',spec.schema_name,spec.table_name)
+     USING v_request.organization_id;
+    GET DIAGNOSTICS v_rows=ROW_COUNT;v_progress:=v_progress+v_rows;v_deleted:=v_deleted+v_rows;
+   EXCEPTION WHEN foreign_key_violation THEN NULL;
+   END;
+  END LOOP;
+  EXIT WHEN v_progress=0;
+ END LOOP;
+ v_remaining:=0;
+ FOR spec IN
+  SELECT n.nspname schema_name,c.relname table_name
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='organization_id' AND NOT a.attisdropped
+  WHERE c.relkind IN ('r','p') AND n.nspname IN ('public','private','workspace_private','r2_private')
+   AND NOT (n.nspname='public' AND c.relname='organizations')
+   AND NOT (n.nspname='workspace_private' AND c.relname IN ('workspace_closure_requests','workspace_closure_final_audit'))
+ LOOP
+  EXECUTE format('SELECT count(*) FROM %I.%I WHERE organization_id=$1',spec.schema_name,spec.table_name)
+   INTO v_rows USING v_request.organization_id;
+  v_remaining:=v_remaining+v_rows;
+ END LOOP;
+ IF v_remaining<>0 THEN RAISE EXCEPTION 'tenant rows remain after ordered cleanup' USING ERRCODE='55000'; END IF;
+ DELETE FROM r2_private.legacy_copies WHERE split_part(source_name,'/',1)=v_request.organization_id::text;
+ GET DIAGNOSTICS v_rows=ROW_COUNT;v_deleted:=v_deleted+v_rows;
+ DELETE FROM public.organizations WHERE id=v_request.organization_id;
+ IF NOT FOUND THEN RAISE EXCEPTION 'organization deletion not confirmed' USING ERRCODE='55000'; END IF;
+ v_deleted:=v_deleted+1;
+ IF EXISTS(SELECT 1 FROM public.profiles WHERE organization_id=v_request.organization_id)
+ OR EXISTS(SELECT 1 FROM public.organization_memberships WHERE organization_id=v_request.organization_id)
+ OR EXISTS(SELECT 1 FROM public.organizations WHERE id=v_request.organization_id)
+ THEN RAISE EXCEPTION 'tenant identity rows remain' USING ERRCODE='55000'; END IF;
+ IF EXISTS(SELECT 1 FROM unnest(v_auth_ids) a(id) WHERE NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=a.id))
+ THEN RAISE EXCEPTION 'Auth identity was not preserved' USING ERRCODE='55000'; END IF;
+ DELETE FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ INSERT INTO workspace_private.workspace_closure_final_audit(request_id,organization_id,owner_account_id,completed_at,deleted_rows,r2_receipts,preserved_auth_ids)
+ VALUES(p_request,v_request.organization_id,v_owner_account,clock_timestamp(),v_deleted,v_receipts,v_auth_ids);
+ UPDATE workspace_private.workspace_closure_requests SET completed_at=clock_timestamp() WHERE id=p_request;
+ RETURN jsonb_build_object('request_id',p_request,'organization_id',v_request.organization_id,
+  'completed',true,'deleted_rows',v_deleted,'r2_receipts',v_receipts,'auth_preserved',cardinality(v_auth_ids));
+END $closure$;
+REVOKE ALL ON FUNCTION public.candidate_finalize_workspace_closure(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_finalize_workspace_closure(uuid) TO service_role;
 
 -- Installed only at the end of the candidate database contract. A configured
 -- Edge runtime cannot activate against a legacy or incomplete database.

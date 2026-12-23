@@ -152,3 +152,37 @@ BEGIN
  THEN RAISE EXCEPTION 'closure worker status invalid'; END IF;
 END $closure_acceptance$;
 RESET ROLE;
+
+-- Finalization is service-only and atomic. Synthetic tenant B is removed only
+-- after every frozen object has a deletion receipt; Auth and tenant D survive.
+RESET ROLE;
+UPDATE workspace_private.workspace_closure_object_receipts SET status='deleted',deleted_at=coalesce(deleted_at,clock_timestamp()),
+ receipt=coalesce(receipt,'fixture-r2-delete-204-head-404'),lease_token=NULL,lease_until=NULL
+ WHERE request_id='ef720000-0000-4000-8000-000000000002';
+DO $closure_acceptance$ BEGIN
+ IF has_function_privilege('anon','public.candidate_finalize_workspace_closure(uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.candidate_finalize_workspace_closure(uuid)','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.candidate_finalize_workspace_closure(uuid)','EXECUTE')
+ OR has_table_privilege('service_role','workspace_private.workspace_closure_final_audit','SELECT')
+ THEN RAISE EXCEPTION 'closure finalizer ACL invalid'; END IF;
+END $closure_acceptance$;
+SET LOCAL ROLE service_role;
+DO $closure_acceptance$ DECLARE v jsonb;
+BEGIN
+ v:=public.candidate_finalize_workspace_closure('ef720000-0000-4000-8000-000000000002');
+ IF NOT (v->>'completed')::boolean OR (v->>'auth_preserved')::integer<1
+ THEN RAISE EXCEPTION 'closure finalization result invalid'; END IF;
+END $closure_acceptance$;
+RESET ROLE;
+DO $closure_acceptance$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.organizations WHERE id='ac720000-0000-4000-8000-000000000002')
+ OR EXISTS(SELECT 1 FROM public.profiles WHERE organization_id='ac720000-0000-4000-8000-000000000002')
+ OR EXISTS(SELECT 1 FROM public.organization_memberships WHERE organization_id='ac720000-0000-4000-8000-000000000002')
+ OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002')
+ OR NOT EXISTS(SELECT 1 FROM public.organizations WHERE id=current_setting('ci.canonical_d_org')::uuid)
+ OR NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
+  WHERE id='ef720000-0000-4000-8000-000000000002' AND completed_at IS NOT NULL)
+ OR NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_final_audit
+  WHERE request_id='ef720000-0000-4000-8000-000000000002' AND owner_account_id='bc720000-0000-4000-8000-000000000002')
+ THEN RAISE EXCEPTION 'closure finalization isolation invalid'; END IF;
+END $closure_acceptance$;

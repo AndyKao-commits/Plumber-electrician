@@ -367,3 +367,11 @@
 - 新增每批最多 25 個物件、5 分鐘租約及 `SKIP LOCKED` claim；並行 worker 不會取得同一筆有效租約。只有符合 request、kind、object key、lease token 且未過期的成功刪除才能寫入回執。
 - Worker 候選沿用既有簽章 R2 transport，逐筆執行 DELETE 後再以 HEAD 404 確認不存在，才寫入回執；DELETE、HEAD 或回執任一步不確定即停止，不在同次執行自動重試。已成功項目保持完成，未完成租約過期後才可由明確下一次操作續跑。
 - 本候選只有純函式與隔離 transport 測試，尚未註冊成可部署 endpoint、未讀正式金鑰、未呼叫真實 R2。資料庫與 Auth 刪除仍未開始。
+
+
+### 團隊資料庫原子清除與 Auth 保留（候選）
+- 前一筆 `f6ba48d90611c572d2761cc923264d924c9b9a39` Build #793、Database #671、LINE #633、Phone #134 全數通過，R2 worker 租約與失敗續跑候選結案。
+- 新增僅 `service_role` 可呼叫的原子 finalizer。必須已完成清冊準備、等待期及備份還原驗證，且當下每個 R2／legacy 物件都有 deleted 回執；新增或遺漏物件、pending／deleting 租約均拒絕。
+- Finalizer 只刪除精確 organization UUID 的應用資料，依外鍵重試子表至父表；任何未歸屬或未解決外鍵使整個交易回滾。最後才刪 organization，並驗證 profile、membership 與 tenant row 已清空。
+- 團隊解散不是刪除人類帳號：先保存該團隊所有 membership 對應 Auth ID，清除後逐一確認 `auth.users` 仍存在。完成摘要寫入無團隊外鍵的私有 final audit，保存 request、原團隊 UUID、owner Auth、刪除列數、R2 回執數及保留 Auth IDs；一般角色及 service role 都不能直接讀表。
+- CI 使用 rollback 內的合成團隊執行真正 SQL DELETE，並確認另一團隊與 Auth 身分未受影響。尚未變成歷史 Migration、未連正式資料庫或 R2；正式接合前仍需使用正式 schema ledger、受控備份及回復演練。
