@@ -107,7 +107,7 @@ END $$;
 SAVEPOINT before_candidate;
 \ir fixtures/canonical_workspace_session_candidate.sql
 SELECT pg_temp.assert_legacy_cutover_rows_unchanged();
-DO $ BEGIN
+DO $cutover$ BEGIN
  IF EXISTS(SELECT 1 FROM public.organization_memberships
   WHERE id=(SELECT membership_id FROM workspace_private.candidate_departed_memberships
    WHERE profile_id='bc730000-0000-4000-8000-000000000002'))
@@ -119,7 +119,7 @@ DO $ BEGIN
   WHERE conrelid='public.organization_memberships'::regclass
    AND conname='organization_memberships_user_id_fkey' AND NOT convalidated)
  THEN RAISE EXCEPTION 'legacy membership reconciliation or Auth FK validation failed'; END IF;
-END $;
+END $cutover$;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc730000-0000-4000-8000-000000000001',true);
 SELECT set_config('request.jwt.claims','{"sub":"bc730000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc730000-0000-4000-8000-000000000001","role":"authenticated"}',true);
