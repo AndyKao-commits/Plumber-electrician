@@ -1,7 +1,7 @@
 import { beforeEach,afterEach,describe,expect,it,vi } from 'vitest'
-import { switchFormalWorkspace,provisionWorkspace,createWorkspaceInvite,leaveJoinedWorkspace } from './workspaceSession'
+import { switchFormalWorkspace,provisionWorkspace,createWorkspaceInvite,leaveJoinedWorkspace,endDepartedWorkspaceSession } from './workspaceSession'
 const f=vi.hoisted(()=>({invoke:vi.fn(),rpc:vi.fn(),candidate:false,verify:vi.fn(),profile:vi.fn(),sourceSignOut:vi.fn(),nextSignOut:vi.fn(),stop:vi.fn(),client:vi.fn(),pushStop:vi.fn(),online:true}))
-vi.mock('./supabase',()=>({supabase:{rpc:f.rpc,functions:{invoke:f.invoke},auth:{signOut:f.sourceSignOut}},createWorkspaceClient:f.client,WORKSPACE_SESSION_KEY:'active-key'}))
+vi.mock('./supabase',()=>({supabase:{rpc:f.rpc,functions:{invoke:f.invoke},auth:{signOut:f.sourceSignOut,stopAutoRefresh:f.stop}},createWorkspaceClient:f.client,WORKSPACE_SESSION_KEY:'active-key'}))
 vi.mock('./phoneNotifications',()=>({stopPhoneNotificationsOnLogout:f.pushStop}))
 vi.mock('./supabaseConfig',()=>({isPreviewReadOnly:()=>false,isCanonicalWorkspaceCandidate:()=>f.candidate}))
 vi.mock('@/lib/connectivity',()=>({isBrowserOnline:()=>f.online}))
@@ -11,7 +11,7 @@ let storage:Map<string,string>,replace:ReturnType<typeof vi.fn>,events:EventTarg
 beforeEach(()=>{
  vi.resetAllMocks();f.online=true;f.candidate=false;storage=new Map();replace=vi.fn();events=new EventTarget()
  vi.stubGlobal('window',Object.assign(events,{location:{replace}}))
- vi.stubGlobal('sessionStorage',{setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)})
+ vi.stubGlobal('sessionStorage',{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)})
  f.invoke.mockResolvedValue({data:target,error:null})
  f.verify.mockResolvedValue({data:{session:{},user:{id:actor}},error:null})
  f.profile.mockResolvedValue({data:{id:actor,organization_id:org,account_status:'active'},error:null})
@@ -21,6 +21,17 @@ beforeEach(()=>{
 })
 afterEach(()=>vi.unstubAllGlobals())
 describe('immutable workspace session switch',()=>{
+ it('discards a confirmed sole departure tab even if remote sign-out fails',async()=>{
+  f.candidate=true
+  const key='eg-workspace-00000000-0000-4000-8000-000000000011'
+  storage.set('active-key',key);storage.set(key,'local credential')
+  f.sourceSignOut.mockRejectedValueOnce(Error('offline'))
+  await endDepartedWorkspaceSession()
+  expect(f.stop).toHaveBeenCalledOnce()
+  expect(storage.has(key)).toBe(false)
+  expect(storage.has('active-key')).toBe(false)
+  expect(replace).toHaveBeenCalledWith('/login')
+ })
  it('only selects by team, verifies actual actor and organization, reloads with a new tab-local key',async()=>{
   await switchFormalWorkspace(org)
   expect(f.invoke).toHaveBeenCalledWith('workspace-session',{body:{action:'switch',organizationId:org}})

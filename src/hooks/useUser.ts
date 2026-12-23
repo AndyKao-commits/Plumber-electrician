@@ -28,9 +28,9 @@ export function useUser() {
   })
 
   const loginPassword = useMutation({
-    mutationFn: async (input: { account: string; password: string; mfa?: CandidateMfaInput }) => {
+    mutationFn: async (input: { account: string; password: string; mfa?: CandidateMfaInput; rejoinCode?: string }) => {
       if (!formal) throw new Error('系統連線設定異常')
-      return supabaseRepos.signIn(input.account, input.password, input.mfa)
+      return supabaseRepos.signIn(input.account, input.password, input.mfa, input.rejoinCode)
     },
     onSuccess: async (user) => {
       await queryClient.cancelQueries()

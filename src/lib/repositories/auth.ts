@@ -43,7 +43,7 @@ export const authRepos = {
     return mapUser({ ...data, email: data.email ?? auth.user.email ?? null })
   },
 
-  async signIn(account: string, password: string, mfa?: CandidateMfaInput): Promise<AppUser> {
+  async signIn(account: string, password: string, mfa?: CandidateMfaInput, rejoinCode?: string): Promise<AppUser> {
     const client = sb()
     let authEmail: string
     try {
@@ -62,10 +62,28 @@ export const authRepos = {
       try {
         const factorId = await verifyCandidateLoginMfa(client.auth, data.user.id, mfa)
         const current = await this.getCurrentUser()
-        if (current) return current
+        if (current) {
+          if (rejoinCode) throw new AppError('已有團隊身分，請使用一般登入')
+          return current
+        }
         // Only an explicit password login may discover a remaining membership.
         // A refresh of a revoked/bound session must never change its team.
-        const {data:target,error:targetError}=await client.rpc('candidate_login_fallback_target')
+        let target: unknown, targetError: unknown
+        if (rejoinCode) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rejoinCode))
+            throw new AppError('請輸入有效邀請碼')
+          const joined = await runOnlineOperation(async check=>{
+            const result=await client.rpc('candidate_rejoin_departed_workspace',{p_invite:rejoinCode})
+            check()
+            if(result.error)throw new AppError('無法確認重新加入，請確認邀請碼或改用一般登入')
+            return result.data
+          })
+          if(typeof joined?.profile_id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(joined.profile_id))throw new AppError('無法確認重新加入，請改用一般登入')
+          target=joined?.organization_id
+        } else {
+          const result=await client.rpc('candidate_login_fallback_target')
+          target=result.data;targetError=result.error
+        }
         if(targetError||typeof target!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target))
           throw new AppError('尚未確認有效團隊身分')
         const {switchFormalWorkspace}=await import('@/lib/workspaceSession')

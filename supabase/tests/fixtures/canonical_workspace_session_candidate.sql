@@ -24,7 +24,8 @@ CREATE TABLE workspace_private.candidate_departed_memberships (
  account_id uuid NOT NULL,
  organization_id uuid NOT NULL,
  profile_id uuid NOT NULL UNIQUE,
- departed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+ departed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ last_membership boolean NOT NULL DEFAULT false
 );
 ALTER TABLE workspace_private.candidate_departed_memberships ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON workspace_private.candidate_departed_memberships FROM PUBLIC,anon,authenticated,service_role;
@@ -51,6 +52,16 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_
 $$;
 REVOKE ALL ON FUNCTION workspace_private.candidate_session_aal(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- A last-team departure invalidates every earlier session, including unbound
+-- sessions. Dual-team departure does not invalidate the surviving team.
+CREATE FUNCTION workspace_private.candidate_after_last_departure(p_account uuid,p_session uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_account AND s.created_at IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM workspace_private.candidate_departed_memberships d
+  WHERE d.account_id=p_account AND d.last_membership AND d.departed_at>=s.created_at))
+$$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_after_last_departure(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 -- Only the trusted switch service may bind a fresh session. The verified
 -- session must belong to the same canonical account; membership is checked
 -- again on every request. A scope row is deliberately retained as a tombstone
@@ -60,6 +71,8 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_tem
 DECLARE v_profile uuid; v_session_count int; v_source_aal text; v_fresh_aal text;
 BEGIN
  IF p_account IS NULL OR p_source_session IS NULL OR p_session IS NULL OR p_org IS NULL OR p_source_session=p_session
+ OR NOT workspace_private.candidate_after_last_departure(p_account,p_source_session)
+ OR NOT workspace_private.candidate_after_last_departure(p_account,p_session)
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN
   RAISE EXCEPTION 'invalid canonical session' USING ERRCODE='42501';
@@ -97,6 +110,7 @@ DECLARE v_scope workspace_private.candidate_session_scopes%ROWTYPE; v_profile uu
 BEGIN
  IF p_account IS NULL OR p_session IS NULL
  OR workspace_private.candidate_session_aal(p_account,p_session) IS NULL
+ OR NOT workspace_private.candidate_after_last_departure(p_account,p_session)
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password) THEN RETURN NULL; END IF;
  SELECT * INTO v_scope FROM workspace_private.candidate_session_scopes WHERE session_id=p_session;
@@ -194,6 +208,7 @@ DECLARE v_current uuid;
 BEGIN
  IF p_account IS NULL OR p_source_session IS NULL
  OR workspace_private.candidate_session_aal(p_account,p_source_session) IS NULL
+ OR NOT workspace_private.candidate_after_last_departure(p_account,p_source_session)
  OR EXISTS(SELECT 1 FROM workspace_private.account_actors WHERE actor_id=p_account)
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=p_account AND NOT must_change_password)
  THEN RETURN NULL; END IF;
@@ -237,6 +252,22 @@ END $$;
 REVOKE ALL ON FUNCTION public.candidate_login_fallback_target() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_login_fallback_target() TO authenticated;
 
+-- Only a fresh verified session of an account which voluntarily left its
+-- last team may redeem a new invitation without a current business scope.
+CREATE FUNCTION workspace_private.candidate_rejoinable_session(p_account uuid,p_session uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT workspace_private.candidate_session_aal(p_account,p_session) IS NOT NULL
+ AND workspace_private.candidate_after_last_departure(p_account,p_session)
+ AND EXISTS(SELECT 1 FROM public.profiles p WHERE p.id=p_account
+  AND p.account_status='disabled' AND NOT p.must_change_password)
+ AND EXISTS(SELECT 1 FROM workspace_private.candidate_departed_memberships d
+  WHERE d.account_id=p_account AND d.last_membership)
+ AND NOT EXISTS(SELECT 1 FROM public.organization_memberships m WHERE m.user_id=p_account)
+ AND NOT EXISTS(SELECT 1 FROM workspace_private.account_actors a WHERE a.actor_id=p_account)
+ AND NOT EXISTS(SELECT 1 FROM workspace_private.candidate_session_scopes s WHERE s.session_id=p_session)
+$$;
+REVOKE ALL ON FUNCTION workspace_private.candidate_rejoinable_session(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 -- Provisioning now creates only a team profile, never an Auth user. All
 -- invitation/slot changes are atomic and the canonical account is locked.
 CREATE FUNCTION public.candidate_provision_workspace(p_account uuid,p_session uuid,p_invite uuid,p_name text)
@@ -245,7 +276,8 @@ DECLARE v_root public.profiles%ROWTYPE; v_invite workspace_private.invites%ROWTY
  v_profile uuid:=gen_random_uuid(); v_org uuid; v_role text; v_rel text;
 BEGIN
  SELECT * INTO v_root FROM public.profiles WHERE id=p_account FOR UPDATE;
- IF NOT FOUND OR workspace_private.candidate_profile_for(p_account,p_session) IS NULL
+ IF NOT FOUND OR (workspace_private.candidate_profile_for(p_account,p_session) IS NULL
+ AND NOT (p_invite IS NOT NULL AND p_name IS NULL AND workspace_private.candidate_rejoinable_session(p_account,p_session)))
  OR (p_invite IS NULL)=(p_name IS NULL) THEN RAISE EXCEPTION 'invalid source or action' USING ERRCODE='42501'; END IF;
  IF p_invite IS NOT NULL THEN
   SELECT * INTO v_invite FROM workspace_private.invites WHERE code=p_invite FOR UPDATE;
@@ -283,6 +315,21 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.candidate_provision_my_workspace(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_provision_my_workspace(uuid,text) TO authenticated;
+
+CREATE FUNCTION public.candidate_rejoin_departed_workspace(p_invite uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_sid text:=auth.jwt()->>'session_id'; v_aal text;
+BEGIN
+ IF p_invite IS NULL OR v_sid IS NULL OR v_sid !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+ THEN RAISE EXCEPTION 'invalid invitation or session' USING ERRCODE='42501'; END IF;
+ v_aal:=workspace_private.candidate_session_aal(auth.uid(),v_sid::uuid);
+ IF v_aal IS NULL OR (auth.jwt()->>'aal') IS DISTINCT FROM v_aal
+ OR NOT workspace_private.candidate_rejoinable_session(auth.uid(),v_sid::uuid)
+ THEN RAISE EXCEPTION 'fresh departed account required' USING ERRCODE='42501'; END IF;
+ RETURN public.candidate_provision_workspace(auth.uid(),v_sid::uuid,p_invite,NULL);
+END $$;
+REVOKE ALL ON FUNCTION public.candidate_rejoin_departed_workspace(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_rejoin_departed_workspace(uuid) TO authenticated;
 
 -- The inviter is the scoped business profile, not the canonical Auth subject.
 -- Serialize invitation issuance against the current owner profile.
@@ -340,13 +387,13 @@ END $$;
 REVOKE ALL ON FUNCTION public.candidate_set_member_status(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_set_member_status(uuid,text) TO authenticated;
 
--- Voluntary departure is initiated from the account's surviving owned team.
--- This avoids stranding the account or mutating the current session's scope.
+-- Voluntary departure is initiated from the surviving owned team, or the
+-- sole joined team itself. The latter revokes all pre-departure sessions.
 -- Bind the request to the exact membership instance, not just an org ID.
 CREATE FUNCTION public.candidate_leave_joined_workspace(p_membership uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE v_account uuid:=auth.uid(); v_source uuid; v_owned_org uuid;
- v_member public.organization_memberships%ROWTYPE; v_profile public.profiles%ROWTYPE;
+ v_member public.organization_memberships%ROWTYPE; v_profile public.profiles%ROWTYPE; v_last boolean;
 BEGIN
  IF p_membership IS NULL OR v_account IS NULL THEN RAISE EXCEPTION 'invalid departure' USING ERRCODE='42501'; END IF;
  PERFORM 1 FROM public.profiles WHERE id=v_account FOR UPDATE;
@@ -355,23 +402,26 @@ BEGIN
  JOIN public.organization_memberships m ON m.user_id=v_account AND m.organization_id=p.organization_id
  WHERE p.id=v_source AND p.role::text IN ('boss','owner') AND p.account_status='active'
  AND NOT p.must_change_password AND m.relationship='owner' FOR UPDATE OF p,m;
- IF NOT FOUND THEN RAISE EXCEPTION 'switch to owned team first' USING ERRCODE='42501'; END IF;
+ v_last:=v_owned_org IS NULL;
  SELECT * INTO v_member FROM public.organization_memberships WHERE id=p_membership AND user_id=v_account
- AND relationship='member' AND organization_id<>v_owned_org FOR UPDATE;
+ AND relationship='member' AND (v_last OR organization_id<>v_owned_org) FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'invalid departure membership' USING ERRCODE='42501'; END IF;
  SELECT p.* INTO v_profile FROM public.profiles p
  WHERE p.id=coalesce((SELECT a.actor_id FROM workspace_private.account_actors a
  WHERE a.account_id=v_account AND a.organization_id=v_member.organization_id),v_account)
  AND p.organization_id=v_member.organization_id AND p.role::text NOT IN ('boss','owner') FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'invalid departure profile' USING ERRCODE='42501'; END IF;
+ IF v_last AND (v_source IS DISTINCT FROM v_profile.id OR
+  (SELECT count(*) FROM public.organization_memberships WHERE user_id=v_account)<>1)
+ THEN RAISE EXCEPTION 'switch to owned team first' USING ERRCODE='42501'; END IF;
  IF EXISTS(SELECT 1 FROM public.attendance WHERE user_id=v_profile.id AND organization_id=v_member.organization_id AND status='clocked_in')
  OR EXISTS(SELECT 1 FROM public.line_flow_drafts WHERE profile_id=v_profile.id AND organization_id=v_member.organization_id
  AND flow_status IN ('collecting','awaiting_confirmation','processing','paused'))
  OR EXISTS(SELECT 1 FROM r2_private.media_objects WHERE actor_id=v_profile.id AND organization_id=v_member.organization_id
  AND state IN ('reserved','writing','delete_pending'))
  THEN RAISE EXCEPTION 'unfinished team work' USING ERRCODE='55000'; END IF;
- INSERT INTO workspace_private.candidate_departed_memberships(membership_id,account_id,organization_id,profile_id)
- VALUES(v_member.id,v_account,v_member.organization_id,v_profile.id);
+ INSERT INTO workspace_private.candidate_departed_memberships(membership_id,account_id,organization_id,profile_id,last_membership)
+ VALUES(v_member.id,v_account,v_member.organization_id,v_profile.id,v_last);
  UPDATE public.profiles SET account_status='disabled' WHERE id=v_profile.id;
  -- Remove only the live mapping/slot. Retain every profile and business row.
  DELETE FROM workspace_private.account_actors WHERE account_id=v_account AND organization_id=v_member.organization_id;

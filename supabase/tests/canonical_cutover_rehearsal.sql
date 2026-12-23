@@ -127,6 +127,9 @@ DO $$ BEGIN
  OR to_regclass('workspace_private.candidate_session_scopes') IS NOT NULL
  OR to_regclass('workspace_private.candidate_departed_memberships') IS NOT NULL
  OR to_regprocedure('public.candidate_leave_joined_workspace(uuid)') IS NOT NULL
+ OR to_regprocedure('public.candidate_rejoin_departed_workspace(uuid)') IS NOT NULL
+ OR to_regprocedure('workspace_private.candidate_rejoinable_session(uuid,uuid)') IS NOT NULL
+ OR to_regprocedure('workspace_private.candidate_after_last_departure(uuid,uuid)') IS NOT NULL
  OR to_regprocedure('public.candidate_export_team_records(uuid)') IS NOT NULL
  OR to_regprocedure('public.candidate_export_attachment_manifest(uuid)') IS NOT NULL
  OR to_regprocedure('workspace_private.candidate_team_export_snapshot(uuid)') IS NOT NULL

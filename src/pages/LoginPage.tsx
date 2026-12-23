@@ -23,6 +23,7 @@ export function LoginPage() {
 
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
+  const [rejoinCode,setRejoinCode]=useState('')
   const candidate = isCanonicalWorkspaceCandidate()
   const [factors, setFactors] = useState<CandidateFactor[]>([])
   const [factorId, setFactorId] = useState('')
@@ -61,7 +62,7 @@ export function LoginPage() {
     if (codeField) codeField.value = ''
     if (candidate) setPassword('')
     try {
-      await loginWithPassword({ account, password, ...(candidate && code ? { mfa: { code, factorId: factorId || undefined } } : {}) })
+      await loginWithPassword({ account, password, ...(candidate&&rejoinCode.trim()?{rejoinCode:rejoinCode.trim()}:{}), ...(candidate && code ? { mfa: { code, factorId: factorId || undefined } } : {}) })
     } catch (error) {
       if (candidate && error instanceof CandidateMfaRequired) {
         setFactors(error.factors)
@@ -96,7 +97,7 @@ export function LoginPage() {
                   autoComplete="username"
                   disabled={candidate && isLoggingIn}
                   value={account}
-                  onChange={(e) => { setAccount(e.target.value); setFactors([]); setFactorId('') }}
+                  onChange={(e) => { setAccount(e.target.value); setFactors([]); setFactorId(''); setRejoinCode('') }}
                   required
                 />
               </div>
@@ -113,6 +114,14 @@ export function LoginPage() {
                   required
                 />
               </div>
+              {candidate && <details open={rejoinCode?true:undefined}>
+                <summary>已退出團隊，持新邀請碼重新加入</summary>
+                <div className="field">
+                  <label htmlFor="login-rejoin">一次性團隊邀請碼</label>
+                  <input id="login-rejoin" value={rejoinCode} onChange={e=>setRejoinCode(e.target.value)} disabled={isLoggingIn} maxLength={64} autoComplete="off"/>
+                  <small className="muted">使用原帳號及密碼。若加入已成功但切換中斷，清空邀請碼後重新登入。</small>
+                </div>
+              </details>}
               {candidate && factors.length > 0 && <div className="field">
                 <label htmlFor="login-factor">驗證器</label>
                 <select id="login-factor" value={factorId} onChange={e=>setFactorId(e.target.value)} disabled={isLoggingIn}>

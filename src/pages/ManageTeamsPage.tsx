@@ -3,7 +3,7 @@ import { downloadTeamRecords } from '@/lib/teamRecordsExport'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { CandidateWorkspaceReauth } from '@/components/CandidateWorkspaceReauth'
 import type { WorkspaceReauth } from '@/lib/workspaceSession'
-import { createWorkspaceInvite, leaveJoinedWorkspace, provisionWorkspace, switchFormalWorkspace } from '@/lib/workspaceSession'
+import { createWorkspaceInvite, endDepartedWorkspaceSession, leaveJoinedWorkspace, provisionWorkspace, switchFormalWorkspace } from '@/lib/workspaceSession'
 import { TeamStorageUsage } from '@/components/TeamStorageUsage'
 import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
 import { useState } from 'react'
@@ -102,13 +102,15 @@ export function ManageTeamsPage() {
     finally{setBusy(false)}
   }
   const joined=activeTeams.find(t=>!t.owned)
-  const canLeave=candidate&&actualOwner&&activeTeams.some(t=>t.owned&&t.id===user.organizationId)&&Boolean(joined?.membershipId)
+  const soleLeave=activeTeams.length===1&&joined?.id===user.organizationId&&joined.switchable
+  const canLeave=candidate&&Boolean(joined?.membershipId)&&(soleLeave||actualOwner&&activeTeams.some(t=>t.owned&&t.id===user.organizationId))
   async function leave() {
     if(!canLeave||!joined?.membershipId||busy||switching||
-      !window.confirm('確定退出 '+(joined.name||'加入的團隊')+'？退出後將無法存取該團隊，既有出勤、帳務與照片仍由原團隊保留。重新加入需要新邀請。'))return
+      !window.confirm('確定退出 '+(joined.name||'加入的團隊')+'？退出後將無法存取該團隊，既有出勤、帳務與照片仍由原團隊保留。重新加入需要新邀請。'+(soleLeave?'這是唯一團隊，退出後將登出。':'')))return
     setBusy(true);setSwitchError('');setFeedback('')
     try {
       await leaveJoinedWorkspace(joined.membershipId,joined.id)
+      if(soleLeave){await endDepartedWorkspaceSession();return}
       setFeedback('已退出團隊，原團隊歷史紀錄仍保留。')
     } catch(e){setSwitchError(e instanceof Error?e.message:'無法確認退出結果，請重新讀取。')}
     finally{await membershipQuery.refetch();setBusy(false)}
@@ -146,10 +148,10 @@ export function ManageTeamsPage() {
       </>}
     </section>}
     {canLeave && <section className="panel stack"><SectionHeading icon="team">退出加入的團隊</SectionHeading>
-      <p className="muted">只會退出 {joined?.name||'加入的團隊'}，不會刪除原團隊紀錄或影響自己的團隊。</p>
+      <p className="muted">只會退出 {joined?.name||'加入的團隊'}，不會刪除原團隊紀錄。{soleLeave?'退出後將登出，保留原帳號，日後可持新邀請碼登入。':'不影響自己的團隊。'}</p>
       <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void leave()}>退出 {joined?.name||'加入的團隊'}</button>
     </section>}
-    {candidate && !canLeave && joined && <small className="muted">退出前請先切換至自己仍啟用的團隊；僅加入一個團隊的帳號目前請由平台協助處理退出。</small>}
+    {candidate && !canLeave && joined && <small className="muted">若仍擁有自己的團隊，請先切換至自有團隊；停權或無法確認的成員資格請聯絡平台。</small>}
     {canViewDirectory && <section className="panel stack"><Link className="btn btn-primary" to="/access"><WorkIcon name="team" /> 管理成員／開通帳號</Link></section>}
     {actualOwner && membershipQuery.isSuccess && <section className="panel stack"><SectionHeading icon="team">邀請既有帳號加入</SectionHeading>
       <label htmlFor="invite-role">成員身分</label><select id="invite-role" value={inviteRole} onChange={e=>{setInviteRole(e.target.value==='admin'?'admin':'member');setInviteCode('')}} disabled={busy||switching}><option value="member">師傅</option><option value="admin">管理員</option></select>

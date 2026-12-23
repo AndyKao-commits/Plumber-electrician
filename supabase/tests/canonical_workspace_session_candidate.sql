@@ -390,4 +390,5 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 \ir fixtures/canonical_team_export_acceptance.sql
+\ir fixtures/canonical_sole_departure_acceptance.sql
 ROLLBACK;

@@ -50,7 +50,7 @@ export async function provisionWorkspace(action:'create'|'join',value:string):Pr
   })
 }
 
-/** Leave only the exact joined membership while retaining the owned team. */
+/** Leave only the exact joined membership. The server revokes sole-team access. */
 export async function leaveJoinedWorkspace(membershipId:string,organizationId:string):Promise<void> {
   if(!supabase||isPreviewReadOnly()||!isCanonicalWorkspaceCandidate()||!uuid.test(membershipId)||!uuid.test(organizationId))
     throw new Error('無法確認退出團隊資訊')
@@ -60,6 +60,19 @@ export async function leaveJoinedWorkspace(membershipId:string,organizationId:st
     if(error?.code==='55000')throw new Error('該團隊仍有未下班、未完成 LINE 操作或照片處理，請先完成或請團隊老闆協助。')
     if(error||data!==organizationId)throw new Error('無法確認退出結果，請重新讀取團隊清單。')
   })
+}
+
+/** After confirmed last-team departure, discard the entire tab scope. */
+export async function endDepartedWorkspaceSession():Promise<void> {
+  if(!supabase||!isCanonicalWorkspaceCandidate())throw new Error('無法確認團隊身分')
+  try {await stopPhoneNotificationsOnLogout()}catch{/* disabled server scope remains authoritative */}
+  try {await supabase.auth.stopAutoRefresh()}catch{/* scope is already revoked */}
+  try {await supabase.auth.signOut({scope:'local'})}catch{/* discard local credentials regardless */}
+  try {
+    const key=sessionStorage.getItem(WORKSPACE_SESSION_KEY)
+    if(key&&/^eg-workspace-[0-9a-f-]{36}$/.test(key))sessionStorage.removeItem(key)
+    sessionStorage.removeItem(WORKSPACE_SESSION_KEY)
+  } finally {window.location.replace('/login')}
 }
 
 /** Execute switch using a fresh tab-local session and full document reload.

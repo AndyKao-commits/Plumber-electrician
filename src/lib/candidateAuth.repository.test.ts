@@ -71,6 +71,27 @@ describe('candidate application repository scope',()=>{
   expect(f.rpc).not.toHaveBeenCalledWith('candidate_login_fallback_target')
   expect(f.switchTeam).not.toHaveBeenCalled()
  })
+ it('redeems an invitation only after authentication and MFA, then requires fresh scope handoff',async()=>{
+  vi.stubGlobal('window',new EventTarget())
+  try {
+   f.verifyMfa.mockResolvedValue('verified-factor')
+   f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:{organization_id:org,profile_id:profile},error:null})
+   f.switchTeam.mockRejectedValue(Error('switch refused'))
+   await expect(authRepos.signIn('fixture@example.invalid','password',{code:'123456'},org)).rejects.toThrow('switch refused')
+   expect(f.rpc).toHaveBeenLastCalledWith('candidate_rejoin_departed_workspace',{p_invite:org})
+   expect(f.switchTeam).toHaveBeenCalledWith(org,{password:'password',totp:{factorId:'verified-factor',code:'123456'}},'/login')
+   expect(f.signOut).toHaveBeenCalledWith({scope:'local'})
+  } finally {vi.unstubAllGlobals()}
+ })
+ it('does not redeem when current membership exists, MFA fails, or invitation is invalid',async()=>{
+  await expect(authRepos.signIn('fixture@example.invalid','password',undefined,org)).rejects.toThrow('已有團隊身分')
+  f.verifyMfa.mockRejectedValueOnce(Error('MFA failed'))
+  await expect(authRepos.signIn('fixture@example.invalid','password',undefined,org)).rejects.toThrow('MFA failed')
+  f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:null,error:null})
+  await expect(authRepos.signIn('fixture@example.invalid','password',undefined,'bad')).rejects.toThrow('有效邀請碼')
+  expect(f.rpc).not.toHaveBeenCalledWith('candidate_rejoin_departed_workspace',expect.anything())
+  expect(f.switchTeam).not.toHaveBeenCalled()
+ })
  it('logs out only the active candidate session; legacy path unchanged',async()=>{
   await authRepos.signOut()
   expect(f.signOut).toHaveBeenLastCalledWith({scope:'local'})
