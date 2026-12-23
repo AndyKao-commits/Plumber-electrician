@@ -1,6 +1,16 @@
 -- Candidate-only acceptance: owner may schedule and cancel a reversible
 -- closure request after both exports. No business row or Auth identity is
 -- deleted by these browser-callable functions.
+-- Earlier candidate scenarios deliberately leave work in progress. Close only
+-- those rollback-only fixtures before testing the successful request path.
+UPDATE public.attendance SET status='clocked_out',clock_out_at=coalesce(clock_out_at,clock_timestamp())
+ WHERE organization_id='ac720000-0000-4000-8000-000000000002' AND status='clocked_in';
+UPDATE public.line_flow_drafts SET flow_status='completed'
+ WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+ AND flow_status IN ('collecting','awaiting_confirmation','processing','paused');
+UPDATE r2_private.media_objects SET state='stored'
+ WHERE organization_id='ac720000-0000-4000-8000-000000000002'
+ AND state IN ('reserved','writing','delete_pending');
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
