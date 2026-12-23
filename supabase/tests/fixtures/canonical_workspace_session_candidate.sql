@@ -148,7 +148,7 @@ BEGIN
  JOIN public.profiles p ON p.id=coalesce(a.actor_id,m.user_id)
   AND p.organization_id=m.organization_id
  WHERE m.user_id=p_account AND p.account_status='active' AND NOT p.must_change_password
- ORDER BY (m.relationship='owner') DESC,m.created_at
+ ORDER BY (p.id=p_account) DESC,(m.relationship='owner') DESC,m.created_at
  LIMIT 1;
  RETURN v_profile;
 END $$;
