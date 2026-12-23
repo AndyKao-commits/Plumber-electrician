@@ -1210,8 +1210,76 @@ END $closure$;
 
 REVOKE ALL ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) TO authenticated;
+CREATE TABLE workspace_private.workspace_closure_object_receipts (
+ request_id uuid NOT NULL REFERENCES workspace_private.workspace_closure_requests(id) ON DELETE CASCADE,
+ kind text NOT NULL CHECK(kind IN ('media','legacy')),object_key text NOT NULL,logical_path text NOT NULL,
+ byte_size bigint,sha256 text,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','deleted')),
+ deleted_at timestamptz,receipt text,PRIMARY KEY(request_id,kind,object_key));
+ALTER TABLE workspace_private.workspace_closure_object_receipts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.workspace_closure_object_receipts FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.candidate_prepare_workspace_closure_objects(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
+DECLARE v_plan jsonb;v_request workspace_private.workspace_closure_requests%ROWTYPE;v_total bigint;v_pending bigint;v_deleted bigint;
+BEGIN
+ v_plan:=public.candidate_workspace_closure_execution_plan(p_request);
+ IF NOT (v_plan->>'ready')::boolean THEN RAISE EXCEPTION 'closure plan not ready' USING ERRCODE='55000'; END IF;
+ SELECT * INTO v_request FROM workspace_private.workspace_closure_requests
+ WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
+ INSERT INTO workspace_private.workspace_closure_object_receipts(request_id,kind,object_key,logical_path,byte_size,sha256)
+ SELECT p_request,'media',object_key,object_key,byte_size,sha256::text FROM r2_private.media_objects
+ WHERE organization_id=v_request.organization_id AND state<>'released'
+ ON CONFLICT(request_id,kind,object_key) DO NOTHING;
+ INSERT INTO workspace_private.workspace_closure_object_receipts(request_id,kind,object_key,logical_path,byte_size,sha256)
+ SELECT p_request,'legacy',object_key,source_name,byte_size,sha256::text FROM r2_private.legacy_copies
+ WHERE split_part(source_name,'/',1)=v_request.organization_id::text AND state IN ('active','delete_pending')
+ ON CONFLICT(request_id,kind,object_key) DO NOTHING;
+ SELECT count(*),count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleted')
+ INTO v_total,v_pending,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ RETURN jsonb_build_object('request_id',p_request,'total',v_total,'pending',v_pending,'deleted',v_deleted);
+END $closure$;
+
+CREATE FUNCTION public.candidate_record_workspace_object_deleted(p_request uuid,p_kind text,p_object_key text,p_receipt text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
+DECLARE v_rows integer;v_existing text;v_pending bigint;v_deleted bigint;
+BEGIN
+ IF p_kind NOT IN ('media','legacy') OR length(btrim(coalesce(p_object_key,'')))<1
+ OR length(btrim(coalesce(p_receipt,'')))<8 OR length(p_receipt)>2048
+ THEN RAISE EXCEPTION 'invalid deletion receipt' USING ERRCODE='22023'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
+  WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL)
+ THEN RAISE EXCEPTION 'active closure request required' USING ERRCODE='42501'; END IF;
+ UPDATE workspace_private.workspace_closure_object_receipts SET status='deleted',deleted_at=clock_timestamp(),receipt=p_receipt
+ WHERE request_id=p_request AND kind=p_kind AND object_key=p_object_key AND status='pending';
+ GET DIAGNOSTICS v_rows=ROW_COUNT;
+ IF v_rows=0 THEN
+  SELECT receipt INTO v_existing FROM workspace_private.workspace_closure_object_receipts
+  WHERE request_id=p_request AND kind=p_kind AND object_key=p_object_key AND status='deleted';
+  IF NOT FOUND THEN RAISE EXCEPTION 'prepared object required' USING ERRCODE='42501'; END IF;
+  IF v_existing IS DISTINCT FROM p_receipt THEN RAISE EXCEPTION 'deletion receipt mismatch' USING ERRCODE='55000'; END IF;
+ END IF;
+ SELECT count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleted')
+ INTO v_pending,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ RETURN jsonb_build_object('request_id',p_request,'pending',v_pending,'deleted',v_deleted,'idempotent',v_rows=0);
+END $closure$;
+
+CREATE FUNCTION public.candidate_workspace_closure_object_status(p_request uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
+ SELECT jsonb_build_object('request_id',p_request,'total',count(*),
+  'pending',count(*) FILTER(WHERE status='pending'),'deleted',count(*) FILTER(WHERE status='deleted'))
+ FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request
+ AND EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
+  WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL)
+$closure$;
+
 REVOKE ALL ON FUNCTION public.candidate_workspace_closure_execution_plan(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_execution_plan(uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.candidate_prepare_workspace_closure_objects(uuid),
+ public.candidate_record_workspace_object_deleted(uuid,text,text,text),
+ public.candidate_workspace_closure_object_status(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_prepare_workspace_closure_objects(uuid),
+ public.candidate_record_workspace_object_deleted(uuid,text,text,text),
+ public.candidate_workspace_closure_object_status(uuid) TO service_role;
 
 -- Installed only at the end of the candidate database contract. A configured
 -- Edge runtime cannot activate against a legacy or incomplete database.

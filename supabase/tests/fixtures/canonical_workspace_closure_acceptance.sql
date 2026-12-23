@@ -112,3 +112,38 @@ BEGIN
  THEN RAISE EXCEPTION 'closure execution plan invalid'; END IF;
 END $closure_acceptance$;
 RESET ROLE;
+
+-- The worker freezes object targets into a private receipt ledger. Recording a
+-- receipt is idempotent, while a conflicting receipt or unknown object fails closed.
+DO $closure_acceptance$ BEGIN
+ IF has_function_privilege('anon','public.candidate_prepare_workspace_closure_objects(uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.candidate_prepare_workspace_closure_objects(uuid)','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.candidate_prepare_workspace_closure_objects(uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.candidate_record_workspace_object_deleted(uuid,text,text,text)','EXECUTE')
+ OR has_table_privilege('service_role','workspace_private.workspace_closure_object_receipts','SELECT')
+ THEN RAISE EXCEPTION 'closure receipt ACL invalid'; END IF;
+END $closure_acceptance$;
+SET LOCAL ROLE service_role;
+DO $closure_acceptance$ DECLARE v jsonb;
+BEGIN
+ v:=public.candidate_prepare_workspace_closure_objects('ef720000-0000-4000-8000-000000000002');
+ IF (v->>'total')::bigint<>(v->>'pending')::bigint+(v->>'deleted')::bigint
+ THEN RAISE EXCEPTION 'closure receipt preparation invalid'; END IF;
+END $closure_acceptance$;
+RESET ROLE;
+INSERT INTO workspace_private.workspace_closure_object_receipts(request_id,kind,object_key,logical_path,byte_size,sha256)
+VALUES('ef720000-0000-4000-8000-000000000002','media','test/receipt-only','test/receipt-only',1,'fixture');
+SET LOCAL ROLE service_role;
+DO $closure_acceptance$ DECLARE v jsonb;
+BEGIN
+ v:=public.candidate_record_workspace_object_deleted('ef720000-0000-4000-8000-000000000002','media','test/receipt-only','r2-delete-200-fixture');
+ IF (v->>'idempotent')::boolean THEN RAISE EXCEPTION 'first deletion receipt marked idempotent'; END IF;
+ v:=public.candidate_record_workspace_object_deleted('ef720000-0000-4000-8000-000000000002','media','test/receipt-only','r2-delete-200-fixture');
+ IF NOT (v->>'idempotent')::boolean THEN RAISE EXCEPTION 'deletion receipt retry not idempotent'; END IF;
+ BEGIN PERFORM public.candidate_record_workspace_object_deleted('ef720000-0000-4000-8000-000000000002','media','test/receipt-only','different-receipt');
+  RAISE EXCEPTION 'conflicting deletion receipt accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+ v:=public.candidate_workspace_closure_object_status('ef720000-0000-4000-8000-000000000002');
+ IF (v->>'deleted')::bigint<1 OR (v->>'total')::bigint<>(v->>'pending')::bigint+(v->>'deleted')::bigint
+ THEN RAISE EXCEPTION 'closure receipt status invalid'; END IF;
+END $closure_acceptance$;
+RESET ROLE;
