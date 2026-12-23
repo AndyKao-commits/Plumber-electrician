@@ -1168,8 +1168,50 @@ BEGIN
  VALUES(v_request.organization_id,v_actor,v_owner.name,'workspace.closure.cancel','organization',v_request.id::text,jsonb_build_object('scheduled_for',v_request.scheduled_for)::text,jsonb_build_object('cancelled',true)::text,'ok');
  RETURN true;
 END $closure$;
+-- The destructive worker must first obtain a bounded, service-only plan.
+-- This function does not delete DB rows, Auth identities, or R2 objects.
+CREATE FUNCTION public.candidate_workspace_closure_execution_plan(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
+DECLARE
+ v_request workspace_private.workspace_closure_requests%ROWTYPE;
+ v_blockers text[]:=ARRAY[]::text[];
+ v_manifest jsonb:='[]'::jsonb;
+ v_object_count bigint:=0;
+BEGIN
+ SELECT * INTO v_request FROM workspace_private.workspace_closure_requests
+ WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'active closure request required' USING ERRCODE='42501'; END IF;
+ IF v_request.scheduled_for>clock_timestamp() THEN v_blockers:=array_append(v_blockers,'waiting_period'); END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE organization_id=v_request.organization_id
+  AND action='workspace.backup.restore_verified' AND target_id=v_request.id::text
+  AND result='ok' AND created_at>=v_request.requested_at)
+ THEN v_blockers:=array_append(v_blockers,'restore_not_verified'); END IF;
+ IF EXISTS(SELECT 1 FROM public.attendance WHERE organization_id=v_request.organization_id AND status='clocked_in')
+ OR EXISTS(SELECT 1 FROM public.line_flow_drafts WHERE organization_id=v_request.organization_id
+  AND flow_status IN ('collecting','awaiting_confirmation','processing','paused'))
+ OR EXISTS(SELECT 1 FROM r2_private.media_objects WHERE organization_id=v_request.organization_id
+  AND state IN ('reserved','writing','delete_pending'))
+ THEN v_blockers:=array_append(v_blockers,'unfinished_work'); END IF;
+ SELECT count(*),coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.kind,x.logical_path),'[]'::jsonb)
+ INTO v_object_count,v_manifest FROM (
+  SELECT 'media'::text AS kind,storage_path AS logical_path,object_key,byte_size,sha256
+  FROM r2_private.media_objects WHERE organization_id=v_request.organization_id AND state<>'released'
+  UNION ALL
+  SELECT 'legacy'::text,source_name,object_key,byte_size,sha256
+  FROM r2_private.legacy_copies
+  WHERE split_part(source_name,'/',1)=v_request.organization_id::text AND state IN ('active','delete_pending')
+  ORDER BY kind,logical_path LIMIT 10001
+ ) x;
+ IF v_object_count>10000 THEN RAISE EXCEPTION 'deletion manifest exceeds safe limit' USING ERRCODE='54000'; END IF;
+ RETURN jsonb_build_object('request_id',v_request.id,'organization_id',v_request.organization_id,
+  'scheduled_for',v_request.scheduled_for,'ready',cardinality(v_blockers)=0,
+  'blockers',to_jsonb(v_blockers),'object_count',v_object_count,'objects',v_manifest);
+END $closure$;
+
 REVOKE ALL ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_status(uuid),public.candidate_request_workspace_closure(uuid),public.candidate_cancel_workspace_closure(uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.candidate_workspace_closure_execution_plan(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_execution_plan(uuid) TO service_role;
 
 -- Installed only at the end of the candidate database contract. A configured
 -- Edge runtime cannot activate against a legacy or incomplete database.

@@ -76,4 +76,38 @@ DO $closure_acceptance$ BEGIN
  BEGIN PERFORM public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
   RAISE EXCEPTION 'closure without exports accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
 END $closure_acceptance$;
+
+-- Permanent deletion remains unavailable. A service worker can only obtain a
+-- bounded plan after the waiting period and an independently recorded restore drill.
+DO $closure_acceptance$ BEGIN
+ IF has_function_privilege('anon','public.candidate_workspace_closure_execution_plan(uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.candidate_workspace_closure_execution_plan(uuid)','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.candidate_workspace_closure_execution_plan(uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'closure plan ACL invalid'; END IF;
+ INSERT INTO workspace_private.workspace_closure_requests(id,organization_id,requested_by,requested_at,scheduled_for)
+ VALUES('ef720000-0000-4000-8000-000000000002','ac720000-0000-4000-8000-000000000002',
+  'bc720000-0000-4000-8000-000000000002',clock_timestamp()-interval '8 days',clock_timestamp()-interval '1 day');
+END $closure_acceptance$;
+SET LOCAL ROLE service_role;
+DO $closure_acceptance$ DECLARE v jsonb;
+BEGIN
+ v:=public.candidate_workspace_closure_execution_plan('ef720000-0000-4000-8000-000000000002');
+ IF (v->>'ready')::boolean OR NOT (v->'blockers' ? 'restore_not_verified')
+ THEN RAISE EXCEPTION 'closure plan accepted without restore proof'; END IF;
+END $closure_acceptance$;
+RESET ROLE;
+INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,result)
+VALUES('ac720000-0000-4000-8000-000000000002','bc720000-0000-4000-8000-000000000002','B Owner',
+ 'workspace.backup.restore_verified','closure_request','ef720000-0000-4000-8000-000000000002','ok');
+SET LOCAL ROLE service_role;
+DO $closure_acceptance$ DECLARE v jsonb;
+BEGIN
+ v:=public.candidate_workspace_closure_execution_plan('ef720000-0000-4000-8000-000000000002');
+ IF NOT (v->>'ready')::boolean
+ OR (v->>'request_id')::uuid IS DISTINCT FROM 'ef720000-0000-4000-8000-000000000002'::uuid
+ OR (v->>'organization_id')::uuid IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000002'::uuid
+ OR jsonb_typeof(v->'objects')<>'array'
+ OR (v->>'object_count')::bigint IS DISTINCT FROM jsonb_array_length(v->'objects')
+ THEN RAISE EXCEPTION 'closure execution plan invalid'; END IF;
+END $closure_acceptance$;
 RESET ROLE;
