@@ -145,6 +145,11 @@ class R2BackupTests(unittest.TestCase):
              patch.object(r2, "aws", side_effect=api), contextlib.redirect_stdout(io.StringIO()):
             r2.restore(self.args)
         self.assertEqual(uploaded, {KEY: DATA})
+        replaced = {KEY: (len(DATA), '"replacement"', "2026-01-02T00:00:01Z")}
+        with patch.object(r2, "list_bucket", side_effect=[{}, replaced]), \
+             patch.object(r2, "aws", side_effect=api):
+            with self.assertRaisesRegex(ValueError, "changed after verification"):
+                r2.restore(self.args)
         readback = b"x" * len(DATA)
         with patch.object(r2, "list_bucket", return_value={}), patch.object(r2, "aws", side_effect=api):
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):

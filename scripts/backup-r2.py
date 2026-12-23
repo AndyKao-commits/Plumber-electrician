@@ -268,6 +268,7 @@ def restore(args):
         require((args.endpoint, args.bucket) != (inner.get("endpoint"), inner.get("bucket")),
                 "Restore must target a distinct recovery bucket.")
         catalog = inner["catalog"]
+        verified_etags = {}
         with tarfile.open(plain, mode="r:") as tar:
             require(tar.next().name == "manifest.json", "Invalid recovery archive.")
             for index, row in enumerate(catalog["objects"]):
@@ -287,9 +288,13 @@ def restore(args):
                     require(isinstance(etag, str) and etag, "Missing recovery object ETag.")
                     object_path.unlink()
                     download(args, row, (row["byte_size"], etag), object_path)
+                    verified_etags[row["object_key"]] = etag
                 finally:
                     object_path.unlink(missing_ok=True)
-        reconcile(catalog, list_bucket(args))
+        final_listing = list_bucket(args)
+        reconcile(catalog, final_listing)
+        require(all(final_listing[key][1] == etag for key, etag in verified_etags.items()),
+                "Recovery objects changed after verification.")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     print("R2 recovery bucket populated and verified; source bucket was not modified.")
