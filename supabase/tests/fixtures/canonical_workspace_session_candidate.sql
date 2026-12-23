@@ -1319,6 +1319,35 @@ CREATE TABLE workspace_private.workspace_closure_final_audit (
 ALTER TABLE workspace_private.workspace_closure_final_audit ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON workspace_private.workspace_closure_final_audit FROM PUBLIC,anon,authenticated,service_role;
 
+-- Immutable finance triggers keep their normal protection. A private,
+-- transaction-scoped row exists only while the service-only finalizer runs
+-- after export, restore and verified R2 receipt gates have all passed.
+CREATE TABLE workspace_private.workspace_closure_tx_context (
+ transaction_id bigint PRIMARY KEY,request_id uuid NOT NULL,organization_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp());
+ALTER TABLE workspace_private.workspace_closure_tx_context ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.workspace_closure_tx_context FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION private.site_finance_purge_allowed(p_relation text,p_id uuid,p_org uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
+ SELECT EXISTS(
+  SELECT 1 FROM private.site_finance_purge_context c
+  JOIN public.sites s ON s.id=c.site_id AND s.organization_id=c.organization_id
+  WHERE c.transaction_id=txid_current()
+   AND c.actor_id=workspace_private.candidate_current_profile()
+   AND c.organization_id=p_org AND c.organization_id=public.current_user_org_id()
+   AND public.current_user_is_boss_like()
+   AND c.relation_name=p_relation AND c.row_id=p_id
+ ) OR EXISTS(
+  SELECT 1 FROM workspace_private.workspace_closure_tx_context c
+  JOIN workspace_private.workspace_closure_requests r
+   ON r.id=c.request_id AND r.organization_id=c.organization_id
+  WHERE c.transaction_id=txid_current() AND c.organization_id=p_org
+   AND r.cancelled_at IS NULL AND r.completed_at IS NULL
+   AND r.objects_prepared_at IS NOT NULL
+ )
+$closure$;
+
 CREATE FUNCTION public.candidate_finalize_workspace_closure(p_request uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
 DECLARE
@@ -1350,6 +1379,8 @@ BEGIN
  SELECT coalesce(array_agg(DISTINCT user_id),'{}'::uuid[]) INTO v_auth_ids
  FROM public.organization_memberships WHERE organization_id=v_request.organization_id;
  IF NOT (v_owner_account=ANY(v_auth_ids)) THEN v_auth_ids:=array_append(v_auth_ids,v_owner_account); END IF;
+ INSERT INTO workspace_private.workspace_closure_tx_context(transaction_id,request_id,organization_id)
+ VALUES(txid_current(),p_request,v_request.organization_id);
 
  -- Delete only rows carrying the exact tenant column. FK failures are retried
  -- after their child tables; unresolved or unscoped references roll back all work.
@@ -1361,7 +1392,7 @@ BEGIN
    JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='organization_id' AND NOT a.attisdropped
    WHERE c.relkind IN ('r','p') AND n.nspname IN ('public','private','workspace_private','r2_private')
     AND NOT (n.nspname='public' AND c.relname='organizations')
-    AND NOT (n.nspname='workspace_private' AND c.relname IN ('workspace_closure_requests','workspace_closure_final_audit'))
+    AND NOT (n.nspname='workspace_private' AND c.relname IN ('workspace_closure_requests','workspace_closure_final_audit','workspace_closure_tx_context'))
    ORDER BY n.nspname,c.relname
   LOOP
    BEGIN
@@ -1380,7 +1411,7 @@ BEGIN
   JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname='organization_id' AND NOT a.attisdropped
   WHERE c.relkind IN ('r','p') AND n.nspname IN ('public','private','workspace_private','r2_private')
    AND NOT (n.nspname='public' AND c.relname='organizations')
-   AND NOT (n.nspname='workspace_private' AND c.relname IN ('workspace_closure_requests','workspace_closure_final_audit'))
+   AND NOT (n.nspname='workspace_private' AND c.relname IN ('workspace_closure_requests','workspace_closure_final_audit','workspace_closure_tx_context'))
  LOOP
   EXECUTE format('SELECT count(*) FROM %I.%I WHERE organization_id=$1',spec.schema_name,spec.table_name)
    INTO v_rows USING v_request.organization_id;
@@ -1399,6 +1430,9 @@ BEGIN
  IF EXISTS(SELECT 1 FROM unnest(v_auth_ids) a(id) WHERE NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=a.id))
  THEN RAISE EXCEPTION 'Auth identity was not preserved' USING ERRCODE='55000'; END IF;
  DELETE FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ DELETE FROM workspace_private.workspace_closure_tx_context
+  WHERE transaction_id=txid_current() AND request_id=p_request AND organization_id=v_request.organization_id;
+ IF FOUND IS NOT TRUE THEN RAISE EXCEPTION 'closure transaction context missing' USING ERRCODE='55000'; END IF;
  INSERT INTO workspace_private.workspace_closure_final_audit(request_id,organization_id,owner_account_id,completed_at,deleted_rows,r2_receipts,preserved_auth_ids)
  VALUES(p_request,v_request.organization_id,v_owner_account,clock_timestamp(),v_deleted,v_receipts,v_auth_ids);
  UPDATE workspace_private.workspace_closure_requests SET completed_at=clock_timestamp() WHERE id=p_request;

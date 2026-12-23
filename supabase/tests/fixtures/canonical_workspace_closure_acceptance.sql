@@ -159,6 +159,21 @@ RESET ROLE;
 UPDATE workspace_private.workspace_closure_object_receipts SET status='deleted',deleted_at=coalesce(deleted_at,clock_timestamp()),
  receipt=coalesce(receipt,'fixture-r2-delete-204-head-404'),lease_token=NULL,lease_until=NULL
  WHERE request_id='ef720000-0000-4000-8000-000000000002';
+DO $closure_acceptance$ DECLARE v_document uuid;
+BEGIN
+ SELECT id INTO v_document FROM public.billing_documents
+ WHERE organization_id='ac720000-0000-4000-8000-000000000002' AND status IN ('issued','void') LIMIT 1;
+ IF v_document IS NULL THEN RAISE EXCEPTION 'issued billing fixture required'; END IF;
+ BEGIN
+  DELETE FROM public.billing_documents WHERE id=v_document;
+  RAISE EXCEPTION 'issued billing deletion accepted outside closure' USING ERRCODE='P0002';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLSTATE='P0002' THEN RAISE; END IF;
+  IF SQLERRM<>'正式或作廢請款文件不可刪除' THEN RAISE; END IF;
+ END;
+ IF NOT EXISTS(SELECT 1 FROM public.billing_documents WHERE id=v_document)
+ THEN RAISE EXCEPTION 'issued billing protection altered data'; END IF;
+END $closure_acceptance$;
 DO $closure_acceptance$ BEGIN
  IF has_function_privilege('anon','public.candidate_finalize_workspace_closure(uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.candidate_finalize_workspace_closure(uuid)','EXECUTE')
