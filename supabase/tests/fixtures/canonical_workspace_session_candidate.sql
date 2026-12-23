@@ -14,7 +14,7 @@ SELECT pg_temp.assert_canonical_cutover_ready();
 ALTER TABLE public.organization_memberships
  DROP CONSTRAINT organization_memberships_user_id_fkey,
  ADD CONSTRAINT organization_memberships_user_id_fkey
-  FOREIGN KEY(user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+  FOREIGN KEY(user_id) REFERENCES auth.users(id) ON DELETE CASCADE NOT VALID;
 ALTER TABLE workspace_private.account_actors
  DROP CONSTRAINT account_actors_account_id_fkey,
  ADD CONSTRAINT account_actors_account_id_fkey
