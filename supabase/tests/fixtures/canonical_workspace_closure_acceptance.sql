@@ -15,7 +15,7 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
 
-DO $$ DECLARE v jsonb; v_id uuid;
+DO $closure_acceptance$ DECLARE v jsonb; v_id uuid;
 BEGIN
  IF has_function_privilege('anon','public.candidate_request_workspace_closure(uuid)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_request_workspace_closure(uuid)','EXECUTE')
@@ -51,12 +51,12 @@ BEGIN
   AND actor_id='bc720000-0000-4000-8000-000000000002' AND action='workspace.closure.cancel'
   AND target_id=v_id::text)
  THEN RAISE EXCEPTION 'closure cancellation invalid'; END IF;
-END $;
+END $closure_acceptance$;
 RESET ROLE;
 
 -- Internal integrity checks run as the database test owner. The application
 -- role remains unable to inspect closure metadata directly.
-DO $ BEGIN
+DO $closure_acceptance$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
   WHERE organization_id='ac720000-0000-4000-8000-000000000002'
   AND cancelled_at IS NOT NULL AND completed_at IS NULL)
@@ -64,14 +64,14 @@ DO $ BEGIN
  OR NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='bc720000-0000-4000-8000-000000000002')
  OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id='bc720000-0000-4000-8000-000000000002')
  THEN RAISE EXCEPTION 'closure request altered or deleted live data'; END IF;
-END $;
+END $closure_acceptance$;
 
 -- A new request must fail closed once either required export proof is absent.
 DELETE FROM public.audit_logs WHERE organization_id='ac720000-0000-4000-8000-000000000002'
  AND action='workspace.attachment_export';
 SET LOCAL ROLE authenticated;
-DO $ BEGIN
+DO $closure_acceptance$ BEGIN
  BEGIN PERFORM public.candidate_request_workspace_closure('ac720000-0000-4000-8000-000000000002');
   RAISE EXCEPTION 'closure without exports accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
-END $;
+END $closure_acceptance$;
 RESET ROLE;
