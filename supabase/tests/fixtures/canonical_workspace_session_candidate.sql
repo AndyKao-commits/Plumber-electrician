@@ -1213,14 +1213,15 @@ GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_status(uuid),public
 CREATE TABLE workspace_private.workspace_closure_object_receipts (
  request_id uuid NOT NULL REFERENCES workspace_private.workspace_closure_requests(id) ON DELETE CASCADE,
  kind text NOT NULL CHECK(kind IN ('media','legacy')),object_key text NOT NULL,logical_path text NOT NULL,
- byte_size bigint,sha256 text,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','deleted')),
+ byte_size bigint,sha256 text,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','deleting','deleted')),
+ lease_token uuid,lease_until timestamptz,attempts integer NOT NULL DEFAULT 0 CHECK(attempts>=0),
  deleted_at timestamptz,receipt text,PRIMARY KEY(request_id,kind,object_key));
 ALTER TABLE workspace_private.workspace_closure_object_receipts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON workspace_private.workspace_closure_object_receipts FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE FUNCTION public.candidate_prepare_workspace_closure_objects(p_request uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
-DECLARE v_plan jsonb;v_request workspace_private.workspace_closure_requests%ROWTYPE;v_total bigint;v_pending bigint;v_deleted bigint;
+DECLARE v_plan jsonb;v_request workspace_private.workspace_closure_requests%ROWTYPE;v_total bigint;v_pending bigint;v_deleting bigint;v_deleted bigint;
 BEGIN
  v_plan:=public.candidate_workspace_closure_execution_plan(p_request);
  IF NOT (v_plan->>'ready')::boolean THEN RAISE EXCEPTION 'closure plan not ready' USING ERRCODE='55000'; END IF;
@@ -1234,39 +1235,66 @@ BEGIN
  SELECT p_request,'legacy',object_key,source_name,byte_size,sha256::text FROM r2_private.legacy_copies
  WHERE split_part(source_name,'/',1)=v_request.organization_id::text AND state IN ('active','delete_pending')
  ON CONFLICT(request_id,kind,object_key) DO NOTHING;
- SELECT count(*),count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleted')
- INTO v_total,v_pending,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
- RETURN jsonb_build_object('request_id',p_request,'total',v_total,'pending',v_pending,'deleted',v_deleted);
+ SELECT count(*),count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleting'),count(*) FILTER(WHERE status='deleted')
+ INTO v_total,v_pending,v_deleting,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ RETURN jsonb_build_object('request_id',p_request,'total',v_total,'pending',v_pending,'deleting',v_deleting,'deleted',v_deleted);
 END $closure$;
 
-CREATE FUNCTION public.candidate_record_workspace_object_deleted(p_request uuid,p_kind text,p_object_key text,p_receipt text)
+CREATE FUNCTION public.candidate_claim_workspace_closure_objects(p_request uuid,p_limit integer DEFAULT 10)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
-DECLARE v_rows integer;v_existing text;v_pending bigint;v_deleted bigint;
+DECLARE v_lease uuid:=gen_random_uuid();v_objects jsonb;
 BEGIN
- IF p_kind NOT IN ('media','legacy') OR length(btrim(coalesce(p_object_key,'')))<1
+ IF p_limit<1 OR p_limit>25 THEN RAISE EXCEPTION 'invalid closure batch size' USING ERRCODE='22023'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
+  WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL)
+ THEN RAISE EXCEPTION 'active closure request required' USING ERRCODE='42501'; END IF;
+ UPDATE workspace_private.workspace_closure_object_receipts
+ SET status='pending',lease_token=NULL,lease_until=NULL
+ WHERE request_id=p_request AND status='deleting' AND lease_until<clock_timestamp();
+ WITH picked AS (
+  SELECT request_id,kind,object_key FROM workspace_private.workspace_closure_object_receipts
+  WHERE request_id=p_request AND status='pending' ORDER BY kind,object_key LIMIT p_limit FOR UPDATE SKIP LOCKED
+ ),claimed AS (
+  UPDATE workspace_private.workspace_closure_object_receipts r SET status='deleting',lease_token=v_lease,
+   lease_until=clock_timestamp()+interval '5 minutes',attempts=attempts+1
+  FROM picked p WHERE r.request_id=p.request_id AND r.kind=p.kind AND r.object_key=p.object_key
+  RETURNING r.kind,r.object_key,r.logical_path,r.byte_size,r.sha256,r.attempts
+ )
+ SELECT coalesce(jsonb_agg(to_jsonb(claimed) ORDER BY kind,object_key),'[]'::jsonb) INTO v_objects FROM claimed;
+ RETURN jsonb_build_object('request_id',p_request,'lease_token',v_lease,'objects',v_objects);
+END $closure$;
+
+CREATE FUNCTION public.candidate_record_workspace_object_deleted(p_request uuid,p_lease uuid,p_kind text,p_object_key text,p_receipt text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
+DECLARE v_rows integer;v_existing text;v_pending bigint;v_deleting bigint;v_deleted bigint;
+BEGIN
+ IF p_lease IS NULL OR p_kind NOT IN ('media','legacy') OR length(btrim(coalesce(p_object_key,'')))<1
  OR length(btrim(coalesce(p_receipt,'')))<8 OR length(p_receipt)>2048
  THEN RAISE EXCEPTION 'invalid deletion receipt' USING ERRCODE='22023'; END IF;
  IF NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
   WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL)
  THEN RAISE EXCEPTION 'active closure request required' USING ERRCODE='42501'; END IF;
- UPDATE workspace_private.workspace_closure_object_receipts SET status='deleted',deleted_at=clock_timestamp(),receipt=p_receipt
- WHERE request_id=p_request AND kind=p_kind AND object_key=p_object_key AND status='pending';
+ UPDATE workspace_private.workspace_closure_object_receipts SET status='deleted',deleted_at=clock_timestamp(),
+  receipt=p_receipt,lease_token=NULL,lease_until=NULL
+ WHERE request_id=p_request AND kind=p_kind AND object_key=p_object_key
+  AND status='deleting' AND lease_token=p_lease AND lease_until>=clock_timestamp();
  GET DIAGNOSTICS v_rows=ROW_COUNT;
  IF v_rows=0 THEN
   SELECT receipt INTO v_existing FROM workspace_private.workspace_closure_object_receipts
   WHERE request_id=p_request AND kind=p_kind AND object_key=p_object_key AND status='deleted';
-  IF NOT FOUND THEN RAISE EXCEPTION 'prepared object required' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'active object lease required' USING ERRCODE='42501'; END IF;
   IF v_existing IS DISTINCT FROM p_receipt THEN RAISE EXCEPTION 'deletion receipt mismatch' USING ERRCODE='55000'; END IF;
  END IF;
- SELECT count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleted')
- INTO v_pending,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
- RETURN jsonb_build_object('request_id',p_request,'pending',v_pending,'deleted',v_deleted,'idempotent',v_rows=0);
+ SELECT count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleting'),count(*) FILTER(WHERE status='deleted')
+ INTO v_pending,v_deleting,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ RETURN jsonb_build_object('request_id',p_request,'pending',v_pending,'deleting',v_deleting,'deleted',v_deleted,'idempotent',v_rows=0);
 END $closure$;
 
 CREATE FUNCTION public.candidate_workspace_closure_object_status(p_request uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$
  SELECT jsonb_build_object('request_id',p_request,'total',count(*),
-  'pending',count(*) FILTER(WHERE status='pending'),'deleted',count(*) FILTER(WHERE status='deleted'))
+  'pending',count(*) FILTER(WHERE status='pending'),'deleting',count(*) FILTER(WHERE status='deleting'),
+  'deleted',count(*) FILTER(WHERE status='deleted'))
  FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request
  AND EXISTS(SELECT 1 FROM workspace_private.workspace_closure_requests
   WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL)
@@ -1275,10 +1303,12 @@ $closure$;
 REVOKE ALL ON FUNCTION public.candidate_workspace_closure_execution_plan(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_workspace_closure_execution_plan(uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.candidate_prepare_workspace_closure_objects(uuid),
- public.candidate_record_workspace_object_deleted(uuid,text,text,text),
+ public.candidate_claim_workspace_closure_objects(uuid,integer),
+ public.candidate_record_workspace_object_deleted(uuid,uuid,text,text,text),
  public.candidate_workspace_closure_object_status(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.candidate_prepare_workspace_closure_objects(uuid),
- public.candidate_record_workspace_object_deleted(uuid,text,text,text),
+ public.candidate_claim_workspace_closure_objects(uuid,integer),
+ public.candidate_record_workspace_object_deleted(uuid,uuid,text,text,text),
  public.candidate_workspace_closure_object_status(uuid) TO service_role;
 
 -- Installed only at the end of the candidate database contract. A configured

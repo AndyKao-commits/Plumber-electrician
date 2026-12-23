@@ -27,7 +27,7 @@ jobs:
       - name: Unified LINE menu and safe retirement
         run: deno test supabase/functions/line-rich-menu-admin/unify_test.ts
       - name: R2 private storage transport tests
-        run: deno test --no-check --node-modules-dir=none supabase/functions/_shared/r2_test.ts supabase/functions/_shared/r2_upload_test.ts supabase/functions/_shared/r2_legacy_copy_test.ts supabase/functions/r2-media-read/handler_test.ts supabase/functions/r2-media-upload/handler_test.ts supabase/functions/_shared/r2_delete_test.ts supabase/functions/r2-media-delete/handler_test.ts supabase/functions/r2-cutover-maintenance/handler_test.ts
+        run: deno test --no-check --node-modules-dir=none supabase/functions/_shared/r2_test.ts supabase/functions/_shared/r2_upload_test.ts supabase/functions/_shared/r2_legacy_copy_test.ts supabase/functions/r2-media-read/handler_test.ts supabase/functions/r2-media-upload/handler_test.ts supabase/functions/_shared/r2_delete_test.ts supabase/functions/r2-media-delete/handler_test.ts supabase/functions/workspace-closure-worker/worker_test.ts supabase/functions/r2-cutover-maintenance/handler_test.ts
       - name: Check production entrypoint syntax
         run: deno cache --no-check --node-modules-dir=none supabase/functions/line-webhook/index.ts supabase/functions/admin-create-member/index.ts supabase/functions/line-push/index.ts supabase/functions/workspace-session/index.ts supabase/functions/line-rich-menu-admin/index.ts supabase/functions/line-sync-rich-menu/index.ts supabase/functions/r2-media-read/index.ts supabase/functions/r2-media-upload/index.ts supabase/functions/r2-media-delete/index.ts supabase/functions/r2-cutover-maintenance/index.ts
       - name: Production webhook HTTP smoke test

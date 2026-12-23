@@ -360,3 +360,10 @@
 - 服務端準備時將當下 R2／legacy 目標凍結到私有回執 ledger；一般登入者、匿名、瀏覽器與 `service_role` 均不能直接讀寫該表，只能由三個窄化 RPC 準備、記錄及讀取彙總。
 - 每個物件刪除成功後記錄獨立回執。相同回執重送為冪等，未知物件、錯誤種類、過短回執或同物件不同回執均拒絕；pending／deleted 數量讓中斷工作可從剩餘項目續跑。
 - 候選不會自行呼叫 R2 DELETE，也未刪資料庫、Auth 或 ledger。正式 worker 還需把真實 R2 HTTP 成功結果接入、驗證無殘留後，才可進入資料庫逐層刪除與完成稽核。
+
+
+### 團隊解散 R2 worker 租約（候選）
+- 前一筆 `a8f2d38ef789b22d4f0fc5c2800f85302bcae188` Build #792、Database #670、LINE #632、Phone #133 全數通過，逐物件回執與中斷續跑 ledger 結案。
+- 新增每批最多 25 個物件、5 分鐘租約及 `SKIP LOCKED` claim；並行 worker 不會取得同一筆有效租約。只有符合 request、kind、object key、lease token 且未過期的成功刪除才能寫入回執。
+- Worker 候選沿用既有簽章 R2 transport，逐筆執行 DELETE 後再以 HEAD 404 確認不存在，才寫入回執；DELETE、HEAD 或回執任一步不確定即停止，不在同次執行自動重試。已成功項目保持完成，未完成租約過期後才可由明確下一次操作續跑。
+- 本候選只有純函式與隔離 transport 測試，尚未註冊成可部署 endpoint、未讀正式金鑰、未呼叫真實 R2。資料庫與 Auth 刪除仍未開始。
