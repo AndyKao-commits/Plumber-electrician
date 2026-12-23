@@ -15,7 +15,7 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000002',true);
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000002","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000003"}',true);
 
-DO $closure_acceptance$ DECLARE v jsonb; v_id uuid;
+DO $closure_acceptance$ DECLARE v jsonb; v_id uuid; v_cancelled boolean; v_status jsonb;
 BEGIN
  IF has_function_privilege('anon','public.candidate_request_workspace_closure(uuid)','EXECUTE')
  OR has_function_privilege('service_role','public.candidate_request_workspace_closure(uuid)','EXECUTE')
@@ -45,8 +45,9 @@ BEGIN
  BEGIN PERFORM public.candidate_cancel_workspace_closure(gen_random_uuid());
   RAISE EXCEPTION 'foreign cancellation accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 
- IF NOT public.candidate_cancel_workspace_closure(v_id)
- OR public.candidate_workspace_closure_status('ac720000-0000-4000-8000-000000000002') IS NOT NULL
+ v_cancelled:=public.candidate_cancel_workspace_closure(v_id);
+ v_status:=public.candidate_workspace_closure_status('ac720000-0000-4000-8000-000000000002');
+ IF NOT v_cancelled OR v_status IS NOT NULL
  THEN RAISE EXCEPTION 'closure cancellation invalid'; END IF;
 END $closure_acceptance$;
 RESET ROLE;
