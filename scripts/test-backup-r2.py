@@ -127,20 +127,28 @@ class R2BackupTests(unittest.TestCase):
         self.args.backup, self.args.scratch_directory = folder, self.out
         self.args.bucket, self.args.recovery_target_empty_confirmed = "recovery-bucket", True
         uploaded = {}
+        readback = DATA
+
         def api(args, action, *params):
             if action == "put-object":
                 key = params[params.index("--key") + 1]
+                self.assertEqual(params[params.index("--if-none-match") + 1], "*")
                 uploaded[key] = Path(params[params.index("--body") + 1]).read_bytes()
                 return {"ETag": '"restored"'}
-            if action == "head-object":
-                key = params[params.index("--key") + 1]
-                return {"ContentLength": len(uploaded[key]), "Metadata": {"sha256": DIGEST}}
+            if action == "get-object":
+                self.assertEqual(params[:-1], ("--key", KEY, "--if-match", '"restored"'))
+                Path(params[-1]).write_bytes(readback)
+                return {"ETag": '"restored"', "ContentLength": len(readback)}
             self.fail(action)
         restored = {KEY: (len(DATA), '"restored"', "2026-01-02T00:00:00Z")}
         with patch.object(r2, "list_bucket", side_effect=[{}, restored]), \
              patch.object(r2, "aws", side_effect=api), contextlib.redirect_stdout(io.StringIO()):
             r2.restore(self.args)
         self.assertEqual(uploaded, {KEY: DATA})
+        readback = b"x" * len(DATA)
+        with patch.object(r2, "list_bucket", return_value={}), patch.object(r2, "aws", side_effect=api):
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                r2.restore(self.args)
         self.assertFalse(any(p.name.startswith(".incomplete-r2-restore-") for p in self.out.iterdir()))
         self.args.bucket = "test-bucket"
         with patch.object(r2, "list_bucket", return_value={}):

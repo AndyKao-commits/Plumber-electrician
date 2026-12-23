@@ -280,12 +280,13 @@ def restore(args):
                         for chunk in iter(lambda: src.read(1024 * 1024), b""):
                             h.update(chunk); dst.write(chunk)
                     require(h.hexdigest() == row["sha256"], "Recovery object hash mismatch.")
-                    aws(args, "put-object", "--key", row["object_key"], "--body", str(object_path),
+                    uploaded = aws(args, "put-object", "--key", row["object_key"],
+                                   "--if-none-match", "*", "--body", str(object_path),
                         "--content-type", row["content_type"], "--metadata", "sha256=" + row["sha256"])
-                    head = aws(args, "head-object", "--key", row["object_key"])
-                    require(head.get("ContentLength") == row["byte_size"]
-                            and head.get("Metadata", {}).get("sha256") == row["sha256"],
-                            "Recovery object verification failed.")
+                    etag = uploaded.get("ETag")
+                    require(isinstance(etag, str) and etag, "Missing recovery object ETag.")
+                    object_path.unlink()
+                    download(args, row, (row["byte_size"], etag), object_path)
                 finally:
                     object_path.unlink(missing_ok=True)
         reconcile(catalog, list_bucket(args))
