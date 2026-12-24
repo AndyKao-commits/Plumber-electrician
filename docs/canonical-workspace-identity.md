@@ -375,3 +375,9 @@
 - Finalizer 只刪除精確 organization UUID 的應用資料，依外鍵重試子表至父表；任何未歸屬或未解決外鍵使整個交易回滾。最後才刪 organization，並驗證 profile、membership 與 tenant row 已清空。
 - 團隊解散不是刪除人類帳號：先保存該團隊所有 membership 對應 Auth ID，清除後逐一確認 `auth.users` 仍存在。完成摘要寫入無團隊外鍵的私有 final audit，保存 request、原團隊 UUID、owner Auth、刪除列數、R2 回執數及保留 Auth IDs；一般角色及 service role 都不能直接讀表。
 - CI 使用 rollback 內的合成團隊執行真正 SQL DELETE，並確認另一團隊與 Auth 身分未受影響。尚未變成歷史 Migration、未連正式資料庫或 R2；正式接合前仍需使用正式 schema ledger、受控備份及回復演練。
+
+### 獨立 Migration SQL 與回滾邊界
+
+- 使用 `node supabase/release/assemble-canonical-workspace-migration.mjs` 組成待審查 SQL。組裝沿用候選本體、切換前檢查及兩份匯出定義。SQL 不含 `psql` 的外部引用，執行端須以單一交易套用。
+- Database CI 使用同一份組裝 SQL 在含舊身分及業務歷史的資料庫驗證，並回到切換前的 savepoint。LINE CI 在一次性 Auth 堆疊提交組裝 SQL，再從後續 API 請求驗證新契約及 RLS。
+- 組裝工具位於 `supabase/release`。將 SQL 放進正式 Migration 清單前，須確認寫入凍結、在線服務切換順序、正式前置檢查及可執行的復原方案。已提交後的正式環境復原仍待驗證。

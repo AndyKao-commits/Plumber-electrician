@@ -76,7 +76,10 @@ for file in supabase/migrations/*.sql; do
  "${db[@]}" -f "$file"
  last=$version
 done
-"${db[@]}" --single-transaction -f supabase/tests/fixtures/canonical_workspace_session_candidate.sql
+migration_sql=$(mktemp)
+trap 'rm -f "$migration_sql"' EXIT
+node supabase/release/assemble-canonical-workspace-migration.mjs > "$migration_sql"
+"${db[@]}" --single-transaction -f "$migration_sql"
 # Exercise the actual provider-mode gates in the empty disposable stack only.
 "${db[@]}" -c "SELECT r2_private.advance_cutover('frozen'); SELECT r2_private.advance_cutover('migrating'); SELECT r2_private.advance_cutover('r2');"
 # PostgREST sees the newly installed RPCs after commit.

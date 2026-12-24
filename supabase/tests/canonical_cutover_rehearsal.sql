@@ -113,7 +113,11 @@ CREATE TEMP TABLE legacy_cutover_account_fks AS
     OR (conrelid='workspace_private.account_actors'::regclass AND conname='account_actors_account_id_fkey');
 
 SAVEPOINT before_candidate;
+\if :{?canonical_migration_sql}
+\i :canonical_migration_sql
+\else
 \ir fixtures/canonical_workspace_session_candidate.sql
+\endif
 SELECT pg_temp.assert_legacy_cutover_rows_unchanged();
 DO $cutover$ BEGIN
  IF EXISTS(SELECT 1 FROM public.organization_memberships
