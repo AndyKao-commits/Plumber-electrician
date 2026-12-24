@@ -1175,7 +1175,7 @@ BEGIN
  SELECT * INTO v_owner FROM public.profiles WHERE id=v_actor AND organization_id=p_organization AND role::text IN ('boss','owner') AND account_status='active' AND NOT must_change_password;
  IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM public.organization_memberships WHERE user_id=auth.uid() AND organization_id=p_organization AND relationship='owner')
  THEN RAISE EXCEPTION 'owner required' USING ERRCODE='42501'; END IF;
- RETURN (SELECT jsonb_build_object('request_id',id,'organization_id',organization_id,'requested_at',requested_at,'scheduled_for',scheduled_for)
+ RETURN (SELECT jsonb_build_object('request_id',id,'organization_id',organization_id,'requested_at',requested_at,'scheduled_for',scheduled_for,'can_cancel',objects_prepared_at IS NULL)
  FROM workspace_private.workspace_closure_requests WHERE organization_id=p_organization AND cancelled_at IS NULL AND completed_at IS NULL);
 END $closure$;
 CREATE FUNCTION public.candidate_request_workspace_closure(p_organization uuid)
@@ -1197,7 +1197,7 @@ BEGIN
  INSERT INTO workspace_private.workspace_closure_requests(organization_id,requested_by) VALUES(p_organization,v_actor) RETURNING * INTO v_request;
  INSERT INTO public.audit_logs(organization_id,actor_id,actor_name,action,target_type,target_id,after_json,result)
  VALUES(p_organization,v_actor,v_owner.name,'workspace.closure.request','organization',v_request.id::text,jsonb_build_object('scheduled_for',v_request.scheduled_for)::text,'ok');
- RETURN jsonb_build_object('request_id',v_request.id,'organization_id',v_request.organization_id,'requested_at',v_request.requested_at,'scheduled_for',v_request.scheduled_for);
+ RETURN jsonb_build_object('request_id',v_request.id,'organization_id',v_request.organization_id,'requested_at',v_request.requested_at,'scheduled_for',v_request.scheduled_for,'can_cancel',true);
 END $closure$;
 CREATE FUNCTION public.candidate_cancel_workspace_closure(p_request uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $closure$

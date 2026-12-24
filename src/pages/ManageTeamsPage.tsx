@@ -115,10 +115,10 @@ export function ManageTeamsPage() {
     catch(e){setSwitchError(e instanceof Error?e.message:'無法建立解散申請')}finally{setBusy(false)}
   }
   async function cancelClosure() {
-    if(!closureQuery.data||busy||switching||!window.confirm('確定取消團隊解散申請？'))return
+    if(!closureQuery.data?.canCancel||busy||switching||!window.confirm('確定取消團隊解散申請？'))return
     setBusy(true);setSwitchError('');setFeedback('')
     try {await cancelWorkspaceClosure(closureQuery.data.requestId);setFeedback('已取消解散申請，團隊資料維持不變。');await closureQuery.refetch()}
-    catch(e){setSwitchError(e instanceof Error?e.message:'無法取消解散申請')}finally{setBusy(false)}
+    catch(e){setSwitchError(e instanceof Error?e.message:'無法取消解散申請');await closureQuery.refetch()}finally{setBusy(false)}
   }
   const joined=activeTeams.find(t=>!t.owned)
   const soleLeave=activeTeams.length===1&&joined?.id===user.organizationId&&joined.switchable
@@ -168,10 +168,10 @@ export function ManageTeamsPage() {
     </section>}
 
     {canExport && <section className="panel stack"><SectionHeading icon="team">解散團隊</SectionHeading>
-      <p className="muted">解散前必須先完成上方 JSON 與附件清冊匯出。申請後有 7 天等待期，可隨時取消；目前不會立即刪除資料或帳號。</p>
+      <p className="muted">解散前必須先完成上方 JSON 與附件清冊匯出。申請後有 7 天等待期，開始執行前可取消。</p>
       {closureQuery.isLoading?<p role="status">讀取解散申請中…</p>:closureQuery.error?<p role="alert">無法讀取解散申請，請稍後重試。</p>:closureQuery.data?<>
         <p role="status">已申請解散，預定最早處理時間：{new Date(closureQuery.data.scheduledFor).toLocaleString('zh-TW')}</p>
-        <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void cancelClosure()}>取消解散申請</button>
+        {closureQuery.data.canCancel?<button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void cancelClosure()}>取消解散申請</button>:<p role="status">團隊解散已開始處理，無法取消。</p>}
       </>:<>
         <label htmlFor="closure-confirm">輸入團隊名稱「{name}」確認</label>
         <input id="closure-confirm" value={closureConfirm} onChange={e=>setClosureConfirm(e.target.value)} autoComplete="off"/>

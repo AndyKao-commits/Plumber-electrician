@@ -148,7 +148,7 @@ describe('candidate workspace closure request',()=>{
  it('reads, schedules, and cancels only explicit scoped identifiers',async()=>{
   f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:status,error:null}).mockResolvedValueOnce({data:true,error:null})
   await expect(getWorkspaceClosureStatus(org)).resolves.toBeNull()
-  await expect(requestWorkspaceClosure(org)).resolves.toEqual({requestId:actor,organizationId:org,requestedAt:status.requested_at,scheduledFor:status.scheduled_for})
+  await expect(requestWorkspaceClosure(org)).resolves.toEqual({requestId:actor,organizationId:org,requestedAt:status.requested_at,scheduledFor:status.scheduled_for,canCancel:status.can_cancel===true})
   await expect(cancelWorkspaceClosure(actor)).resolves.toBeUndefined()
   expect(f.rpc.mock.calls).toEqual([['candidate_workspace_closure_status',{p_organization:org}],['candidate_request_workspace_closure',{p_organization:org}],['candidate_cancel_workspace_closure',{p_request:actor}]])
  })

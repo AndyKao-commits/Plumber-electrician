@@ -5,7 +5,7 @@ import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, canonicalWorkspaceEnd
 import { adoptCandidateWorkspace } from './candidateWorkspaceSession'
 
 export type WorkspaceReauth = {password:string;totp?:{factorId:string;code:string}}
-export type WorkspaceClosureStatus = {requestId:string;organizationId:string;requestedAt:string;scheduledFor:string}
+export type WorkspaceClosureStatus = {requestId:string;organizationId:string;requestedAt:string;scheduledFor:string;canCancel:boolean}
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 async function requestWorkspace(body:Record<string,unknown>) {
@@ -83,7 +83,7 @@ function parseClosureStatus(value:unknown):WorkspaceClosureStatus {
   const requestedAt=String(row?.requested_at??''),scheduledFor=String(row?.scheduled_for??'')
   if(!uuid.test(requestId)||!uuid.test(organizationId)||!Number.isFinite(Date.parse(requestedAt))||!Number.isFinite(Date.parse(scheduledFor)))
     throw new Error('無法確認解散申請狀態')
-  return {requestId,organizationId,requestedAt,scheduledFor}
+  return {requestId,organizationId,requestedAt,scheduledFor,canCancel:row?.can_cancel===true}
 }
 export async function getWorkspaceClosureStatus(organizationId:string):Promise<WorkspaceClosureStatus|null> {
   if(!supabase||isPreviewReadOnly()||!isCanonicalWorkspaceCandidate()||!uuid.test(organizationId))throw new Error('無法確認團隊資訊')
@@ -95,7 +95,7 @@ export async function requestWorkspaceClosure(organizationId:string):Promise<Wor
 }
 export async function cancelWorkspaceClosure(requestId:string):Promise<void> {
   if(!supabase||isPreviewReadOnly()||!isCanonicalWorkspaceCandidate()||!uuid.test(requestId))throw new Error('無法確認解散申請')
-  await runOnlineOperation(async check=>{const {data,error}=await supabase!.rpc('candidate_cancel_workspace_closure',{p_request:requestId});check();if(error||data!==true)throw new Error('無法取消解散申請')})
+  await runOnlineOperation(async check=>{const {data,error}=await supabase!.rpc('candidate_cancel_workspace_closure',{p_request:requestId});check();if(error?.code==='55000')throw new Error('團隊解散已開始處理，無法取消。');if(error||data!==true)throw new Error('無法取消解散申請')})
 }
 
 /** Execute switch using a fresh tab-local session and full document reload.
