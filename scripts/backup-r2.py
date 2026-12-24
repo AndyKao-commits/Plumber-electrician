@@ -60,10 +60,15 @@ def read_catalog():
     return inventory(json.loads(raw))
 
 
-def aws(args, *cmd):
-    require(re.fullmatch(r"https://[0-9a-f]{32}\.r2\.cloudflarestorage\.com", args.endpoint)
-            and re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", args.bucket),
+def validate_bucket(endpoint, bucket):
+    require(isinstance(endpoint, str) and isinstance(bucket, str)
+            and re.fullmatch(r"https://[0-9a-f]{32}\.r2\.cloudflarestorage\.com", endpoint)
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket),
             "Explicit standard R2 account endpoint and bucket required.")
+
+
+def aws(args, *cmd):
+    validate_bucket(args.endpoint, args.bucket)
     env = os.environ.copy()
     env.update(AWS_PAGER="", AWS_CLI_AUTO_PROMPT="off", AWS_MAX_ATTEMPTS="1",
                AWS_REQUEST_CHECKSUM_CALCULATION="when_required",
@@ -265,7 +270,9 @@ def restore(args):
         require(result.returncode == 0 and plain.stat().st_size > 0, "R2 archive authentication failed.")
         with plain.open("rb") as stream:
             inner = read_tar(stream, meta)
-        require((args.endpoint, args.bucket) != (inner.get("endpoint"), inner.get("bucket")),
+        source = (inner.get("endpoint"), inner.get("bucket"))
+        validate_bucket(*source)
+        require((args.endpoint, args.bucket) != source,
                 "Restore must target a distinct recovery bucket.")
         catalog = inner["catalog"]
         verified_etags = {}

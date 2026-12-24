@@ -126,6 +126,12 @@ class R2BackupTests(unittest.TestCase):
         folder = self.create()
         self.args.backup, self.args.scratch_directory = folder, self.out
         self.args.bucket, self.args.recovery_target_empty_confirmed = "recovery-bucket", True
+        with patch.object(r2, "list_bucket", return_value={}), \
+             patch.object(r2, "read_tar", return_value={"catalog": CAT}), \
+             patch.object(r2, "aws") as transport:
+            with self.assertRaisesRegex(ValueError, "endpoint and bucket required"):
+                r2.restore(self.args)
+            transport.assert_not_called()
         uploaded = {}
         readback = DATA
 
