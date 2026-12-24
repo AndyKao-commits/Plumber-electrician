@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { assertCanonicalReleaseBuild } from './src/lib/supabaseConfig'
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
 
@@ -40,6 +41,20 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      name: 'validate-canonical-production-build',
+      apply: 'build',
+      configResolved(config) {
+        assertCanonicalReleaseBuild({
+          contract: config.env.VITE_WORKSPACE_IDENTITY_CONTRACT,
+          ciEnabled: config.env.VITE_CANONICAL_WORKSPACE_CI,
+          origin: config.env.VITE_CANONICAL_APP_ORIGIN,
+          deployment: process.env.VERCEL_ENV || process.env.VITE_DEPLOYMENT_ENV,
+          url: process.env.VITE_SUPABASE_URL || supabaseUrl,
+          anonKey: process.env.VITE_SUPABASE_ANON_KEY || supabaseAnonKey,
+        })
+      },
+    },
     react(),
     VitePWA({
       registerType: 'autoUpdate',

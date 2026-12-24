@@ -46,7 +46,17 @@ jobs:
           path: test-artifacts/quote-pdf/
           if-no-files-found: warn
           retention-days: 7
+      - name: Build production workspace contract with a synthetic public key
+        if: github.event_name == 'pull_request'
+        run: npm run build
+        env:
+          VERCEL_ENV: production
+          VITE_WORKSPACE_IDENTITY_CONTRACT: canonical-v1
+          VITE_CANONICAL_APP_ORIGIN: https://plumber-electrician-seven.vercel.app
+          VITE_SUPABASE_URL: https://rhpzvqvkmllbdtkpouwn.supabase.co
+          VITE_SUPABASE_ANON_KEY: ci-build-only
       - name: Build
+        if: github.event_name != 'pull_request'
         run: npm run build
 
       - name: Verify generated online-only service worker

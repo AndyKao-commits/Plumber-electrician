@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { backendConfigState, canonicalCandidateAllowed, canonicalReleaseAllowed, canonicalWorkspaceEndpoint, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
+import { assertCanonicalReleaseBuild, backendConfigState, canonicalCandidateAllowed, canonicalReleaseAllowed, canonicalWorkspaceEndpoint, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
 
 describe('backend environment guard', () => {
   it('ignores obsolete demo opt-in and fails closed without a backend', () => {
@@ -48,6 +48,29 @@ describe('backend environment guard', () => {
       vi.stubEnv('VITE_WORKSPACE_IDENTITY_CONTRACT','typo')
       expect(backendConfigState()).toBe('blocked')
     }finally{vi.unstubAllEnvs();vi.unstubAllGlobals()}
+  })
+  it('rejects a hosted build that would block the production browser', () => {
+    const config = {
+      contract: 'canonical-v1',
+      deployment: 'production',
+      url: DEFAULT_SUPABASE_URL,
+      origin: 'https://fixture.invalid',
+      anonKey: 'fixture',
+    }
+    expect(() => assertCanonicalReleaseBuild(config)).not.toThrow()
+    expect(() => assertCanonicalReleaseBuild({ contract: 'legacy' })).not.toThrow()
+    for (const change of [
+      { contract: 'canonical-v2' },
+      { deployment: 'preview' },
+      { url: 'https://other.supabase.co' },
+      { origin: 'https://fixture.invalid/login' },
+      { origin: 'http://fixture.invalid' },
+      { origin: '' },
+      { anonKey: ' ' },
+      { ciEnabled: 'true' },
+    ]) {
+      expect(() => assertCanonicalReleaseBuild({ ...config, ...change })).toThrow('Canonical workspace build')
+    }
   })
   it('blocks absent URL or key', () => {
     expect(validateBackendConfig({ deployment: 'preview', anonKey: 'fixture' })).toBe('blocked')
