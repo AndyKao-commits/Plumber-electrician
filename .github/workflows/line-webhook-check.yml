@@ -79,7 +79,17 @@ jobs:
           assert n == 1
           p.write_text(s)
           PYCONFIG
-          supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/canonical-auth-start.log" 2>&1
+          start_log="$RUNNER_TEMP/canonical-auth-start.log"
+          if supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$start_log" 2>&1; then
+            exit 0
+          else
+            result=$?
+            echo "::group::Disposable Supabase startup failure"
+            sed -E '/(key|token|secret|password|authorization)[[:space:]_":=]/Id' "$start_log" | tail -n 100
+            docker ps -a --filter 'name=supabase_' --format '{{.Names}} {{.Status}}' || true
+            echo "::endgroup::"
+            exit "$result"
+          fi
       - name: Exercise real Auth session issuance and race behavior
         run: |
           set -euo pipefail
