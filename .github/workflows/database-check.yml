@@ -90,7 +90,7 @@ jobs:
 
   isolated-baseline-postgres17:
     runs-on: ubuntu-latest
-    services:
+    services: &pg17_services
       postgres:
         image: supabase/postgres:17.12.0.006
         env:
@@ -103,7 +103,7 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 12
-    env:
+    env: &pg17_environment
       PGHOST: 127.0.0.1
       PGPORT: 5432
       PGUSER: postgres
@@ -111,19 +111,22 @@ jobs:
       PGDATABASE: postgres
     steps:
       - uses: actions/checkout@v4
-      - name: Supply Storage API catalog fixture in the isolated service only
+      - &pg17_storage_catalog
+        name: Supply Storage API catalog fixture in the isolated service only
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
           docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < supabase/tests/pg17-storage-fixture.sql
-      - name: Supply Auth session catalog fixture in the isolated service only
+      - &pg17_auth_catalog
+        name: Supply Auth session catalog fixture in the isolated service only
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           [[ "$GITHUB_ACTIONS" == true && "$CI_POSTGRES_CONTAINER" =~ ^[0-9a-f]{64}$ ]]
           docker exec -i --user postgres "$CI_POSTGRES_CONTAINER" psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < supabase/tests/pg17-auth-session-fixture.sql
-      - name: Enable pg_cron in the ephemeral PostgreSQL 17 service
+      - &pg17_cron
+        name: Enable pg_cron in the ephemeral PostgreSQL 17 service
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
@@ -143,9 +146,11 @@ jobs:
           python3 scripts/test-backup-storage.py
           python3 scripts/test-backup-snapshot.py
           bash supabase/tests/backup-database-canary.sh
-      - name: Verify PostgreSQL 17 application prerequisites
+      - &pg17_preflight
+        name: Verify PostgreSQL 17 application prerequisites
         run: bash supabase/tests/initialize-schema-baseline.sh --preflight
-      - name: Initialize current schema independently and compare production fingerprints
+      - &pg17_baseline
+        name: Initialize current schema independently and compare production fingerprints
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash supabase/tests/initialize-schema-baseline.sh
@@ -160,12 +165,9 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/v11_retired_erp_catalog.sql
       - name: Verify platform default ACL and attendance schedule registration
         run: bash supabase/tests/verify-baseline-platform.sh
-      - name: Replay only newer migrations after the verified baseline
+      - &pg17_replay
+        name: Replay only newer migrations after the verified baseline
         run: bash supabase/tests/replay-post-baseline.sh
-      - name: Recover legacy database after a committed canonical cutover
-        env:
-          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: bash supabase/tests/backup-application-rehearsal.sh
       - name: Verify R2 backup inventory query on migrated PostgreSQL 17 catalog
         run: |
           set -o pipefail
@@ -258,3 +260,20 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_verified_media_deletion.sql
       - name: R2 final provider switch and legacy alias lifecycle
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/r2_final_provider_cutover.sql
+
+  isolated-committed-cutover-recovery:
+    runs-on: ubuntu-latest
+    services: *pg17_services
+    env: *pg17_environment
+    steps:
+      - uses: actions/checkout@v4
+      - *pg17_storage_catalog
+      - *pg17_auth_catalog
+      - *pg17_cron
+      - *pg17_preflight
+      - *pg17_baseline
+      - *pg17_replay
+      - name: Recover legacy database after a committed canonical cutover
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash supabase/tests/backup-application-rehearsal.sh
