@@ -152,6 +152,12 @@ describe('candidate workspace closure request',()=>{
   await expect(cancelWorkspaceClosure(actor)).resolves.toBeUndefined()
   expect(f.rpc.mock.calls).toEqual([['candidate_workspace_closure_status',{p_organization:org}],['candidate_request_workspace_closure',{p_organization:org}],['candidate_cancel_workspace_closure',{p_request:actor}]])
  })
+ it('rejects closure responses for a different team',async()=>{
+  const response={data:{...status,organization_id:'00000000-0000-4000-8000-000000000099'},error:null}
+  f.rpc.mockResolvedValueOnce(response).mockResolvedValueOnce(response)
+  await expect(getWorkspaceClosureStatus(org)).rejects.toThrow('申請狀態')
+  await expect(requestWorkspaceClosure(org)).rejects.toThrow('申請狀態')
+ })
  it('reports a prepared closure as non-cancellable',async()=>{
   f.rpc.mockResolvedValueOnce({data:{...status,can_cancel:false},error:null})
   await expect(getWorkspaceClosureStatus(org)).resolves.toMatchObject({canCancel:false})
