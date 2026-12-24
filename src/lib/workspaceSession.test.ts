@@ -143,14 +143,20 @@ describe('candidate team departure',()=>{
 })
 
 describe('candidate workspace closure request',()=>{
- const status={request_id:actor,organization_id:org,requested_at:'2026-12-23T00:00:00Z',scheduled_for:'2026-12-30T00:00:00Z'}
+ const status={request_id:actor,organization_id:org,requested_at:'2026-12-23T00:00:00Z',scheduled_for:'2026-12-30T00:00:00Z',can_cancel:true}
  beforeEach(()=>{f.candidate=true})
  it('reads, schedules, and cancels only explicit scoped identifiers',async()=>{
   f.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:status,error:null}).mockResolvedValueOnce({data:true,error:null})
   await expect(getWorkspaceClosureStatus(org)).resolves.toBeNull()
-  await expect(requestWorkspaceClosure(org)).resolves.toEqual({requestId:actor,organizationId:org,requestedAt:status.requested_at,scheduledFor:status.scheduled_for,canCancel:status.can_cancel===true})
+  await expect(requestWorkspaceClosure(org)).resolves.toEqual({requestId:actor,organizationId:org,requestedAt:status.requested_at,scheduledFor:status.scheduled_for,canCancel:true})
   await expect(cancelWorkspaceClosure(actor)).resolves.toBeUndefined()
   expect(f.rpc.mock.calls).toEqual([['candidate_workspace_closure_status',{p_organization:org}],['candidate_request_workspace_closure',{p_organization:org}],['candidate_cancel_workspace_closure',{p_request:actor}]])
+ })
+ it('reports a prepared closure as non-cancellable',async()=>{
+  f.rpc.mockResolvedValueOnce({data:{...status,can_cancel:false},error:null})
+  await expect(getWorkspaceClosureStatus(org)).resolves.toMatchObject({canCancel:false})
+  f.rpc.mockResolvedValueOnce({data:null,error:{code:'55000'}})
+  await expect(cancelWorkspaceClosure(actor)).rejects.toThrow('無法取消')
  })
  it('fails closed for missing exports, malformed responses, invalid ids, and offline requests',async()=>{
   f.rpc.mockResolvedValueOnce({data:null,error:{code:'55000'}})
