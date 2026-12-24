@@ -104,6 +104,14 @@ RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$ BEGIN
  THEN RAISE EXCEPTION 'existing identity or business history changed'; END IF;
 END $$;
 
+CREATE TEMP TABLE legacy_cutover_memberships AS
+ SELECT to_jsonb(m) AS row_data FROM public.organization_memberships m;
+CREATE TEMP TABLE legacy_cutover_account_fks AS
+ SELECT conrelid,conname,pg_get_constraintdef(oid) AS definition,convalidated
+ FROM pg_catalog.pg_constraint
+ WHERE (conrelid='public.organization_memberships'::regclass AND conname='organization_memberships_user_id_fkey')
+    OR (conrelid='workspace_private.account_actors'::regclass AND conname='account_actors_account_id_fkey');
+
 SAVEPOINT before_candidate;
 \ir fixtures/canonical_workspace_session_candidate.sql
 SELECT pg_temp.assert_legacy_cutover_rows_unchanged();
@@ -134,6 +142,23 @@ RESET ROLE;
 -- This is a pre-commit rollback, NOT an undo after accepting new writes.
 ROLLBACK TO SAVEPOINT before_candidate;
 SELECT pg_temp.assert_legacy_cutover_rows_unchanged();
+DO $rollback_memberships$ BEGIN
+ IF EXISTS(SELECT row_data FROM legacy_cutover_memberships
+           EXCEPT ALL SELECT to_jsonb(m) FROM public.organization_memberships m)
+ OR EXISTS(SELECT to_jsonb(m) FROM public.organization_memberships m
+           EXCEPT ALL SELECT row_data FROM legacy_cutover_memberships)
+ THEN RAISE EXCEPTION 'legacy membership rows did not recover exactly'; END IF;
+
+ IF (SELECT count(*) FROM legacy_cutover_account_fks)<>2
+ OR EXISTS(
+  SELECT 1 FROM legacy_cutover_account_fks before_cutover
+  LEFT JOIN pg_catalog.pg_constraint restored
+   ON restored.conrelid=before_cutover.conrelid AND restored.conname=before_cutover.conname
+  WHERE pg_get_constraintdef(restored.oid) IS DISTINCT FROM before_cutover.definition
+     OR restored.convalidated IS DISTINCT FROM before_cutover.convalidated
+ ) THEN RAISE EXCEPTION 'legacy account foreign keys did not recover exactly'; END IF;
+END $rollback_memberships$;
+
 DO $$ BEGIN
  IF to_regprocedure('public.candidate_runtime_contract()') IS NOT NULL
  OR to_regclass('workspace_private.candidate_session_scopes') IS NOT NULL
