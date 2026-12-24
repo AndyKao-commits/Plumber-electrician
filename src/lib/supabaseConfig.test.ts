@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { assertCanonicalReleaseBuild, backendConfigState, canonicalCandidateAllowed, canonicalReleaseAllowed, canonicalWorkspaceEndpoint, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
+import { assertCanonicalReleaseBuild } from './workspaceReleaseConfig'
+import { backendConfigState, canonicalCandidateAllowed, canonicalReleaseAllowed, canonicalWorkspaceEndpoint, DEFAULT_SUPABASE_URL, validateBackendConfig } from './supabaseConfig'
 
 describe('backend environment guard', () => {
   it('ignores obsolete demo opt-in and fails closed without a backend', () => {
