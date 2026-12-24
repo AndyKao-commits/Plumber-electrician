@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { assertCanonicalReleaseBuild } from './src/lib/supabaseConfig'
+import { assertCanonicalReleaseBuild } from './src/lib/supabaseConfig.ts'
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
 
