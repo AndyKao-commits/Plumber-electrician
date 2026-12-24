@@ -5,7 +5,8 @@ type ObjectRow={kind:'media'|'legacy';object_key:string;logical_path:string;atte
 function parseClaim(value:unknown,requestId:string,limit:number){
  const row=value as Record<string,unknown>|null,lease=String(row?.lease_token??''),objects=row?.objects
  if(!row||row.request_id!==requestId||!uuid.test(lease)||!Array.isArray(objects)||objects.length>limit)throw Error('CLOSURE_CLAIM_INVALID')
- const parsed=objects.map(x=>{const o=x as Record<string,unknown>;if(!['media','legacy'].includes(String(o.kind))||typeof o.object_key!=='string'||!o.object_key||typeof o.logical_path!=='string'||!o.logical_path||!Number.isInteger(o.attempts)||Number(o.attempts)<1)throw Error('CLOSURE_OBJECT_INVALID');return o as ObjectRow})
+ const seenKeys=new Set<string>()
+ const parsed=objects.map(x=>{const o=x as Record<string,unknown>;if(!['media','legacy'].includes(String(o.kind))||typeof o.object_key!=='string'||!o.object_key||typeof o.logical_path!=='string'||!o.logical_path||!Number.isInteger(o.attempts)||Number(o.attempts)<1)throw Error('CLOSURE_OBJECT_INVALID');if(seenKeys.has(o.object_key))throw Error('CLOSURE_DUPLICATE_OBJECT');seenKeys.add(o.object_key);return o as ObjectRow})
  return {lease,objects:parsed}
 }
 export async function runWorkspaceClosureR2Batch(requestId:string,rpc:Rpc,transport:Transport,limit=10){
