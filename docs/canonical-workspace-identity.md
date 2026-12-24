@@ -381,3 +381,9 @@
 - 使用 `node supabase/release/assemble-canonical-workspace-migration.mjs` 組成待審查 SQL。組裝沿用候選本體、切換前檢查及兩份匯出定義。SQL 不含 `psql` 的外部引用，執行端須以單一交易套用。
 - Database CI 使用同一份組裝 SQL 在含舊身分及業務歷史的資料庫驗證，並回到切換前的 savepoint。LINE CI 在一次性 Auth 堆疊提交組裝 SQL，再從後續 API 請求驗證新契約及 RLS。
 - 組裝工具位於 `supabase/release`。將 SQL 放進正式 Migration 清單前，須確認寫入凍結、在線服務切換順序、正式前置檢查及可執行的復原方案。已提交後的正式環境復原仍待驗證。
+
+### 提交後切換復原演練
+
+- Database CI 先保存合成舊環境的快照及指紋，再實際提交單一 Auth Migration。使用新的資料庫連線確認候選契約已生效、舊切換 RPC 已停用、歷史成員資格已封存，原 Auth 使用者仍只看得到所屬團隊的工地。
+- 在接收任何新業務寫入前，把切換前的快照還原到另一個空白 CI 資料庫，比對七個 schema 的資料指紋、Migration ledger、目錄與有效權限，驗證舊成員資格及雙團隊 RLS。正式環境若已接收新資料，需先保全新資料，再採向前修復或受控復原。
+- 此流程使用 CI 合成資料。正式環境若沒有可用的切換前資料庫快照，仍需另外驗證可執行的復原方案。
