@@ -131,6 +131,23 @@ BEGIN
  THEN RAISE EXCEPTION 'closure receipt preparation invalid'; END IF;
 END $closure_acceptance$;
 RESET ROLE;
+SAVEPOINT closure_manifest_changed;
+UPDATE workspace_private.workspace_closure_object_receipts
+ SET byte_size=coalesce(byte_size,0)+1
+ WHERE request_id='ef720000-0000-4000-8000-000000000002';
+SET LOCAL ROLE service_role;
+DO $changed_manifest$ BEGIN
+ BEGIN
+  PERFORM public.candidate_prepare_workspace_closure_objects('ef720000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'modified closure inventory was accepted';
+ EXCEPTION WHEN object_not_in_prerequisite_state THEN
+  IF SQLERRM<>'closure object inventory changed' THEN RAISE; END IF;
+ END;
+END $changed_manifest$;
+RESET ROLE;
+ROLLBACK TO SAVEPOINT closure_manifest_changed;
+RELEASE SAVEPOINT closure_manifest_changed;
+
 -- Preparing objects commits the transition to irreversible execution.
 SET LOCAL ROLE authenticated;
 DO $cancel_prepared$ BEGIN

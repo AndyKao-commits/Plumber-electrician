@@ -1274,15 +1274,24 @@ BEGIN
  IF NOT (v_plan->>'ready')::boolean THEN RAISE EXCEPTION 'closure plan not ready' USING ERRCODE='55000'; END IF;
  SELECT * INTO v_request FROM workspace_private.workspace_closure_requests
  WHERE id=p_request AND cancelled_at IS NULL AND completed_at IS NULL FOR UPDATE;
- INSERT INTO workspace_private.workspace_closure_object_receipts(request_id,kind,object_key,logical_path,byte_size,sha256)
- SELECT p_request,'media',object_key,object_key,byte_size,sha256::text FROM r2_private.media_objects
- WHERE organization_id=v_request.organization_id AND state<>'released'
- ON CONFLICT(request_id,kind,object_key) DO NOTHING;
- INSERT INTO workspace_private.workspace_closure_object_receipts(request_id,kind,object_key,logical_path,byte_size,sha256)
- SELECT p_request,'legacy',object_key,source_name,byte_size,sha256::text FROM r2_private.legacy_copies
- WHERE split_part(source_name,'/',1)=v_request.organization_id::text AND state IN ('active','delete_pending')
- ON CONFLICT(request_id,kind,object_key) DO NOTHING;
- UPDATE workspace_private.workspace_closure_requests SET objects_prepared_at=coalesce(objects_prepared_at,clock_timestamp()) WHERE id=p_request;
+ IF v_request.objects_prepared_at IS NULL THEN
+  INSERT INTO workspace_private.workspace_closure_object_receipts(request_id,kind,object_key,logical_path,byte_size,sha256)
+  SELECT p_request,o.kind,o.object_key,o.logical_path,o.byte_size,o.sha256
+  FROM jsonb_to_recordset(v_plan->'objects') AS o(kind text,object_key text,logical_path text,byte_size bigint,sha256 text);
+  UPDATE workspace_private.workspace_closure_requests SET objects_prepared_at=clock_timestamp() WHERE id=p_request;
+ ELSIF (SELECT count(*) FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request)
+       <> (v_plan->>'object_count')::bigint
+ OR EXISTS (
+  SELECT 1 FROM jsonb_to_recordset(v_plan->'objects') AS o(kind text,object_key text,logical_path text,byte_size bigint,sha256 text)
+  WHERE NOT EXISTS (
+   SELECT 1 FROM workspace_private.workspace_closure_object_receipts r
+   WHERE r.request_id=p_request AND r.kind=o.kind AND r.object_key=o.object_key
+    AND r.logical_path=o.logical_path AND r.byte_size IS NOT DISTINCT FROM o.byte_size
+    AND r.sha256 IS NOT DISTINCT FROM o.sha256
+  )
+ ) THEN
+  RAISE EXCEPTION 'closure object inventory changed' USING ERRCODE='55000';
+ END IF;
  SELECT count(*),count(*) FILTER(WHERE status='pending'),count(*) FILTER(WHERE status='deleting'),count(*) FILTER(WHERE status='deleted')
  INTO v_total,v_pending,v_deleting,v_deleted FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
  RETURN jsonb_build_object('request_id',p_request,'total',v_total,'pending',v_pending,'deleting',v_deleting,'deleted',v_deleted);
@@ -1409,18 +1418,17 @@ BEGIN
  THEN RAISE EXCEPTION 'prepared active closure required' USING ERRCODE='55000'; END IF;
  v_plan:=public.candidate_workspace_closure_execution_plan(p_request);
  IF NOT (v_plan->>'ready')::boolean THEN RAISE EXCEPTION 'closure plan not ready' USING ERRCODE='55000'; END IF;
- SELECT count(*) INTO v_missing FROM (
-  SELECT 'media'::text kind,object_key FROM r2_private.media_objects
-   WHERE organization_id=v_request.organization_id AND state<>'released'
-  UNION ALL
-  SELECT 'legacy',object_key FROM r2_private.legacy_copies
-   WHERE split_part(source_name,'/',1)=v_request.organization_id::text AND state IN ('active','delete_pending')
- ) o WHERE NOT EXISTS(SELECT 1 FROM workspace_private.workspace_closure_object_receipts r
-  WHERE r.request_id=p_request AND r.kind=o.kind AND r.object_key=o.object_key AND r.status='deleted');
- IF v_missing<>0 OR EXISTS(SELECT 1 FROM workspace_private.workspace_closure_object_receipts
-  WHERE request_id=p_request AND status<>'deleted')
- THEN RAISE EXCEPTION 'verified R2 deletion receipts required' USING ERRCODE='55000'; END IF;
+ SELECT count(*) INTO v_missing
+ FROM jsonb_to_recordset(v_plan->'objects') AS o(kind text,object_key text,logical_path text,byte_size bigint,sha256 text)
+ WHERE NOT EXISTS (
+  SELECT 1 FROM workspace_private.workspace_closure_object_receipts r
+  WHERE r.request_id=p_request AND r.kind=o.kind AND r.object_key=o.object_key
+   AND r.status='deleted' AND r.logical_path=o.logical_path
+   AND r.byte_size IS NOT DISTINCT FROM o.byte_size AND r.sha256 IS NOT DISTINCT FROM o.sha256
+ );
  SELECT count(*) INTO v_receipts FROM workspace_private.workspace_closure_object_receipts WHERE request_id=p_request;
+ IF v_missing<>0 OR v_receipts<>(v_plan->>'object_count')::bigint
+ THEN RAISE EXCEPTION 'verified R2 deletion receipts required' USING ERRCODE='55000'; END IF;
  SELECT m.user_id INTO v_owner_account FROM public.organization_memberships m
  WHERE m.organization_id=v_request.organization_id AND m.relationship='owner' LIMIT 1;
  IF v_owner_account IS NULL THEN RAISE EXCEPTION 'owner account required' USING ERRCODE='55000'; END IF;
