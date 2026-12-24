@@ -122,16 +122,29 @@ class R2BackupTests(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
 
 
-    def test_restore_requires_empty_distinct_bucket_and_verifies_upload(self):
-        folder = self.create()
-        self.args.backup, self.args.scratch_directory = folder, self.out
-        self.args.bucket, self.args.recovery_target_empty_confirmed = "recovery-bucket", True
+    def test_restore_rejects_authenticated_archive_without_source_bucket(self):
+        write_manifest = r2.add_bytes
+
+        def omit_source_bucket(tar, name, data):
+            manifest = json.loads(data)
+            del manifest["bucket"]
+            write_manifest(tar, name, json.dumps(manifest).encode())
+
+        with patch.object(r2, "add_bytes", side_effect=omit_source_bucket):
+            self.args.backup = self.create()
+        self.args.scratch_directory = self.out
+        self.args.bucket = "recovery-bucket"
+        self.args.recovery_target_empty_confirmed = True
         with patch.object(r2, "list_bucket", return_value={}), \
-             patch.object(r2, "read_tar", return_value={"catalog": CAT}), \
              patch.object(r2, "aws") as transport:
             with self.assertRaisesRegex(ValueError, "endpoint and bucket required"):
                 r2.restore(self.args)
             transport.assert_not_called()
+
+    def test_restore_requires_empty_distinct_bucket_and_verifies_upload(self):
+        folder = self.create()
+        self.args.backup, self.args.scratch_directory = folder, self.out
+        self.args.bucket, self.args.recovery_target_empty_confirmed = "recovery-bucket", True
         uploaded = {}
         readback = DATA
 
