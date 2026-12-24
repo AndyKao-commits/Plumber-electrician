@@ -29,11 +29,22 @@ FROM public.organization_memberships m
 JOIN public.profiles p ON p.id=m.user_id AND p.organization_id=m.organization_id
 WHERE p.account_status='disabled'
  AND NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=m.user_id);
-DELETE FROM public.organization_memberships m
-USING public.profiles p
-WHERE p.id=m.user_id AND p.organization_id=m.organization_id
- AND p.account_status='disabled'
- AND NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=m.user_id);
+-- Preserve the full original row for a separately reviewed rollback after commit.
+-- This archive is separate from departure records created by normal team use.
+CREATE TABLE workspace_private.candidate_cutover_membership_archive (
+ membership_id uuid PRIMARY KEY,
+ original_row jsonb NOT NULL
+);
+ALTER TABLE workspace_private.candidate_cutover_membership_archive ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON workspace_private.candidate_cutover_membership_archive FROM PUBLIC,anon,authenticated,service_role;
+WITH removed AS (
+ DELETE FROM public.organization_memberships m
+ USING workspace_private.candidate_departed_memberships d
+ WHERE m.id=d.membership_id AND m.user_id=d.account_id AND m.organization_id=d.organization_id
+ RETURNING m.*
+)
+INSERT INTO workspace_private.candidate_cutover_membership_archive(membership_id,original_row)
+SELECT removed.id,to_jsonb(removed) FROM removed;
 
 -- Canonical account identifiers belong to auth.users, not to one team's
 -- business profile. Validation is immediate after legacy reconciliation; a

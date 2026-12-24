@@ -127,6 +127,17 @@ DO $cutover$ BEGIN
   WHERE conrelid='public.organization_memberships'::regclass
    AND conname='organization_memberships_user_id_fkey' AND NOT convalidated)
  THEN RAISE EXCEPTION 'legacy membership reconciliation or Auth FK validation failed'; END IF;
+ IF (SELECT count(*) FROM workspace_private.candidate_cutover_membership_archive)<>1
+ OR NOT EXISTS (
+  SELECT 1 FROM workspace_private.candidate_cutover_membership_archive a
+  JOIN legacy_cutover_memberships m ON m.row_data=a.original_row
+  WHERE m.row_data->>'id'=a.membership_id::text
+   AND m.row_data->>'user_id'='bc730000-0000-4000-8000-000000000002'
+ )
+ OR has_table_privilege('anon','workspace_private.candidate_cutover_membership_archive','SELECT')
+ OR has_table_privilege('authenticated','workspace_private.candidate_cutover_membership_archive','SELECT')
+ OR has_table_privilege('service_role','workspace_private.candidate_cutover_membership_archive','SELECT')
+ THEN RAISE EXCEPTION 'cutover archive did not preserve the exact private membership row'; END IF;
 END $cutover$;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc730000-0000-4000-8000-000000000001',true);
@@ -163,6 +174,7 @@ DO $$ BEGIN
  IF to_regprocedure('public.candidate_runtime_contract()') IS NOT NULL
  OR to_regclass('workspace_private.candidate_session_scopes') IS NOT NULL
  OR to_regclass('workspace_private.candidate_departed_memberships') IS NOT NULL
+ OR to_regclass('workspace_private.candidate_cutover_membership_archive') IS NOT NULL
  OR to_regprocedure('public.candidate_leave_joined_workspace(uuid)') IS NOT NULL
  OR to_regprocedure('public.candidate_rejoin_departed_workspace(uuid)') IS NOT NULL
  OR to_regprocedure('workspace_private.candidate_rejoinable_session(uuid,uuid)') IS NOT NULL
