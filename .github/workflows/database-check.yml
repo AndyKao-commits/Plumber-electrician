@@ -186,8 +186,10 @@ jobs:
           migration_sql=$(mktemp)
           trap 'rm -f "$migration_sql"' EXIT
           node supabase/release/assemble-canonical-workspace-migration.mjs > "$migration_sql"
-          bash supabase/tests/canonical_cutover_lock.sh "$migration_sql"
-          psql -X -v ON_ERROR_STOP=1 -v canonical_migration_sql="$migration_sql" -f supabase/tests/canonical_cutover_rehearsal.sql
+          cmp "$migration_sql" supabase/release/20261225090000_canonical_workspace_identity.sql
+          migration_sql_release=supabase/release/20261225090000_canonical_workspace_identity.sql
+          bash supabase/tests/canonical_cutover_lock.sh "$migration_sql_release"
+          psql -X -v ON_ERROR_STOP=1 -v canonical_migration_sql="$GITHUB_WORKSPACE/$migration_sql_release" -f supabase/tests/canonical_cutover_rehearsal.sql
       - name: Canonical identity and immutable team session candidate (rollback only)
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/canonical_workspace_session_candidate.sql
       - name: NLP manager rule isolation and revision audit
