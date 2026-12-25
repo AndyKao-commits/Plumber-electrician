@@ -24,8 +24,8 @@ import {
 } from '@/domain/roleGroups'
 import { useUser, userKeys } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 function FeatureChecklist(props: {
@@ -41,13 +41,17 @@ function FeatureChecklist(props: {
 export function AccessPage() {
   const { user } = useUser()
   const formal = isFormalMode()
+  const candidate = isCanonicalWorkspaceCandidate()
   const queryClient = useQueryClient()
   const isBoss = isBossLike(user)
   const canManageAccounts = hasFeature(user, 'account')
 
   const [newName, setNewName] = useState('')
   const [newAccount, setNewAccount] = useState('')
-  const [createMessage, setCreateMessage] = useState<string | null>(null)
+  const [opening, setOpening] = useState<{actorId:string;id:string;name:string;account:string} | null>(null)
+  const [recoveryInput, setRecoveryInput] = useState<{actorId:string;id:string} | null>(null)
+  const recoveryId = recoveryInput?.actorId===user?.id ? recoveryInput?.id ?? '' : ''
+  const [createMessage, setCreateMessage] = useState<{actorId:string;message:string} | null>(null)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
   const [deleteMessage, setDeleteMessage] = useState<string | null>(null)
@@ -71,8 +75,7 @@ export function AccessPage() {
     enabled: Boolean(user && isBoss),
     queryFn: async () => {
       if (!user) return BUILTIN_ROLE_GROUPS
-      if (formal) return supabaseRepos.listRoleGroups(user)
-      return localDb.listRoleGroups()
+      return supabaseRepos.listRoleGroups(user)
     },
   })
 
@@ -81,8 +84,7 @@ export function AccessPage() {
     enabled: Boolean(user && canManageAccounts),
     queryFn: async () => {
       if (!user) return []
-      if (formal) return supabaseRepos.listOrgProfiles(user)
-      return localDb.getUsers().filter(m=>m.organizationId===user.organizationId)
+      return supabaseRepos.listOrgProfiles(user)
     },
   })
 
@@ -96,20 +98,24 @@ export function AccessPage() {
   }, [groupsQuery.data])
 
   const createMember = useMutation({
-    mutationFn: async () => {
+    gcTime: 0,
+    mutationFn: async (attempt: {openingId?:string;recover?:boolean;name?:string;account?:string}) => {
       if (!user || !isBossLike(user)) throw new Error('僅管理員可建立新帳號')
-      const name = newName.trim()
+      const name = (attempt.name ?? newName).trim()
       if (!name) throw new Error('請填寫姓名')
-      const { loginId } = assertAccountForProvisioning(newAccount)
+      const { loginId } = assertAccountForProvisioning(attempt.account ?? newAccount)
       if (!formal) {
-        throw new Error('示範模式請直接選擇示範身分；正式開帳需連線資料庫')
+        throw new Error('系統連線設定異常，無法開通帳號')
       }
-      return supabaseRepos.createMemberAccount(user, { name, account: loginId })
+      const result = await supabaseRepos.createMemberAccount(user, { name, account: loginId, openingId:attempt.openingId,recover:attempt.recover })
+      return { ...result, actorId: user.id }
     },
     onSuccess: (result) => {
       setNewName('')
       setNewAccount('')
-      setCreateMessage(result.message)
+      setOpening(null)
+      setRecoveryInput(null)
+      setCreateMessage({actorId:result.actorId,message:result.message})
       void queryClient.invalidateQueries({ queryKey: userKeys.directory() })
       void directoryQuery.refetch()
     },
@@ -127,7 +133,7 @@ export function AccessPage() {
         throw new Error('姓名不符，請輸入被刪除者正確姓名')
       }
       if (!formal) {
-        throw new Error('示範模式不支援刪除帳號')
+        throw new Error('系統連線設定異常，無法刪除帳號')
       }
       return supabaseRepos.deleteMemberAccount(user, {
         targetUserId: target.id,
@@ -158,9 +164,7 @@ export function AccessPage() {
         financeAuthorized: fields.financeAuthorized,
         features: draftFeatures,
       }
-      return formal
-        ? supabaseRepos.createRoleGroup(user, input)
-        : localDb.createRoleGroup(input)
+      return supabaseRepos.createRoleGroup(user, input)
     },
     onSuccess: () => {
       setCustomName('')
@@ -171,9 +175,7 @@ export function AccessPage() {
   const saveGroupFeatures = useMutation({
     mutationFn: async () => {
       if (!user || !editGroupId) throw new Error('尚未選擇身分組')
-      return formal
-        ? supabaseRepos.updateRoleGroupFeatures(user, editGroupId, editFeatures)
-        : localDb.updateRoleGroupFeatures(editGroupId, editFeatures)
+      return supabaseRepos.updateRoleGroupFeatures(user, editGroupId, editFeatures)
     },
     onSuccess: () => {
       setEditGroupId(null)
@@ -191,17 +193,8 @@ export function AccessPage() {
         throw new Error('僅管理員可指派職等／身分組')
       }
       const fields = templateToAccessFields(input.group.template)
-      return formal
-        ? supabaseRepos.setMemberAccess(user, input.targetUserId, {
+      return supabaseRepos.setMemberAccess(user, input.targetUserId, {
             roleGroupId: input.group.builtIn ? null : input.group.id,
-            roleGroupName: input.group.name,
-            accessTemplate: fields.accessTemplate,
-            financeAuthorized: fields.financeAuthorized,
-            features: input.group.features,
-            permissionOverrides: null,
-          })
-        : localDb.setMemberAccess(user, input.targetUserId, {
-            roleGroupId: input.group.id,
             roleGroupName: input.group.name,
             accessTemplate: fields.accessTemplate,
             financeAuthorized: fields.financeAuthorized,
@@ -242,17 +235,8 @@ export function AccessPage() {
       for (const key of FEATURE_KEYS) {
         if (overrideDraft[key] !== base[key]) overrides[key] = overrideDraft[key]
       }
-      return formal
-        ? supabaseRepos.setMemberAccess(user, overrideUserId, {
+      return supabaseRepos.setMemberAccess(user, overrideUserId, {
             roleGroupId: group.builtIn ? null : group.id,
-            roleGroupName: group.name,
-            accessTemplate: fields.accessTemplate,
-            financeAuthorized: Boolean(member.financeAuthorized),
-            features: group.features,
-            permissionOverrides: overrides,
-          })
-        : localDb.setMemberAccess(user, overrideUserId, {
-            roleGroupId: group.id,
             roleGroupName: group.name,
             accessTemplate: fields.accessTemplate,
             financeAuthorized: Boolean(member.financeAuthorized),
@@ -295,7 +279,13 @@ export function AccessPage() {
   function onCreateSubmit(e: FormEvent) {
     e.preventDefault()
     setCreateMessage(null)
-    void createMember.mutateAsync().catch(() => undefined)
+    if(candidate && user){
+      const id=crypto.randomUUID()
+      const attempt={actorId:user.id,id,name:newName,account:newAccount}
+      setOpening(attempt)
+      setRecoveryInput({actorId:user.id,id})
+      void createMember.mutateAsync({openingId:id,name:attempt.name,account:attempt.account}).catch(() => undefined)
+    }else void createMember.mutateAsync({}).catch(() => undefined)
   }
 
   function onDeleteSubmit(e: FormEvent) {
@@ -333,7 +323,7 @@ export function AccessPage() {
   return (
     <div className="stack fade-up workspace-detail mock-workspace refined-access">
       <RefinedTitle title="帳號與管理" back="/profile" />
-      {isBoss ? <section className="panel stack">
+      {isBoss && (!candidate || user.role === 'boss') ? <section className="panel stack">
         <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="person" /></span><span>開通新帳號</span></strong>
         <form className="stack refined-create-member" onSubmit={onCreateSubmit}>
           <div className="field">
@@ -362,19 +352,29 @@ export function AccessPage() {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={createMember.isPending}
+            disabled={createMember.isPending || Boolean(candidate && opening?.actorId===user.id && opening.account.trim().toLowerCase()===newAccount.trim().toLowerCase())}
           >
             {createMember.isPending ? '建立中…' : '建立帳號'}
           </button>
         </form>
+        {candidate && user && <div className="field">
+          <label htmlFor="opening-recovery-id">開通中斷確認（原姓名、帳號及識別碼）</label>
+          <input id="opening-recovery-id" autoComplete="off" value={opening?.actorId===user.id ? opening.id : recoveryId} disabled={createMember.isPending}
+            onChange={e=>{setOpening(null);setRecoveryInput({actorId:user.id,id:e.target.value})}} placeholder="原開通識別碼" />
+          <p className="muted">若開通中斷，請保存本次識別碼並使用原姓名與帳號確認。此操作不重設密碼或建立第二個帳號。</p>
+          <button type="button" className="btn" disabled={createMember.isPending||!(opening?.actorId===user.id?opening.id:recoveryId).trim()}
+            onClick={()=>{setCreateMessage(null);const prior=opening?.actorId===user.id?opening:null;void createMember.mutateAsync({
+              openingId:(prior?.id??recoveryId).trim(),recover:true,name:prior?.name??newName,account:prior?.account??newAccount
+            }).catch(()=>undefined)}}>確認原開通</button>
+        </div>}
         {createMember.error ? (
           <p style={{ color: 'var(--danger)', margin: 0 }}>
             {toUserMessage(createMember.error)}
           </p>
         ) : null}
-        {createMessage ? (
+        {createMessage && createMessage.actorId === user.id ? (
           <p className="muted" style={{ margin: 0 }}>
-            {createMessage}
+            {createMessage.message}
           </p>
         ) : null}
       </section> : null}
@@ -387,7 +387,7 @@ export function AccessPage() {
         {[user,...members].map(m=><button key={m.id} type="button" className="refined-member-row" disabled={!accessReady||!isBoss||m.id===user.id||m.role==='boss'} onClick={()=>{setSelectedMemberId(m.id);setSelectedGroup('');setOverrideUserId(null);setAccessMessage('');setOverrideDraft(effectiveFeatures(m))}}><span className="refined-avatar">{Array.from(m.name || '師')[0]}</span><strong>{m.name}</strong><span className="badge steel">{roleLevelNameOf(m)}</span>{m.id!==user.id && <span className={`badge ${m.accountStatus==='disabled'?'cancel':'ok'}`}>{m.accountStatus==='disabled'?'停用':'啟用'}</span>}<WorkIcon name="chevron" /></button>)}
       </section>
 
-      <RefinedDisclosure icon="trash" title="刪除帳號" description="須再次確認姓名">
+      {candidate ? <section className="panel stack"><p className="muted">停用成員僅影響本團隊，不刪除共用登入帳號或歷史紀錄。</p><Link className="btn btn-ghost" to="/profile">管理成員帳號狀態</Link></section> : <RefinedDisclosure icon="trash" title="刪除帳號" description="須再次確認姓名">
         <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
           刪除前需再次確認，並正確填寫被刪除者姓名。不可刪除主要管理員帳號。
         </p>
@@ -469,7 +469,7 @@ export function AccessPage() {
             {deleteMessage}
           </p>
         ) : null}
-      </RefinedDisclosure>
+      </RefinedDisclosure>}
 
       {isBoss ? (
         <>

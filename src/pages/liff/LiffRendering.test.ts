@@ -41,7 +41,8 @@ describe('LINE workspace initial markup',()=>{
   it('renders the account and six real routes without a duplicated web tab bar',()=>{
     const html=render('/liff',h(LiffHubPage))
     expect(html).toContain('測試師傅')
-    expect(html).toContain('偉豐工程（示範）')
+    expect(html).toContain('工程管家')
+    expect(html).not.toContain('（示範）')
     expect(html).toContain('LINE 工作選單')
     expect((html.match(/class="liff-action-card /g)||[]).length).toBe(6)
     expect(html).not.toContain('bottom-nav')

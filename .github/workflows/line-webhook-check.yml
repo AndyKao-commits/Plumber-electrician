@@ -15,17 +15,19 @@ jobs:
         with:
           deno-version: v2.x
       - name: HTTP webhook regression
-        run: deno test --no-check --allow-env --allow-net=esm.sh supabase/functions/line-webhook/handler_test.ts supabase/functions/line-webhook/webhook_test.ts supabase/functions/line-webhook/semantic_test.ts
+        run: deno test --no-check --allow-env --allow-net=esm.sh supabase/functions/line-webhook/handler_test.ts supabase/functions/line-webhook/webhook_test.ts supabase/functions/line-webhook/semantic_test.ts supabase/functions/line-webhook/composition_test.ts supabase/functions/line-webhook/canonical-routing_test.ts
       - name: Disabled push endpoint without permissions
         run: deno test supabase/functions/line-push/line_push_test.ts
       - name: Closed account provisioning authorization
         run: deno test supabase/functions/admin-create-member/authorization_test.ts
       - name: Workspace session allowlisted protocol
-        run: deno test supabase/functions/workspace-session/protocol_test.ts
+        run: deno test supabase/functions/workspace-session/protocol_test.ts supabase/functions/workspace-session/canonical-issuer_test.ts supabase/functions/_shared/workspace-runtime_test.ts
+      - name: Candidate canonical Auth SDK adapter with isolated HTTP fixtures
+        run: deno test --no-check --allow-net=esm.sh supabase/functions/workspace-session/canonical-adapter_test.ts
       - name: Unified LINE menu and safe retirement
         run: deno test supabase/functions/line-rich-menu-admin/unify_test.ts
       - name: R2 private storage transport tests
-        run: deno test --no-check --node-modules-dir=none supabase/functions/_shared/r2_test.ts supabase/functions/_shared/r2_upload_test.ts supabase/functions/_shared/r2_legacy_copy_test.ts supabase/functions/r2-media-read/handler_test.ts supabase/functions/r2-media-upload/handler_test.ts supabase/functions/_shared/r2_delete_test.ts supabase/functions/r2-media-delete/handler_test.ts supabase/functions/r2-cutover-maintenance/handler_test.ts
+        run: deno test --no-check --node-modules-dir=none supabase/functions/_shared/r2_test.ts supabase/functions/_shared/r2_upload_test.ts supabase/functions/_shared/r2_legacy_copy_test.ts supabase/functions/r2-media-read/handler_test.ts supabase/functions/r2-media-upload/handler_test.ts supabase/functions/_shared/r2_delete_test.ts supabase/functions/r2-media-delete/handler_test.ts supabase/functions/workspace-closure-worker/worker_test.ts supabase/functions/r2-cutover-maintenance/handler_test.ts
       - name: Check production entrypoint syntax
         run: deno cache --no-check --node-modules-dir=none supabase/functions/line-webhook/index.ts supabase/functions/admin-create-member/index.ts supabase/functions/line-push/index.ts supabase/functions/workspace-session/index.ts supabase/functions/line-rich-menu-admin/index.ts supabase/functions/line-sync-rich-menu/index.ts supabase/functions/r2-media-read/index.ts supabase/functions/r2-media-upload/index.ts supabase/functions/r2-media-delete/index.ts supabase/functions/r2-cutover-maintenance/index.ts
       - name: Production webhook HTTP smoke test
@@ -38,3 +40,117 @@ jobs:
             sleep 0.2
           done
           exit 1
+
+  isolated-real-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.75.0
+      - name: Start a disposable local Supabase Auth stack (no project link)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/canonical-auth-ci"
+          mkdir -p "$dir"
+          cd "$dir"
+          supabase init
+          # Disable global registration, not the email/password provider.
+          python3 - <<'PYCONFIG'
+          from pathlib import Path
+          import re
+          p = Path("supabase/config.toml")
+          s = p.read_text()
+          s, n = re.subn(r"(?m)^enable_signup\s*=\s*true\s*$", "enable_signup = false", s, count=1)
+          assert n == 1
+          import tomllib
+          auth = tomllib.loads(s)["auth"]
+          assert auth["enable_signup"] is False and auth["email"]["enable_signup"] is True
+          # Exercise real TOTP without changing any hosted Auth settings.
+          s, n = re.subn(r"(?m)(^\[auth\.mfa\.totp\]\s*\n)([^[]*)", lambda m: m[1] + re.sub(r"(?m)^(enroll_enabled|verify_enabled)[ \t]*=[ \t]*(?:true|false)[ \t]*$", r"\1 = true", m[2]), s, count=1)
+          assert n == 1
+          totp = tomllib.loads(s)["auth"]["mfa"]["totp"]
+          assert totp["enroll_enabled"] is True and totp["verify_enabled"] is True
+          s, n = re.subn(r"(?m)^major_version\s*=\s*\d+\s*$", "major_version = 17", s, count=1)
+          assert n == 1
+          p.write_text(s)
+          PYCONFIG
+          start_log="$RUNNER_TEMP/canonical-auth-start.log"
+          if supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$start_log" 2>&1; then
+            exit 0
+          else
+            result=$?
+            echo "::group::Disposable Supabase startup failure"
+            sed -E '/(key|token|secret|password|authorization)[[:space:]_":=]/Id' "$start_log" | tail -n 100
+            docker ps -a --filter 'name=supabase_' --format '{{.Names}} {{.Status}}' || true
+            echo "::endgroup::"
+            exit "$result"
+          fi
+      - name: Exercise real Auth session issuance and race behavior
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/canonical-auth-ci"
+          supabase status -o env > "$RUNNER_TEMP/canonical-auth.env"
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          [[ "$API_URL" == http://127.0.0.1:54321 && -n "$ANON_KEY" && -n "$SERVICE_ROLE_KEY" ]]
+          export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
+          cd "$GITHUB_WORKSPACE"
+          deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE --allow-net=esm.sh,127.0.0.1:54321 supabase/functions/workspace-session/canonical-auth_live_test.ts
+      - name: Install verified application schema and candidate in the disposable real Auth stack
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          export AUTH_CI_URL="$API_URL"
+          bash supabase/tests/initialize-canonical-auth-integration.sh
+      - name: Real Auth plus PostgREST and application RLS
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
+          deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE,APP_BASE_URL --allow-net=esm.sh,127.0.0.1:54321,127.0.0.1:18080 supabase/functions/workspace-session/canonical-auth-db_live_test.ts
+      - name: Setup Node for browser fixture
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build isolated browser fixture with locked web SDK
+        run: |
+          npm ci
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          [[ "$API_URL" == http://127.0.0.1:54321 && -n "$ANON_KEY" ]]
+          export CANONICAL_BROWSER_DIST="$RUNNER_TEMP/canonical-browser-dist"
+          # Only public anon key may be embedded in the browser bundle.
+          export VITE_CANONICAL_WORKSPACE_CI=true VITE_DEPLOYMENT_ENV=ci-canonical VITE_SUPABASE_URL="$API_URL" VITE_SUPABASE_ANON_KEY="$ANON_KEY"
+          ./node_modules/.bin/vite build --config supabase/tests/canonical-browser/vite.config.mjs
+      - name: Chromium two-tab and mobile viewport real application API acceptance
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/canonical-auth.env"
+          set +a
+          export AUTH_CI_URL="$API_URL" AUTH_CI_ANON="$ANON_KEY" AUTH_CI_SERVICE="$SERVICE_ROLE_KEY"
+          export CANONICAL_BROWSER_DIST="$RUNNER_TEMP/canonical-browser-dist"
+          CANONICAL_CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          export CANONICAL_CHROME_PATH
+          deno test --no-check --allow-env=GITHUB_ACTIONS,AUTH_CI_URL,AUTH_CI_ANON,AUTH_CI_SERVICE,CANONICAL_BROWSER_DIST,RUNNER_TEMP,CANONICAL_CHROME_PATH,PATH,HOME --allow-run=node --allow-read="$CANONICAL_BROWSER_DIST" --allow-net=esm.sh,127.0.0.1:54321,127.0.0.1:18081 supabase/functions/workspace-session/canonical-browser_live_test.ts
+      - name: Remove disposable stack
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/canonical-auth-ci/supabase" ]]; then
+            cd "$RUNNER_TEMP/canonical-auth-ci"
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/canonical-auth.env" "$RUNNER_TEMP/canonical-auth-start.log"

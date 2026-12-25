@@ -2,6 +2,7 @@ import { useSyncExternalStore, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { AppShell } from '@/components/AppShell'
+import { CandidateLiffGate } from '@/components/CandidateLiffGate'
 import { RequireAuth } from '@/components/RequireAuth'
 import { queryClient } from '@/lib/queryClient'
 import { backendConfigState, isPreviewReadOnly } from '@/lib/supabaseConfig'
@@ -90,7 +91,7 @@ export default function App() {
             path="/liff"
             element={
               <Protected>
-                <LiffHubPage />
+                <CandidateLiffGate><LiffHubPage /></CandidateLiffGate>
               </Protected>
             }
           />
@@ -98,7 +99,7 @@ export default function App() {
             path="/liff/attendance"
             element={
               <Protected>
-                <LiffAttendancePage />
+                <CandidateLiffGate><LiffAttendancePage /></CandidateLiffGate>
               </Protected>
             }
           />
@@ -106,7 +107,7 @@ export default function App() {
             path="/liff/location"
             element={
               <Protected>
-                <LiffLocationPage />
+                <CandidateLiffGate><LiffLocationPage /></CandidateLiffGate>
               </Protected>
             }
           />
@@ -114,12 +115,12 @@ export default function App() {
             path="/liff/expense"
             element={
               <Protected>
-                <LiffExpensePage />
+                <CandidateLiffGate><LiffExpensePage /></CandidateLiffGate>
               </Protected>
             }
           />
-          <Route path="/liff/photos" element={<Protected><LiffPhotosPage /></Protected>} />
-          <Route path="/liff/todos" element={<Protected><LiffTodosPage /></Protected>} />
+          <Route path="/liff/photos" element={<Protected><CandidateLiffGate><LiffPhotosPage /></CandidateLiffGate></Protected>} />
+          <Route path="/liff/todos" element={<Protected><CandidateLiffGate><LiffTodosPage /></CandidateLiffGate></Protected>} />
           <Route element={<RequireAuth checkRoute={false}><AppShell /></RequireAuth>}>
             <Route path="/" element={<Protected><HomePage /></Protected>} />
             <Route path="/sites" element={<Protected><SitesPage /></Protected>} />

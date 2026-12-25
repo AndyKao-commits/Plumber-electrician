@@ -5,9 +5,7 @@ import type {
   SalaryEntryCategory,
   SalaryEntryStatus,
 } from '@/domain/types'
-import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { runOnlineOperation } from '@/lib/onlineOperation'
 import { useUser } from '@/hooks/useUser'
@@ -24,7 +22,6 @@ export const salaryKeys = {
 }
 
 export function useSalaryPeriod(year: number, month: number, userId?: string) {
-  const formal = isFormalMode()
   const { user } = useUser()
   const queryClient = useQueryClient()
   const targetUserId = userId ?? user?.id
@@ -39,9 +36,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     queryFn: async () => {
       if (!user || !targetUserId) return null
       try {
-        return formal
-          ? await supabaseRepos.getEmployeePaySetting(user, targetUserId)
-          : localDb.getEmployeePaySetting(targetUserId)
+        return await supabaseRepos.getEmployeePaySetting(user, targetUserId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入薪資設定'))
       }
@@ -54,13 +49,11 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     queryFn: async () => {
       if (!user || !targetUserId) return []
       try {
-        return formal
-          ? await supabaseRepos.listSalaryEntries(user, {
+        return await supabaseRepos.listSalaryEntries(user, {
               year,
               month,
               userId: targetUserId,
             })
-          : localDb.listSalaryEntries({ year, month, userId: targetUserId })
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入薪資明細'))
       }
@@ -73,13 +66,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     queryFn: async () => {
       if (!user || !targetUserId) return []
       try {
-        return formal
-          ? await supabaseRepos.listSalaryPayments(user, {
-              year,
-              month,
-              employeeId: targetUserId,
-            })
-          : localDb.listSalaryPayments({
+        return await supabaseRepos.listSalaryPayments(user, {
               year,
               month,
               employeeId: targetUserId,
@@ -96,9 +83,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     queryFn: async () => {
       if (!user) return []
       try {
-        return formal
-          ? await supabaseRepos.listSalaryEntries(user, { year, month })
-          : localDb.listSalaryEntries({ year, month })
+        return await supabaseRepos.listSalaryEntries(user, { year, month })
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入全員薪資'))
       }
@@ -111,9 +96,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     queryFn: async () => {
       if (!user) return []
       try {
-        return formal
-          ? await supabaseRepos.listSalaryPayments(user, { year, month })
-          : localDb.listSalaryPayments({ year, month })
+        return await supabaseRepos.listSalaryPayments(user, { year, month })
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入付款紀錄'))
       }
@@ -126,13 +109,11 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
     queryFn: async () => {
       if (!user || !targetUserId) return []
       try {
-        return formal
-          ? await supabaseRepos.listAttendanceForMonth(user, {
+        return await supabaseRepos.listAttendanceForMonth(user, {
               userId: targetUserId,
               year,
               month,
             })
-          : localDb.listAttendanceForMonth(targetUserId, year, month)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入出勤'))
       }
@@ -148,9 +129,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.upsertEmployeePaySetting(user, input)
-        : localDb.upsertEmployeePaySetting(user, input)
+      return supabaseRepos.upsertEmployeePaySetting(user, input)
     },
     onSuccess: invalidate,
   })
@@ -169,9 +148,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
       status?: SalaryEntryStatus
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.createSalaryEntry(user, input)
-        : localDb.createSalaryEntry(user, input)
+      return supabaseRepos.createSalaryEntry(user, input)
     },
     onSuccess: invalidate,
   })
@@ -183,9 +160,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
       reason?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.updateSalaryEntryStatus(user, input)
-        : localDb.updateSalaryEntryStatus(user, input)
+      return supabaseRepos.updateSalaryEntryStatus(user, input)
     },
     onSuccess: invalidate,
   })
@@ -199,9 +174,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
       reason: string
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.correctSalaryEntry(user, input)
-        : localDb.correctSalaryEntry(user, input)
+      return supabaseRepos.correctSalaryEntry(user, input)
     },
     onSuccess: invalidate,
   })
@@ -217,9 +190,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.createSalaryPayment(user, input)
-        : localDb.createSalaryPayment(user, input)
+      return supabaseRepos.createSalaryPayment(user, input)
     },
     onSuccess: invalidate,
   })
@@ -232,9 +203,7 @@ export function useSalaryPeriod(year: number, month: number, userId?: string) {
       month: number
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? runOnlineOperation(assertConnected => supabaseRepos.syncAttendanceDailyWages(user, { ...input, assertConnected }))
-        : localDb.syncAttendanceDailyWages(user, input)
+      return runOnlineOperation(assertConnected => supabaseRepos.syncAttendanceDailyWages(user, { ...input, assertConnected }))
     },
     onSuccess: invalidate,
   })

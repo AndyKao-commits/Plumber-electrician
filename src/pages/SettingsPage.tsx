@@ -1,6 +1,5 @@
 import { usePlatformOperator } from '@/hooks/usePlatformOperator'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
-import { previewOrganizationName, previewTeamsEnabled, renamePreviewOrganization } from '@/lib/workspacePreviewTeams'
 import { WorkIcon } from '@/components/WorkIcon'
 import { RefinedTitle, RefinedDisclosure } from '@/components/RefinedPage'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -84,7 +83,7 @@ export function SettingsPage() {
 
   const organizationQuery = useWorkspaceOrganization(user, formal)
   const renameOrganizationMutation = useMutation({
-    mutationFn: () => formal ? supabaseRepos.renameCurrentOrganization(organizationName) : Promise.resolve(renamePreviewOrganization(user!.organizationId, organizationName)),
+    mutationFn: () => supabaseRepos.renameCurrentOrganization(organizationName),
     onSuccess: () => {
       setOrganizationSaved(true)
       void queryClient.invalidateQueries({ queryKey: ['organization', user?.organizationId] })
@@ -318,7 +317,7 @@ export function SettingsPage() {
   return (
     <div className="stack fade-up workspace-detail mock-workspace refined-settings">
       <RefinedTitle title="團隊設定" />
-      {(formal || previewTeamsEnabled) ? (
+      {formal ? (
         <form
           className="panel stack"
           onSubmit={(event) => {
@@ -366,7 +365,7 @@ export function SettingsPage() {
             <p role="status" className="muted" style={{ margin: 0 }}>團隊名稱已更新。</p>
           ) : null}
         </form>
-      ) : <section className="panel stack"><strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="team" /></span>團隊名稱</strong><input aria-label="團隊名稱" value={previewOrganizationName(user?.organizationId)} readOnly /><button type="button" className="btn btn-primary" disabled>儲存團隊名稱</button><small className="muted">正式名稱需連線後儲存。</small></section>}
+      ) : <section className="panel stack"><strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="team" /></span>團隊名稱</strong><input aria-label="團隊名稱" value="無法確認團隊名稱" readOnly /><button type="button" className="btn btn-primary" disabled>儲存團隊名稱</button><small className="muted">正式名稱需連線後儲存。</small></section>}
       {isLoading ? <div className="empty">載入中…</div> : null}
       {error ? (
         <div className="empty" style={{ color: 'var(--danger)' }}>{error.message}</div>

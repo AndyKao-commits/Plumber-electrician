@@ -1,5 +1,6 @@
+import { CandidateLineBindingPanel } from '@/components/CandidateLineBindingPanel'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
-import { previewOrganizationName } from '@/lib/workspacePreviewTeams'
 import { WorkIcon } from '@/components/WorkIcon'
 import { RefinedTitle, SectionHeading, RefinedDisclosure } from '@/components/RefinedPage'
 import { PhoneNotificationSettings } from '@/components/PhoneNotificationSettings'
@@ -12,7 +13,6 @@ import { useUser, userKeys } from '@/hooks/useUser'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
 import { isLineLoginConfigured, startLineBindLogin } from '@/lib/lineLogin'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export function ProfilePage() {
@@ -55,8 +55,7 @@ export function ProfilePage() {
     enabled: Boolean(user && isBoss),
     queryFn: async () => {
       if (!user) return []
-      if (formal) return supabaseRepos.listOrgProfiles(user)
-      return localDb.getUsers()
+      return supabaseRepos.listOrgProfiles(user)
     },
   })
 
@@ -81,9 +80,7 @@ export function ProfilePage() {
         hiredAt: hiredAt || null,
         notes,
       }
-      return formal
-        ? supabaseRepos.updateProfile(user, user.id, input)
-        : localDb.updateProfile(user, user.id, input)
+      return supabaseRepos.updateProfile(user, user.id, input)
     },
     onSuccess: (next) => {
       queryClient.setQueryData(userKeys.me(), next)
@@ -97,11 +94,7 @@ export function ProfilePage() {
       accountStatus: 'active' | 'disabled'
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.updateProfile(user, input.targetUserId, {
-            accountStatus: input.accountStatus,
-          })
-        : localDb.updateProfile(user, input.targetUserId, {
+      return supabaseRepos.updateProfile(user, input.targetUserId, {
             accountStatus: input.accountStatus,
           })
     },
@@ -157,7 +150,7 @@ export function ProfilePage() {
       <RefinedTitle title="個人中心" />
       <section className="panel refined-identity">
         <span className="refined-avatar refined-avatar-large" aria-hidden="true">{Array.from(user.name || '師')[0]}</span>
-        <div><strong>{user.name}</strong><small>{organizationQuery.data?.name || (formal ? '目前團隊' : previewOrganizationName(user?.organizationId))}</small><span className="badge steel">{roleLevelNameOf(user)}</span></div>
+        <div><strong>{user.name}</strong><small>{organizationQuery.data?.name || '目前團隊'}</small><span className="badge steel">{roleLevelNameOf(user)}</span></div>
       </section>
       <form className="panel stack refined-profile-form" onSubmit={(e) => void onSubmit(e)}>
         <SectionHeading icon="person">個人資料</SectionHeading>
@@ -244,7 +237,7 @@ export function ProfilePage() {
         {saved ? <p className="muted" style={{ margin: 0 }}>已儲存</p> : null}
       </form>
 
-      {formal ? (
+      {formal && isCanonicalWorkspaceCandidate() ? <CandidateLineBindingPanel key={user.id} profileId={user.id}/> : formal ? (
         <section className="panel stack">
           <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="chat" /></span><span>LINE 帳號</span></strong>
           <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
@@ -405,7 +398,6 @@ export function ProfilePage() {
         </section>
       ) : null}
 
-      {!formal && <section className="panel stack"><SectionHeading icon="chat">LINE 帳號</SectionHeading><div className="refined-line-status is-demo"><WorkIcon name="chat" /> 本機示範 · 未連接 LINE</div><button className="btn btn-ghost" type="button" disabled><WorkIcon name="restore" /> 同步 LINE 選單</button></section>}
       {formal ? <PhoneNotificationSettings key={user.id} userId={user.id} /> : null}
       {canManageAccounts ? (
         <section className="panel stack">
@@ -420,6 +412,7 @@ export function ProfilePage() {
               .filter(
                 (m) =>
                   m.id !== user.id &&
+                  (!isCanonicalWorkspaceCandidate() || m.role !== 'boss') &&
                   !(m.name ?? '').includes('（已刪除）'),
               )
               .map((m) => (
@@ -436,7 +429,7 @@ export function ProfilePage() {
                     className="btn btn-ghost"
                     disabled={statusMutation.isPending}
                     onClick={() =>
-                      void statusMutation.mutateAsync({
+                      statusMutation.mutate({
                         targetUserId: m.id,
                         accountStatus:
                           m.accountStatus === 'disabled' ? 'active' : 'disabled',
@@ -447,6 +440,7 @@ export function ProfilePage() {
                   </button>
                 </div>
               ))}
+            {statusMutation.error && <p role="alert">{toUserMessage(statusMutation.error)}</p>}
           </RefinedDisclosure>}
         </section>
       ) : null}
