@@ -61,7 +61,7 @@ Deno.test('Chromium actual multi-tab repository and React candidate handoff',asy
   if(req.method!=='GET')return new Response(null,{status:405})
   if(pathname==='/config')return Response.json({url,anon},{headers:{'Cache-Control':'no-store'}})
   // Only explicit test routes and built assets; no arbitrary file reads.
-  const page=pathname==='/'||pathname==='/login'||pathname==='/sites'||pathname==='/access'||pathname==='/manage-teams'||pathname==='/change-password'||pathname==='/profile'
+  const page=pathname==='/'||pathname==='/login'||pathname==='/sites'||pathname==='/access'||pathname==='/manage-teams'||pathname==='/settings'||pathname==='/more'||pathname==='/change-password'||pathname==='/profile'
   const name=page?(react?'app.html':'index.html'):pathname.slice(1)
   const types:Record<string,string>={html:'text/html',js:'text/javascript',css:'text/css',png:'image/png',webp:'image/webp',svg:'image/svg+xml'}
   if(!page && !/^assets\/[a-zA-Z0-9._-]+\.(js|css|png|webp|svg)$/.test(name)&&name!=='app-icon-v2-192.png')return new Response(null,{status:404})
