@@ -69,6 +69,11 @@ export async function ensureLiffReady(
 }
 
 let initializedEntryDocument=false
+let authenticatedLiffDocument=false
+
+export function isAuthenticatedLiffDocument(): boolean {
+ return authenticatedLiffDocument
+}
 
 /** Run before the router or Supabase client loads, on both LINE redirects. */
 export async function bootstrapLiffEntry():Promise<boolean>{
@@ -81,6 +86,7 @@ export async function bootstrapLiffEntry():Promise<boolean>{
  // credential/state parameters, do not render, persist them, or rewrite URL.
  if(unresolvedLiffRedirect(window.location.search,window.location.hash))return false
  initializedEntryDocument=true
+ authenticatedLiffDocument=liff.isInClient?.()===true && liff.isLoggedIn?.()===true
  return true
 }
 export function currentLiffApplicationSearch(search:string):string{

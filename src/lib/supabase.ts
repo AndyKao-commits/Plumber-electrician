@@ -1,6 +1,9 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, resolveSupabaseAnonKey, resolveSupabaseUrl } from './supabaseConfig'
 
+import { isAuthenticatedLiffDocument } from './liffApp'
+import { createLiffSessionStorage, LIFF_SESSION_KEY } from './liffSessionStorage'
+
 /** Limit preview mutations to manager-controlled NLP tables; RLS remains authoritative. */
 export function previewReadOnlyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = new URL(input instanceof Request ? input.url : String(input))
@@ -42,12 +45,25 @@ function candidateTabKey(): string {
   const existing=tabKey()
   if(existing)return existing
   const key='eg-workspace-'+crypto.randomUUID()
-  // In candidate mode, root and switched sessions are both tab-local.
+  // Ordinary web sessions and switched team sessions stay tab-local.
   // No fallback to default shared localStorage on storage failure.
   sessionStorage.setItem(WORKSPACE_SESSION_KEY,key)
   return key
 }
-const activeTabKey=isPreviewReadOnly()?null:candidate&&isSupabaseConfigured?candidateTabKey():tabKey()
+const inLiff=candidate && isSupabaseConfigured && isAuthenticatedLiffDocument()
+const liffStorage=(() => {
+  if (!inLiff) return null
+  try { return createLiffSessionStorage(window.localStorage, window.sessionStorage) }
+  catch { return null }
+})()
+const useLiffSession=liffStorage!==null && !tabKey()
+const activeTabKey=useLiffSession||isPreviewReadOnly()?null:candidate&&isSupabaseConfigured?candidateTabKey():tabKey()
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? activeTabKey ? createWorkspaceClient(activeTabKey) : createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
+  ? useLiffSession ? createClient(url!, anonKey!, {auth:{storage:liffStorage,storageKey:LIFF_SESSION_KEY,detectSessionInUrl:false}})
+    : activeTabKey ? createWorkspaceClient(activeTabKey) : createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
   : null
+
+export function clearRememberedLiffSession(): void {
+  liffStorage?.removeItem(LIFF_SESSION_KEY)
+}
+

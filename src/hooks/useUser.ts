@@ -5,6 +5,7 @@ import type { CandidateMfaInput } from '@/lib/candidateMfa'
 import type { AppUser } from '@/domain/types'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
+import { clearRememberedLiffSession } from '@/lib/supabase'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export const userKeys = {
@@ -62,6 +63,7 @@ export function useUser() {
       if (formal) {
         await stopPhoneNotificationsOnLogout()
         await supabaseRepos.signOut()
+        clearRememberedLiffSession()
       }
     },
     onSuccess: () => {
