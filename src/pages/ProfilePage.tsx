@@ -1,3 +1,4 @@
+import { LogoutButton } from '@/components/LogoutButton'
 import { CandidateLineBindingPanel } from '@/components/CandidateLineBindingPanel'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
@@ -147,7 +148,7 @@ export function ProfilePage() {
 
   return (
     <div className="stack fade-up workspace-detail mock-workspace refined-profile">
-      <RefinedTitle title="個人中心" />
+      <RefinedTitle title="個人中心"><LogoutButton /></RefinedTitle>
       <section className="panel refined-identity">
         <span className="refined-avatar refined-avatar-large" aria-hidden="true">{Array.from(user.name || '師')[0]}</span>
         <div><strong>{user.name}</strong><small>{organizationQuery.data?.name || '目前團隊'}</small><span className="badge steel">{roleLevelNameOf(user)}</span></div>

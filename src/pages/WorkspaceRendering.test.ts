@@ -88,5 +88,8 @@ describe('工作台與出勤頁的回饋',()=>{
     expect(more).not.toContain('語意培訓中心')
     expect(more).not.toContain('公告管理')
     expect(more).toContain('我的薪資')
+    expect(more).toContain('href="/manage-teams?join=1"')
+    expect(more).toContain('登出')
+    expect(more).not.toContain('/platform-line-menu')
   })
 })

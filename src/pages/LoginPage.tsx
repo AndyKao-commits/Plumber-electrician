@@ -138,11 +138,11 @@ export function LoginPage() {
                 {isLoggingIn ? '登入中…' : '登入'}
               </button>
               {candidate && <details className="auth-login-rejoin" open={rejoinCode?true:undefined}>
-                <summary>持邀請碼重新加入團隊</summary>
+                <summary>持邀請碼加入團隊</summary>
                 <div className="field">
                   <label htmlFor="login-rejoin">一次性團隊邀請碼</label>
                   <input id="login-rejoin" value={rejoinCode} onChange={e=>setRejoinCode(e.target.value)} disabled={isLoggingIn} maxLength={64} autoComplete="off"/>
-                  <small className="muted">使用原帳號及密碼。若加入已成功但切換中斷，清空邀請碼後重新登入。</small>
+                  <small className="muted">目前沒有團隊時，可用原帳號、密碼和邀請碼加入。已登入的成員可從「更多 → 輸入邀請碼」加入。</small>
                 </div>
               </details>}
             </form>

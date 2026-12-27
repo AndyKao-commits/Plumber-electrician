@@ -1,7 +1,7 @@
 import { WorkIcon, type WorkIconName } from '@/components/WorkIcon'
 import { RefinedTitle, SectionHeading, RefinedDisclosure } from '@/components/RefinedPage'
 import { useMemo, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   FEATURE_KEYS,
@@ -39,6 +39,8 @@ function FeatureChecklist(props: {
 }
 
 export function AccessPage() {
+  const [searchParams] = useSearchParams()
+  const viewingMembers = searchParams.get('view') === 'members'
   const { user } = useUser()
   const formal = isFormalMode()
   const candidate = isCanonicalWorkspaceCandidate()
@@ -322,9 +324,10 @@ export function AccessPage() {
 
   return (
     <div className="stack fade-up workspace-detail mock-workspace refined-access">
-      <RefinedTitle title="帳號與管理" back="/profile" />
-      {isBoss && (!candidate || user.role === 'boss') ? <section className="panel stack">
+      <RefinedTitle title={viewingMembers ? "團隊成員" : "帳號與管理"} back="/manage-teams" />
+      {!viewingMembers && isBoss && (!candidate || user.role === 'boss') ? <section className="panel stack">
         <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="person" /></span><span>開通新帳號</span></strong>
+        {user.role === 'boss' && <p className="muted">已有帳號的成員請使用 <Link to="/manage-teams">團隊邀請碼</Link>。</p>}
         <form className="stack refined-create-member" onSubmit={onCreateSubmit}>
           <div className="field">
             <label htmlFor="member-name">姓名 <span className="required-mark">*</span></label>

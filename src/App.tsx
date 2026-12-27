@@ -16,6 +16,7 @@ import { NlpTrainingPage } from '@/pages/NlpTrainingPage'
 import { AnnouncementAdmin } from '@/components/OrgAnnouncements'
 import { NotificationsPage } from '@/pages/NotificationsPage'
 import { PhotosPage } from '@/pages/PhotosPage'
+import { LineMenuAdminPage } from '@/pages/LineMenuAdminPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { LocationCheckinPage } from '@/pages/LocationCheckinPage'
 import { MySalaryPage } from '@/pages/MySalaryPage'
@@ -137,6 +138,7 @@ export default function App() {
             <Route path="/team" element={<Protected><TeamPage /></Protected>} />
             <Route path="/photos" element={<Protected><PhotosPage /></Protected>} />
             <Route path="/announcements" element={<Protected><AnnouncementAdmin /></Protected>} />
+            <Route path="/platform-line-menu" element={<Protected><LineMenuAdminPage /></Protected>} />
             <Route path="/settings" element={<Protected><SettingsPage /></Protected>} />
             <Route path="/profile" element={<Protected><ProfilePage /></Protected>} />
             <Route path="/manage-teams" element={<Protected><ManageTeamsPage /></Protected>} />

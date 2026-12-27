@@ -3,15 +3,12 @@ import { CandidateWorkspaceReauth } from '@/components/CandidateWorkspaceReauth'
 import type { WorkspaceReauth } from '@/lib/workspaceSession'
 import { switchFormalWorkspace } from '@/lib/workspaceSession'
 import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
-import { workspaceRouteAllowed } from '@/domain/workspaceRouteAccess'
 import { workspaceMark } from '@/domain/workspaceIdentity'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
 import { useRef, useState } from 'react'
-import { isBossLike } from '@/domain/roleGroups'
 import { WorkIcon, workIconForPath } from '@/components/WorkIcon'
 import { AnnouncementPopup } from '@/components/OrgAnnouncements'
-import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
-import { clearPostLoginRedirect } from '@/components/RequireAuth'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { PRODUCT } from '@/domain/rules'
 import { roleLevelNameOf } from '@/domain/roleGroups'
 import { activePrimaryPath, primaryNavigation } from '@/domain/navigation'
@@ -19,14 +16,13 @@ import { useNotices } from '@/hooks/useNotices'
 import { useUser } from '@/hooks/useUser'
 
 export function AppShell() {
-  const navigate = useNavigate()
   const { pathname } = useLocation()
   const teamDialog = useRef<HTMLDialogElement>(null)
   const [teamSwitchError, setTeamSwitchError] = useState('')
   const [switching,setSwitching]=useState(false)
   const [candidateTarget,setCandidateTarget]=useState<string|null>(null)
   const candidate=isCanonicalWorkspaceCandidate()
-  const { user, logout, isLoggingOut, isFormalMode } = useUser()
+  const { user, isFormalMode } = useUser()
   const { unreadCount, isLoading: noticesLoading, error: noticesError } = useNotices(user?.id)
   const organizationQuery = useWorkspaceOrganization(user, isFormalMode)
   const memberships = useWorkspaceMemberships(user, isFormalMode)
@@ -43,18 +39,6 @@ export function AppShell() {
 
   const navigation = primaryNavigation(user)
   const activePath = activePrimaryPath(user, pathname)
-
-  async function onLogout() {
-    clearPostLoginRedirect()
-    try {
-      await logout()
-      teamDialog.current?.close()
-      clearPostLoginRedirect()
-      navigate('/login', { replace: true })
-    } catch (err) {
-      setTeamSwitchError(err instanceof Error ? err.message : '無法確認登出，請重新嘗試')
-    }
-  }
 
   return (
     <div className="app-shell">
@@ -90,9 +74,7 @@ export function AppShell() {
           {candidate && candidateTarget && <CandidateWorkspaceReauth busy={switching} onCancel={()=>setCandidateTarget(null)} onSubmit={reauth=>void selectTeam(candidateTarget,reauth)}/>}
           {switching && <p role="status">正在安全切換團隊…</p>}
           {teamSwitchError && <p className="operation-feedback is-error" role="alert">{teamSwitchError}</p>}
-          <NavLink className="mock-more-item" to="/manage-teams" onClick={()=>teamDialog.current?.close()}><WorkIcon name="team" /> 管理我的團隊 <WorkIcon name="chevron" /></NavLink>
-          {workspaceRouteAllowed(user,'/access') && <NavLink className="mock-more-item" to="/access" onClick={()=>teamDialog.current?.close()}><WorkIcon name="team" /> 管理團隊成員 <WorkIcon name="chevron" /></NavLink>}{isBossLike(user) && <NavLink className="mock-more-item" to="/settings" onClick={()=>teamDialog.current?.close()}><WorkIcon name="settings" /> 團隊設定 <WorkIcon name="chevron" /></NavLink>}
-          <button className="btn btn-ghost" disabled={isLoggingOut} type="button" onClick={()=>void onLogout()}><WorkIcon name="logout" /> 登出</button>
+          <NavLink className="mock-more-item" to="/manage-teams" onClick={() => teamDialog.current?.close()}><WorkIcon name="team" /> 我的團隊 <WorkIcon name="chevron" /></NavLink>
           <button type="button" className="btn btn-steel" onClick={()=>teamDialog.current?.close()}>關閉</button>
         </div>
       </dialog>

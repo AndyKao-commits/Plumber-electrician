@@ -9,18 +9,18 @@ import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
 import { useState } from 'react'
 import { workspaceMark } from '@/domain/workspaceIdentity'
 import { useWorkspaceOrganization } from '@/hooks/useWorkspaceOrganization'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { RefinedTitle, SectionHeading } from '@/components/RefinedPage'
+import { RefinedDisclosure, RefinedTitle, SectionHeading } from '@/components/RefinedPage'
 import { WorkIcon } from '@/components/WorkIcon'
-import { useUser, userKeys } from '@/hooks/useUser'
+import { useUser } from '@/hooks/useUser'
 import { isBossLike, roleLevelNameOf } from '@/domain/roleGroups'
 import { hasFeature } from '@/domain/featureAccess'
-import { supabaseRepos } from '@/lib/supabaseRepos'
 
 export function ManageTeamsPage() {
   const { user, isFormalMode: formal } = useUser()
-  const owner = isBossLike(user)
+  const [searchParams] = useSearchParams()
+  const joiningByLink = searchParams.has('join')
   const [switchError, setSwitchError] = useState('')
   const [switching,setSwitching]=useState(false)
   const [candidateTarget,setCandidateTarget]=useState<string|null>(null)
@@ -38,11 +38,6 @@ export function ManageTeamsPage() {
   const org = useWorkspaceOrganization(user, formal)
   const membershipQuery = useWorkspaceMemberships(user, formal)
   const canViewDirectory = hasFeature(user, 'account')
-  const members = useQuery({
-    queryKey: [...userKeys.directory(), 'teams-overview', user?.organizationId],
-    enabled: Boolean(user && canViewDirectory),
-    queryFn: async () => user ? supabaseRepos.listOrgProfiles(user) : [],
-  })
   const closureQuery=useQuery({
     queryKey:['workspace-closure',user?.organizationId],
     enabled:Boolean(candidate&&formal&&user?.role==='boss'&&user.organizationId),
@@ -134,24 +129,62 @@ export function ManageTeamsPage() {
     } catch(e){setSwitchError(e instanceof Error?e.message:'無法確認退出結果，請重新讀取。')}
     finally{await membershipQuery.refetch();setBusy(false)}
   }
+  const joinSection = formal && <section className="panel stack">
+    <SectionHeading icon="team">加入團隊 · 輸入邀請碼</SectionHeading>
+    {canJoin ? <form className="stack" onSubmit={event => { event.preventDefault(); void provision('join', joinCode) }}>
+      <label htmlFor="join-code">團隊邀請碼</label>
+      <input id="join-code" value={joinCode} onChange={event => setJoinCode(event.target.value)} placeholder="貼上團隊老闆給你的邀請碼" maxLength={64} autoComplete="off" spellCheck={false} disabled={busy || switching} />
+      <p className="muted">使用目前這個帳號加入。成功後可從團隊清單切換。</p>
+      <button type="submit" className="btn btn-primary" disabled={busy || switching || !joinCode.trim()}>加入團隊</button>
+    </form> : membershipQuery.isSuccess && <p className="muted">你已加入一個其他團隊。退出後即可使用新邀請碼。</p>}
+    {membershipQuery.isLoading && <p role="status">正在讀取團隊資格…</p>}
+    {membershipQuery.isError && <button type="button" className="btn btn-ghost" onClick={() => void membershipQuery.refetch()}>團隊資格讀取失敗，重試</button>}
+  </section>
+
   return <div className="stack workspace-detail mock-workspace refined-manage-teams">
-    <RefinedTitle title="管理我的團隊" />
+    <RefinedTitle title="我的團隊" />
+    {switchError && <p role="alert" className="operation-feedback is-error">{switchError}</p>}
+    {feedback && <p role="status" className="operation-feedback is-success">{feedback}</p>}
+    {joiningByLink && joinSection}
     <section className="panel stack">
-      <SectionHeading icon="team">{membershipQuery.data?.some(t=>t.id===user.organizationId&&t.owned) ? '我的團隊' : '目前團隊'}</SectionHeading>
-      <Link className="refined-team-card is-current" to={owner?'/settings':'/profile'}><span className="workspace-mark">{mark}</span><span><strong>{name}</strong><small>{roleLevelNameOf(user)}</small></span><WorkIcon name="chevron" /></Link>
+      <SectionHeading icon="team">目前團隊</SectionHeading>
+      <div className="refined-team-card is-current"><span className="workspace-mark">{mark}</span><span><strong>{name}</strong><small>{roleLevelNameOf(user)}</small></span><WorkIcon name="check" /></div>
+      {isBossLike(user) && <Link to="/settings" className="btn btn-ghost">團隊設定</Link>}
       {org.error && <small role="alert">無法讀取團隊名稱</small>}
     </section>
     {candidate && candidateTarget && <CandidateWorkspaceReauth busy={switching} onCancel={()=>setCandidateTarget(null)} onSubmit={reauth=>void selectTeam(candidateTarget,reauth)}/>}
-          {switching && <p role="status">正在安全切換團隊…</p>}
-    {switchError && <p role="alert" className="operation-feedback is-error">{switchError}</p>}
+    {switching && <p role="status">正在安全切換團隊…</p>}
 
-    {formal && <section className="panel stack"><SectionHeading icon="team">團隊成員資格</SectionHeading>
+    {formal && <section className="panel stack"><SectionHeading icon="team">切換團隊</SectionHeading>
       {membershipQuery.isLoading ? <p role="status">讀取團隊清單中…</p> : membershipQuery.error ? <div className="stack"><p role="alert" className="operation-feedback is-error">無法確認團隊清單，請重新讀取。</p><button type="button" className="btn btn-ghost" onClick={()=>void membershipQuery.refetch()}>重新讀取</button></div> : <>
         {membershipQuery.data?.filter(t=>t.id!==user.organizationId).map(t=><button type="button" key={t.id} className="refined-team-card" disabled={switching||busy||!t.switchable} onClick={()=>void selectTeam(t.id)}><span className="workspace-mark">{t.name?workspaceMark(t.name):'工'}</span><span><strong>{t.name || (t.owned?'我的另一個團隊':'加入的另一個團隊')}</strong><small>{t.role}{!t.switchable?' · 尚未啟用':''}</small></span><WorkIcon name={t.switchable?"chevron":"lock"} /></button>)}
         {membershipQuery.data?.some(t=>t.id===user.organizationId) ? <small className="muted">已擁有 {membershipQuery.data.filter(t=>t.owned).length} / 1 個團隊，已加入 {membershipQuery.data.filter(t=>!t.owned).length} / 1 個團隊。</small> : <p role="alert" className="muted">尚未確認目前團隊的成員資格。</p>}
-        <small className="muted">切換團隊會重新登入該團隊身分。LINE 綁定維持原團隊，手機通知請在切換後重新啟用。</small>
+        <small className="muted">切換後，手機通知需在該團隊重新啟用。</small>
       </>}
     </section>}
+    {canViewDirectory && <section className="panel stack">
+      <SectionHeading icon="team">成員管理</SectionHeading>
+      {actualOwner ? <>
+        <Link className="btn btn-primary" to="/access"><WorkIcon name="plus" /> 開通新帳號</Link>
+        <Link className="btn btn-ghost" to="/access?view=members"><WorkIcon name="team" /> 查看成員與權限</Link>
+      </> : <Link className="btn btn-ghost" to="/access?view=members"><WorkIcon name="team" /> 查看成員與權限</Link>}
+    </section>}
+    {actualOwner && <RefinedDisclosure icon="team" title="邀請已有帳號的成員" description={name}>
+      <label htmlFor="invite-role">加入後的身分</label>
+      <select id="invite-role" value={inviteRole} onChange={event => { setInviteRole(event.target.value === 'admin' ? 'admin' : 'member'); setInviteCode('') }} disabled={busy || switching || !membershipQuery.isSuccess}>
+        <option value="member">師傅</option><option value="admin">管理員</option>
+      </select>
+      <button type="button" className="btn btn-primary" disabled={busy || switching || !membershipQuery.isSuccess} onClick={() => void invite()}>產生一次性邀請碼</button>
+      <p className="muted">對方用原帳號登入，在「更多 → 輸入邀請碼」貼上。若對方目前沒有團隊，可在登入頁輸入。</p>
+      {inviteCode && <>
+        <label htmlFor="invite-code">邀請碼（24 小時有效）</label>
+        <input id="invite-code" readOnly value={inviteCode} onFocus={event => event.currentTarget.select()} />
+        <button type="button" className="btn btn-ghost" onClick={() => void navigator.clipboard.writeText(inviteCode).then(() => setFeedback('邀請碼已複製')).catch(() => setFeedback('請選取邀請碼後手動複製'))}>複製邀請碼</button>
+      </>}
+    </RefinedDisclosure>}
+    {!joiningByLink && joinSection}
+    {canCreate && <RefinedDisclosure icon="team" title="建立自己的團隊"><label htmlFor="new-team-name">團隊名稱</label><input id="new-team-name" value={teamName} onChange={e=>setTeamName(e.target.value)} placeholder="輸入團隊名稱" maxLength={50}/><button type="button" className="btn btn-primary" disabled={busy||switching||teamName.trim().length<2} onClick={()=>void provision('create',teamName)}>建立團隊</button></RefinedDisclosure>}
+    {(canExport || canLeave) && <RefinedDisclosure icon="settings" title="匯出資料與團隊異動">
     {canExport && <section className="panel stack"><SectionHeading icon="team">團隊資料匯出</SectionHeading>
       <p className="muted">僅匯出目前自有團隊的業務紀錄（JSON），含敏感個人及帳務資料，不含照片、附件原檔及登入憑證。請妥善保存。</p>
       <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void exportRecords()}>匯出團隊資料（JSON）</button>
@@ -182,19 +215,8 @@ export function ManageTeamsPage() {
       <p className="muted">只會退出 {joined?.name||'加入的團隊'}，不會刪除原團隊紀錄。{soleLeave?'退出後將登出，保留原帳號，日後可持新邀請碼登入。':'不影響自己的團隊。'}</p>
       <button type="button" className="btn btn-ghost" disabled={busy||switching} onClick={()=>void leave()}>退出 {joined?.name||'加入的團隊'}</button>
     </section>}
+    </RefinedDisclosure>}
     {candidate && !canLeave && joined && <small className="muted">若仍擁有自己的團隊，請先切換至自有團隊；停權或無法確認的成員資格請聯絡平台。</small>}
-    {canViewDirectory && <section className="panel stack"><Link className="btn btn-primary" to="/access"><WorkIcon name="team" /> 管理成員／開通帳號</Link></section>}
-    {actualOwner && membershipQuery.isSuccess && <section className="panel stack"><SectionHeading icon="team">邀請既有帳號加入</SectionHeading>
-      <label htmlFor="invite-role">成員身分</label><select id="invite-role" value={inviteRole} onChange={e=>{setInviteRole(e.target.value==='admin'?'admin':'member');setInviteCode('')}} disabled={busy||switching}><option value="member">師傅</option><option value="admin">管理員</option></select>
-      <button type="button" className="btn btn-primary" disabled={busy||switching} onClick={()=>void invite()}>產生一次性邀請碼</button>
-      {inviteCode && <><label htmlFor="invite-code">邀請碼（24 小時有效）</label><input id="invite-code" readOnly value={inviteCode} onFocus={e=>e.currentTarget.select()}/><button type="button" className="btn btn-ghost" onClick={()=>void navigator.clipboard.writeText(inviteCode).then(()=>setFeedback('邀請碼已複製')).catch(()=>setFeedback('請選取邀請碼後手動複製'))}>複製邀請碼</button></>}
-    </section>}
-    {canJoin && <section className="panel stack"><SectionHeading icon="team">加入其他團隊</SectionHeading><label htmlFor="join-code">團隊邀請碼</label><input id="join-code" value={joinCode} onChange={e=>setJoinCode(e.target.value)} placeholder="貼上團隊老闆提供的邀請碼" maxLength={64}/><button type="button" className="btn btn-primary" disabled={busy||switching||!joinCode.trim()} onClick={()=>void provision('join',joinCode)}>接受邀請</button></section>}
-    {canCreate && <section className="panel stack"><SectionHeading icon="team">建立自己的團隊</SectionHeading><label htmlFor="new-team-name">團隊名稱</label><input id="new-team-name" value={teamName} onChange={e=>setTeamName(e.target.value)} placeholder="輸入團隊名稱" maxLength={50}/><button type="button" className="btn btn-primary" disabled={busy||switching||teamName.trim().length<2} onClick={()=>void provision('create',teamName)}>建立團隊</button></section>}
-    {feedback && <p role="status">{feedback}</p>}
-    <div className="grid-2">
-      {canViewDirectory && <Link className="panel refined-team-metric" to="/access"><span><WorkIcon name="team" /> 團隊成員</span><strong>{members.isLoading||members.error?'—':members.data?.filter(m=>!m.name.includes('（已刪除）')).length??'—'} <small>人</small><WorkIcon name="chevron" /></strong></Link>}
-      <TeamStorageUsage user={user} formal={formal} />
-    </div>
+    <TeamStorageUsage user={user} formal={formal} />
   </div>
 }

@@ -9,7 +9,7 @@ const rules: Record<string, Rule> = {
   '/sites': 'sites', '/attendance': 'attendance', '/location-checkin': 'attendance',
   '/team': 'attendance', '/reports': 'sites', '/photos': 'photos', '/todos': 'todos',
   '/expenses': 'expenses', '/quotes': 'quotes', '/access': 'account',
-  '/salary': 'boss', '/settings': 'boss', '/audit': 'boss',
+  '/salary': 'boss', '/settings': 'boss', '/platform-line-menu': 'boss', '/audit': 'boss',
   '/announcements': 'boss', '/nlp-training': 'boss', '/nlp-test': 'boss',
   '/liff': 'signed-in', '/liff/attendance': 'attendance', '/liff/location': 'attendance',
   '/liff/expense': 'expenses', '/liff/photos': 'photos', '/liff/todos': 'todos',
