@@ -105,7 +105,7 @@ try{
  async function reactLogin(tab){
   await type(tab,'#login-account',cfg.email)
   await type(tab,'#login-password',cfg.password)
-  await click(tab,'.workspace-login-form button[type=submit]','React login submit')
+  await click(tab,'form:has(#login-account) button[type=submit]','React login submit')
   await identity(tab,'Browser A','團隊老闆')
   await site(tab,'Browser A site')
  }
@@ -129,12 +129,12 @@ try{
   const b=await tab()
   await type(b,'#login-account',cfg.email)
   await type(b,'#login-password',cfg.password)
-  await click(b,'.workspace-login-form button[type=submit]','fallback password login submit')
+  await click(b,'form:has(#login-account) button[type=submit]','fallback password login submit')
   if(cfg.secret){
    await until(b,'location.pathname==="/login"&&!!document.querySelector("#login-totp")','fallback MFA required')
    await type(b,'#login-password',cfg.password)
    await type(b,'#login-totp',await totp(cfg.secret))
-   await click(b,'.workspace-login-form button[type=submit]','fallback MFA login submit')
+   await click(b,'form:has(#login-account) button[type=submit]','fallback MFA login submit')
   }
   await identity(b,'Browser B','師傅')
   await go(b,'/sites')
@@ -145,7 +145,7 @@ try{
   const login=async(password)=>{
    await type(b,'#login-account',cfg.email)
    await type(b,'#login-password',password)
-   await click(b,'.workspace-login-form button[type=submit]','initial password login submit')
+   await click(b,'form:has(#login-account) button[type=submit]','initial password login submit')
   }
   await login(cfg.password)
   await until(b,'location.pathname==="/change-password"&&!!document.querySelector("#current-password")','pending account not routed to change password')
@@ -172,14 +172,14 @@ try{
   const b=await tab(true)
   await type(b,'#login-account',cfg.email)
   await type(b,'#login-password',cfg.password)
-  await click(b,'.workspace-login-form button[type=submit]','MFA password login submit')
+  await click(b,'form:has(#login-account) button[type=submit]','MFA password login submit')
   await until(b,'location.pathname==="/login"&&!!document.querySelector("#login-totp")','MFA password-only login not blocked')
   check(await evaluate(b,'!document.querySelector(".workspace-identity")&&document.querySelector("#login-password").value===""'),'MFA exposed profile or retained password')
   async function enterMfa(valid){
    await type(b,'#login-password',cfg.password)
    const code=await totp(cfg.secret)
    await type(b,'#login-totp',valid?code:String((Number(code[0])+1)%10)+code.slice(1))
-   await click(b,'.workspace-login-form button[type=submit]','MFA login submit')
+   await click(b,'form:has(#login-account) button[type=submit]','MFA login submit')
   }
   await enterMfa(false)
   await until(b,'location.pathname==="/login"&&document.body.innerText.includes("雙重驗證失敗")','MFA invalid login code not rejected')
