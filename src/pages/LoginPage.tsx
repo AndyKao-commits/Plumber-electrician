@@ -1,3 +1,4 @@
+import './loginPage.css'
 import { workspaceRouteAllowed } from '@/domain/workspaceRouteAccess'
 import { WorkIcon } from '@/components/WorkIcon'
 import { useState, type FormEvent } from 'react'
@@ -27,7 +28,7 @@ export function LoginPage() {
   const candidate = isCanonicalWorkspaceCandidate()
   const [factors, setFactors] = useState<CandidateFactor[]>([])
   const [factorId, setFactorId] = useState('')
-  const [formError, setFormError] = useState<string | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
   const location = useLocation()
   const fromState =
     typeof (location.state as { from?: unknown } | null)?.from === 'string'
@@ -56,10 +57,10 @@ export function LoginPage() {
 
   async function onPasswordLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setFormError(null)
     const codeField = event.currentTarget.elements.namedItem('totp') as HTMLInputElement | null
     const code = codeField?.value || undefined
     if (codeField) codeField.value = ''
+    setShowPassword(false)
     if (candidate) setPassword('')
     try {
       await loginWithPassword({ account, password, ...(candidate&&rejoinCode.trim()?{rejoinCode:rejoinCode.trim()}:{}), ...(candidate && code ? { mfa: { code, factorId: factorId || undefined } } : {}) })
@@ -75,19 +76,22 @@ export function LoginPage() {
   }
 
   return (
-    <div className="login-page">
-      <div className="login-card stack fade-up">
-        <section className="workspace-login-hero">
-          <img src="/app-icon-v2-192.png" width="72" height="72" alt="" />
-          <h1>{PRODUCT.name}</h1>
-          <p>{PRODUCT.tagline}</p>
-        </section>
+    <main className="auth-login">
+      <div className="auth-login-layout">
+        <header className="auth-login-brand">
+          <div className="auth-login-brand-lockup">
+            <img src="/app-icon-v2-192.png" width="48" height="48" alt="" />
+            <div><h1>{PRODUCT.name}</h1><p>{PRODUCT.tagline}</p></div>
+          </div>
+        </header>
 
-        <section className="panel stack workspace-login-form">
-          <strong>帳號／密碼登入</strong>
-          <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>請使用管理者開通的帳號登入。</p>
+        <section className="auth-login-panel" aria-labelledby="login-heading">
+          <div className="auth-login-heading">
+            <h2 id="login-heading">登入</h2>
+            <p>請使用管理者開通的帳號。</p>
+          </div>
           {isSupabaseConfigured ? (
-            <form className="stack" onSubmit={(e) => void onPasswordLogin(e)}>
+            <form className="auth-login-fields" onSubmit={(e) => void onPasswordLogin(e)}>
               <div className="field">
                 <label htmlFor="login-account"><WorkIcon name="person" /> 帳號</label>
                 <input
@@ -103,25 +107,20 @@ export function LoginPage() {
               </div>
               <div className="field">
                 <label htmlFor="login-password"><WorkIcon name="shield" /> 密碼</label>
-                <input
-                  id="login-password"
-                  type="password"
-                  placeholder="請輸入密碼"
-                  autoComplete="current-password"
-                  disabled={candidate && isLoggingIn}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </div>
-              {candidate && <details open={rejoinCode?true:undefined}>
-                <summary>已退出團隊，持新邀請碼重新加入</summary>
-                <div className="field">
-                  <label htmlFor="login-rejoin">一次性團隊邀請碼</label>
-                  <input id="login-rejoin" value={rejoinCode} onChange={e=>setRejoinCode(e.target.value)} disabled={isLoggingIn} maxLength={64} autoComplete="off"/>
-                  <small className="muted">使用原帳號及密碼。若加入已成功但切換中斷，清空邀請碼後重新登入。</small>
+                <div className="auth-login-password">
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="請輸入密碼"
+                    autoComplete="current-password"
+                    disabled={candidate && isLoggingIn}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                  <button type="button" aria-controls="login-password" aria-label={showPassword ? '隱藏密碼' : '顯示密碼'} onClick={() => setShowPassword(value => !value)}>{showPassword ? '隱藏' : '顯示'}</button>
                 </div>
-              </details>}
+              </div>
               {candidate && factors.length > 0 && <div className="field">
                 <label htmlFor="login-factor">驗證器</label>
                 <select id="login-factor" value={factorId} onChange={e=>setFactorId(e.target.value)} disabled={isLoggingIn}>
@@ -130,28 +129,32 @@ export function LoginPage() {
                 <label htmlFor="login-totp">雙重驗證碼</label>
                 <input id="login-totp" name="totp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={isLoggingIn}/>
               </div>}
-              {formError ? (
-                <p style={{ color: 'var(--danger)', margin: 0 }}>{formError}</p>
-              ) : null}
               {passwordLoginError ? (
-                <p style={{ color: 'var(--danger)', margin: 0 }}>
+                <p className="auth-login-error" role="alert">
                   {passwordLoginError.message}
                 </p>
               ) : null}
-              <button className="btn btn-steel btn-block" type="submit" disabled={isLoggingIn}>
+              <button className="btn auth-login-submit" type="submit" disabled={isLoggingIn}>
                 {isLoggingIn ? '登入中…' : '登入'}
               </button>
+              {candidate && <details className="auth-login-rejoin" open={rejoinCode?true:undefined}>
+                <summary>持邀請碼重新加入團隊</summary>
+                <div className="field">
+                  <label htmlFor="login-rejoin">一次性團隊邀請碼</label>
+                  <input id="login-rejoin" value={rejoinCode} onChange={e=>setRejoinCode(e.target.value)} disabled={isLoggingIn} maxLength={64} autoComplete="off"/>
+                  <small className="muted">使用原帳號及密碼。若加入已成功但切換中斷，清空邀請碼後重新登入。</small>
+                </div>
+              </details>}
             </form>
           ) : (
             <p role="alert">系統連線設定異常，請聯絡管理者。</p>
           )}
+          <nav className="auth-login-legal" aria-label="法律文件">
+            <a href="/privacy.html">隱私政策草案</a>
+            <a href="/terms.html">服務條款草案</a>
+          </nav>
         </section>
-        <nav className="row" aria-label="法律文件" style={{ justifyContent: 'center', fontSize: '0.82rem' }}>
-          <a href="/privacy.html">隱私政策草案</a>
-          <span aria-hidden="true">·</span>
-          <a href="/terms.html">服務條款草案</a>
-        </nav>
       </div>
-    </div>
+    </main>
   )
 }
