@@ -1,3 +1,4 @@
+import { activeRequestWorkspace, workspaceRequestFetch, type RequestWorkspace } from './requestWorkspace'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, resolveSupabaseAnonKey, resolveSupabaseUrl } from './supabaseConfig'
 
@@ -23,6 +24,9 @@ export function previewReadOnlyFetch(input: RequestInfo | URL, init?: RequestIni
 
 const url = resolveSupabaseUrl()
 const anonKey = resolveSupabaseAnonKey()
+const candidate = isCanonicalWorkspaceCandidate()
+const workspace = candidate ? activeRequestWorkspace() : null
+const scopedOptions = url && workspace ? { global: { fetch: workspaceRequestFetch(url, workspace) } } : {}
 
 export const supabaseUrl = url
 export const isSupabaseConfigured = Boolean(url && anonKey)
@@ -38,9 +42,14 @@ function tabKey(): string|null {
 }
 export function createWorkspaceClient(key:string):SupabaseClient {
   if (!url || !anonKey || !sessionKeyPattern.test(key) || isPreviewReadOnly()) throw new Error('無法建立團隊工作階段')
-  return createClient(url,anonKey,{auth:{storage:sessionStorage,storageKey:key,detectSessionInUrl:false}})
+  return createClient(url,anonKey,{...scopedOptions,auth:{storage:sessionStorage,storageKey:key,detectSessionInUrl:false}})
 }
-const candidate = isCanonicalWorkspaceCandidate()
+
+export function createWorkspaceReader(token: string, context: RequestWorkspace): SupabaseClient {
+  if (!url || !anonKey || !candidate || isPreviewReadOnly()) throw new Error('團隊服務尚未就緒')
+  return createClient(url, anonKey, { accessToken: async () => token, global: { fetch: workspaceRequestFetch(url, context) } })
+}
+
 function candidateTabKey(): string {
   const existing=tabKey()
   if(existing)return existing
@@ -59,7 +68,7 @@ const liffStorage=(() => {
 const useLiffSession=liffStorage!==null && !tabKey()
 const activeTabKey=useLiffSession||isPreviewReadOnly()?null:candidate&&isSupabaseConfigured?candidateTabKey():tabKey()
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? useLiffSession ? createClient(url!, anonKey!, {auth:{storage:liffStorage,storageKey:LIFF_SESSION_KEY,detectSessionInUrl:false}})
+  ? useLiffSession ? createClient(url!, anonKey!, {...scopedOptions,auth:{storage:liffStorage,storageKey:LIFF_SESSION_KEY,detectSessionInUrl:false}})
     : activeTabKey ? createWorkspaceClient(activeTabKey) : createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
   : null
 

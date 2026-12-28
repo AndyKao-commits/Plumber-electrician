@@ -106,7 +106,7 @@ try{
   await identity(tab,'Browser A','團隊老闆')
   await site(tab,'Browser A site')
  }
- async function reactSwitch(tab,entry,team,password){
+ async function reactSwitch(tab,entry,team){
   const selector=entry==='header'?'dialog[open] button.refined-team-card':'.refined-manage-teams button.refined-team-card'
   if(entry==='header')await click(tab,'.workspace-team-trigger','React team dialog unavailable')
   else{
@@ -116,10 +116,9 @@ try{
   }
   await until(tab,'document.querySelector('+JSON.stringify(selector)+')?.innerText.includes('+JSON.stringify(team)+')','React target team missing')
   await click(tab,selector,'React target team disabled')
-  await until(tab,'!!document.querySelector("input[name=password]")','React reauthentication form missing')
+  await until(tab,'document.querySelector(".workspace-team-name")?.textContent==='+JSON.stringify(team),'React did not switch directly')
   check(!unexpectedDialog,'React switch opened a redundant browser confirmation')
-  await type(tab,'input[name=password]',password)
-  await click(tab,entry==='header'?'dialog[open] form button[type=submit]':'.refined-manage-teams form:has(input[name=password]) button[type=submit]','React reauthentication submit')
+  check(await evaluate(tab,'!document.querySelector("input[name=password], input[name=totp]")'),'React switch demanded credentials')
  }
  if(cfg.mode==='react'&&cfg.fallback){
   const b=await tab()
@@ -183,20 +182,7 @@ try{
   await enterMfa(true)
   await identity(b,'Browser A','團隊老闆')
   await site(b,'Browser A site')
-  await click(b,'.workspace-team-trigger','MFA switch dialog')
-  await click(b,'dialog[open] button.refined-team-card','MFA switch target')
-  await until(b,'!!document.querySelector("dialog[open] input[name=totp]")','MFA switch input missing')
-  const original=await evaluate(b,'performance.timeOrigin')
-  await type(b,'input[name=password]',cfg.password)
-  const good=await totp(cfg.secret)
-  await type(b,'input[name=totp]',String((Number(good[0])+1)%10)+good.slice(1))
-  await click(b,'dialog[open] form button[type=submit]','MFA invalid switch submit')
-  await until(b,'document.querySelector("dialog[open] [role=alert]")?.innerText.includes("團隊切換驗證失敗")','MFA invalid switch code not rejected')
-  check(await evaluate(b,'performance.timeOrigin==='+original+'&&document.querySelector("input[name=totp]").value===""'),'MFA invalid switch changed document or retained code')
-  await identity(b,'Browser A','團隊老闆')
-  await type(b,'input[name=password]',cfg.password)
-  await type(b,'input[name=totp]',await totp(cfg.secret))
-  await click(b,'dialog[open] form button[type=submit]','MFA valid switch submit')
+  await reactSwitch(b,'header','Browser B')
   await identity(b,'Browser B','師傅')
   await go(b,'/sites')
   await site(b,'Browser B site')
@@ -206,16 +192,8 @@ try{
   const a=await tab(),b=await tab(true)
   await reactLogin(a)
   await reactLogin(b)
-  // Incorrect credentials may not replace the tab or expose the other team's site.
   const original=await evaluate(b,'performance.timeOrigin')
-  await reactSwitch(b,'header','Browser B',cfg.password+'wrong')
-  await until(b,'document.querySelector("dialog[open] [role=alert]")?.innerText.includes("團隊切換驗證失敗")','React incorrect password not rejected')
-  check(await evaluate(b,'performance.timeOrigin==='+original+'&&document.querySelector("input[name=password]").value===""'),'React failed switch replaced document or retained password')
-  await identity(b,'Browser A','團隊老闆')
-  await site(b,'Browser A site')
-  // Re-use the existing open reauth form, not a second switch action.
-  await type(b,'input[name=password]',cfg.password)
-  await click(b,'dialog[open] form button[type=submit]','React retry submit')
+  await reactSwitch(b,'header','Browser B')
   await identity(b,'Browser B','師傅')
   check(await evaluate(b,'performance.timeOrigin!=='+original+'&&location.pathname==="/"'),'React switch did not replace document')
   await go(b,'/sites')
@@ -252,7 +230,7 @@ try{
   await go(a,'/access')
   await until(a,'location.pathname==="/access"&&Array.from(document.querySelectorAll("h1")).some(h=>h.textContent==="帳號與管理")','React boss access page unavailable')
   // The second real UI switch entry point must allow returning to the owned team.
-  await reactSwitch(b,'manage','Browser A',cfg.password)
+  await reactSwitch(b,'manage','Browser A')
   await identity(b,'Browser A','團隊老闆')
   await go(b,'/sites')
   await site(b,'Browser A site')

@@ -1,8 +1,6 @@
 import { attachmentBatches,downloadTeamAttachmentBatch,loadTeamAttachmentManifest,type AttachmentManifest } from '@/lib/teamAttachmentExport'
 import { downloadTeamRecords } from '@/lib/teamRecordsExport'
 import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
-import { CandidateWorkspaceReauth } from '@/components/CandidateWorkspaceReauth'
-import type { WorkspaceReauth } from '@/lib/workspaceSession'
 import { cancelWorkspaceClosure, createWorkspaceInvite, endDepartedWorkspaceSession, getWorkspaceClosureStatus, leaveJoinedWorkspace, provisionWorkspace, requestWorkspaceClosure, switchFormalWorkspace } from '@/lib/workspaceSession'
 import { TeamStorageUsage } from '@/components/TeamStorageUsage'
 import { useWorkspaceMemberships } from '@/hooks/useWorkspaceMemberships'
@@ -23,7 +21,6 @@ export function ManageTeamsPage() {
   const joiningByLink = searchParams.has('join')
   const [switchError, setSwitchError] = useState('')
   const [switching,setSwitching]=useState(false)
-  const [candidateTarget,setCandidateTarget]=useState<string|null>(null)
   const candidate=isCanonicalWorkspaceCandidate()
   const [busy,setBusy]=useState(false)
   const [inviteRole,setInviteRole]=useState<'admin'|'member'>('member')
@@ -46,11 +43,10 @@ export function ManageTeamsPage() {
   if (!user) return <div className="empty">請先登入</div>
   const name = org.data?.name || '目前團隊'
   const mark = workspaceMark(name)
-  const selectTeam = async (id: string, reauth?: WorkspaceReauth) => {
+  const selectTeam = async (id: string) => {
     if(switching || busy) return
-    if(candidate&&!reauth){setCandidateTarget(id);setSwitchError('');return}
-    if (!reauth && !window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
-    try { setSwitching(true); setSwitchError(''); await switchFormalWorkspace(id,reauth) }
+    if (!candidate && !window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
+    try { setSwitching(true); setSwitchError(''); await switchFormalWorkspace(id) }
     catch (error) { setSwitchError(error instanceof Error ? error.message : '無法切換團隊'); setSwitching(false) }
   }
   const actualOwner=formal && user.role==='boss'
@@ -152,7 +148,6 @@ export function ManageTeamsPage() {
       {isBossLike(user) && <Link to="/settings" className="btn btn-ghost">團隊設定</Link>}
       {org.error && <small role="alert">無法讀取團隊名稱</small>}
     </section>
-    {candidate && candidateTarget && <CandidateWorkspaceReauth busy={switching} onCancel={()=>setCandidateTarget(null)} onSubmit={reauth=>void selectTeam(candidateTarget,reauth)}/>}
     {switching && <p role="status">正在安全切換團隊…</p>}
 
     {formal && <section className="panel stack"><SectionHeading icon="team">切換團隊</SectionHeading>

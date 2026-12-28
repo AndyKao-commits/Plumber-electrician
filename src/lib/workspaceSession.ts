@@ -1,8 +1,9 @@
-import { supabase, createWorkspaceClient, WORKSPACE_SESSION_KEY } from './supabase'
+import { supabase, createWorkspaceClient, createWorkspaceReader, WORKSPACE_SESSION_KEY } from './supabase'
 import { runOnlineOperation } from './onlineOperation'
 import { stopPhoneNotificationsOnLogout } from './phoneNotifications'
 import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, canonicalWorkspaceEndpoint } from './supabaseConfig'
-import { adoptCandidateWorkspace } from './candidateWorkspaceSession'
+import { browserSessionId, REQUEST_WORKSPACE_KEY } from './requestWorkspace'
+import { adoptCandidateWorkspace, readCandidateWorkspace } from './candidateWorkspaceSession'
 
 export type WorkspaceReauth = {password:string;totp?:{factorId:string;code:string}}
 export type WorkspaceClosureStatus = {requestId:string;organizationId:string;requestedAt:string;scheduledFor:string;canCancel:boolean}
@@ -102,6 +103,28 @@ export async function cancelWorkspaceClosure(requestId:string):Promise<void> {
  * No query cache, previous actor token or pending UI mutation is re-scoped.
  */
 export async function switchFormalWorkspace(organizationId:string|null,reauth?:WorkspaceReauth,destination:'/'|'/login'='/'):Promise<void> {
+  if (isCanonicalWorkspaceCandidate() && !reauth) {
+    if (!supabase || !organizationId || !uuid.test(organizationId)) throw new Error('無法確認團隊')
+    const source = supabase
+    await runOnlineOperation(async check => {
+      const { data: { session }, error } = await source.auth.getSession()
+      const sessionId = session && browserSessionId(session.access_token)
+      if (error || !session || !sessionId) throw new Error('登入已失效，請重新登入')
+      check()
+      const workspace = { sessionId, organizationId }
+      const reader = createWorkspaceReader(session.access_token, workspace)
+      const scope = await readCandidateWorkspace(reader)
+      check()
+      if (scope?.organizationId !== organizationId || scope.accountId !== session.user.id) {
+        throw new Error('無法確認此團隊的存取權限')
+      }
+      await stopPhoneNotificationsOnLogout()
+      check()
+      sessionStorage.setItem(REQUEST_WORKSPACE_KEY, JSON.stringify(workspace))
+      window.location.replace(destination)
+    })
+    return
+  }
   if (isCanonicalWorkspaceCandidate()) {
     if(!supabase || !reauth?.password) throw new Error('請重新驗證密碼')
     const source=supabase

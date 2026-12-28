@@ -9,6 +9,7 @@ DO $$ BEGIN
  OR has_table_privilege('service_role','auth.sessions','UPDATE') THEN RAISE EXCEPTION 'invalid isolated Auth fixture'; END IF;
 END $$;
 \ir fixtures/canonical_workspace_session_candidate.sql
+\ir ../release/20261228184723_request_scoped_workspace.sql
 DO $$ BEGIN
  IF has_function_privilege('authenticated','public.candidate_runtime_contract()','EXECUTE')
  OR has_function_privilege('anon','public.candidate_runtime_contract()','EXECUTE')
@@ -106,6 +107,23 @@ RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','bc720000-0000-4000-8000-000000000001',true);
 SELECT set_config('request.jwt.claims','{"sub":"bc720000-0000-4000-8000-000000000001","aal":"aal1","session_id":"dc720000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+-- A team selection changes only this individual request, never the Auth row.
+DO $$
+BEGIN
+ PERFORM set_config('request.headers','{"x-client-info":"eg-workspace/ac720000-0000-4000-8000-000000000002"}',true);
+ IF (public.candidate_current_workspace()->>'profile_id') IS DISTINCT FROM current_setting('ci.canonical_b_profile')
+ OR (SELECT array_agg(name) FROM public.sites) IS DISTINCT FROM ARRAY['CI B site']::text[]
+ THEN RAISE EXCEPTION 'active membership must select only its own team'; END IF;
+ PERFORM set_config('request.headers','{"x-client-info":"eg-workspace/ac720000-0000-4000-8000-000000000003"}',true);
+ IF public.candidate_current_workspace() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites)
+ THEN RAISE EXCEPTION 'nonmember selector received a scope'; END IF;
+ PERFORM set_config('request.headers','{"x-client-info":"eg-workspace/invalid"}',true);
+ IF public.candidate_current_workspace() IS NOT NULL OR EXISTS(SELECT 1 FROM public.sites)
+ THEN RAISE EXCEPTION 'malformed selector fell back to default scope'; END IF;
+ PERFORM set_config('request.headers','{}',true);
+ IF (public.candidate_current_workspace()->>'organization_id') IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000001'
+ THEN RAISE EXCEPTION 'another request lost its original team'; END IF;
+END $$;
 DO $$ BEGIN
  IF public.current_user_org_id() IS DISTINCT FROM 'ac720000-0000-4000-8000-000000000001'::uuid
  OR NOT public.current_user_is_boss_like() OR NOT public.workspace_platform_operator()

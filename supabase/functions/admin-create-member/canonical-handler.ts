@@ -1,5 +1,6 @@
 // Candidate account opening: no public signup, no existing-account linking,
 // no client-selected team, and no global Auth deletion after ambiguous writes.
+import {workspaceRequestHeaders} from '../_shared/request-workspace.ts'
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {createCanonicalAuthAdapter} from '../workspace-session/canonical-adapter.ts'
 
@@ -38,7 +39,6 @@ async function readBody(req:Request):Promise<Record<string,unknown>>{
 }
 export function createCanonicalMemberHandler(config:Config){
  const auth={persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
- const admin=createClient(config.url,config.serviceKey,{auth})
  const adapter=createCanonicalAuthAdapter({...config,reauthPassword:''})
  return async(req:Request):Promise<Response>=>{
   const origin=req.headers.get('Origin')
@@ -56,7 +56,8 @@ export function createCanonicalMemberHandler(config:Config){
   try{
    const identity=await adapter.verifyIdentity!(token)
    if(!identity)return reply({error:'登入已失效'},401)
-   const caller=createClient(config.url,config.anonKey,{auth,global:{headers:{Authorization:'Bearer '+token}}})
+   const admin=createClient(config.url,config.serviceKey,{auth,global:{headers:workspaceRequestHeaders(req)}})
+   const caller=createClient(config.url,config.anonKey,{auth,global:{headers:{Authorization:'Bearer '+token,...workspaceRequestHeaders(req)}}})
    const scope=await caller.rpc('candidate_current_workspace')
    const role=await caller.rpc('current_user_role')
    if(scope.error||role.error||!scope.data||scope.data.account_id!==identity.accountId||
