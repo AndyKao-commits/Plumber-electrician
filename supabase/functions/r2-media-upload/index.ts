@@ -1,8 +1,23 @@
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {createR2} from '../_shared/r2.ts'
 import {handleR2MediaUpload,storeWebMedia} from './handler.ts'
+import {handleCanonicalMediaUpload} from './canonical-candidate.ts'
+import {canonicalRuntimeReady,workspaceRuntime} from '../_shared/workspace-runtime.ts'
 const auth={persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
-Deno.serve(req=>handleR2MediaUpload(req,{
+Deno.serve(async req=>{
+ const mode=workspaceRuntime(Deno.env.get('WORKSPACE_IDENTITY_CONTRACT'))
+ const unavailable=()=>new Response(JSON.stringify({error:'照片儲存尚未就緒'}),{status:503,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'}})
+ if(mode==='blocked')return unavailable()
+ if(mode==='canonical'){
+  try{
+   const url=Deno.env.get('SUPABASE_URL')??'',anonKey=Deno.env.get('SUPABASE_ANON_KEY')??'',serviceKey=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')??''
+   if(!url||!anonKey||!serviceKey)return unavailable()
+   const admin=createClient(url,serviceKey,{auth})
+   if(!await canonicalRuntimeReady(()=>admin.rpc('candidate_runtime_contract')))return unavailable()
+   return await handleCanonicalMediaUpload(req,{url,anonKey,serviceKey},createR2())
+  }catch{return unavailable()}
+ }
+ return handleR2MediaUpload(req,{
  async enabled(){
   const admin=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth})
   const {data,error}=await admin.rpc('r2_media_mode')
@@ -25,4 +40,5 @@ Deno.serve(req=>handleR2MediaUpload(req,{
    return data
   },createR2())
  }
-}))
+ })
+})

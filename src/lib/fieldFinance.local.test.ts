@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { localDb } from './localDb'
+import { localDb } from '../testFixtures/localDb'
 
 function boss() {
   return localDb.getUsers().find((u) => u.role === 'boss')!

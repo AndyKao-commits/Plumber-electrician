@@ -9,9 +9,7 @@ import { selectOpenSites } from '@/domain/siteStatus'
 import { useNotices, noticeKeys } from '@/hooks/useNotices'
 import { useSites } from '@/hooks/useSites'
 import { useUser, userKeys } from '@/hooks/useUser'
-import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { ensureLiffReady } from '@/lib/liffApp'
@@ -43,7 +41,6 @@ export function TodosPage({ variant = 'full' }: { variant?: 'full'|'liff' }) {
   const { sites, isLoading: sitesLoading, error: sitesError } = useSites({enabled:canSites})
   const openSites = useMemo(() => selectOpenSites(canSites?sites.filter(s=>s.organizationId===user?.organizationId):[]), [sites,canSites,user?.organizationId])
   const queryClient = useQueryClient()
-  const formal = isFormalMode()
   const [title, setTitle] = useState('')
   const [detail, setDetail] = useState('')
   const [siteId, setSiteId] = useState('')
@@ -74,8 +71,7 @@ export function TodosPage({ variant = 'full' }: { variant?: 'full'|'liff' }) {
     enabled: Boolean(user),
     queryFn: async () => {
       if (!user) return []
-      if (formal) return supabaseRepos.listActiveOrgMembers(user)
-      return localDb.getUsers().filter((u) => u.accountStatus !== 'disabled')
+      return supabaseRepos.listActiveOrgMembers(user)
     },
   })
 
@@ -97,17 +93,7 @@ export function TodosPage({ variant = 'full' }: { variant?: 'full'|'liff' }) {
       if (siteId && (!canSites || sitesLoading || sitesError || !openSites.some(site=>site.id===siteId))) throw new Error('請重新選擇關聯工地')
       if (assignee !== user.id && (membersQuery.isLoading || membersQuery.error || !teammates.some(t=>t.id===assignee))) throw new Error('無法確認指派對象')
       if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再新增待辦')
-      if (!formal) {
-        return localDb.createAssignedTodo(
-          { id: user.id, name: user.name },
-          {
-            title,
-            detail: detailText,
-            assigneeUserId: assignee,
-            href,
-          },
-        )
-      }
+
       await supabaseRepos.createAssignedTodo(user, {
         title,
         detail: detailText,

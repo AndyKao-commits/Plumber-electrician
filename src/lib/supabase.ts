@@ -1,5 +1,9 @@
+import { activeRequestWorkspace, workspaceRequestFetch, type RequestWorkspace } from './requestWorkspace'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { isPreviewReadOnly, resolveSupabaseAnonKey, resolveSupabaseUrl } from './supabaseConfig'
+import { isCanonicalWorkspaceCandidate, isPreviewReadOnly, resolveSupabaseAnonKey, resolveSupabaseUrl } from './supabaseConfig'
+
+import { isAuthenticatedLiffDocument } from './liffApp'
+import { createLiffSessionStorage, LIFF_SESSION_KEY } from './liffSessionStorage'
 
 /** Limit preview mutations to manager-controlled NLP tables; RLS remains authoritative. */
 export function previewReadOnlyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -20,6 +24,9 @@ export function previewReadOnlyFetch(input: RequestInfo | URL, init?: RequestIni
 
 const url = resolveSupabaseUrl()
 const anonKey = resolveSupabaseAnonKey()
+const candidate = isCanonicalWorkspaceCandidate()
+const workspace = candidate ? activeRequestWorkspace() : null
+const scopedOptions = url && workspace ? { global: { fetch: workspaceRequestFetch(url, workspace) } } : {}
 
 export const supabaseUrl = url
 export const isSupabaseConfigured = Boolean(url && anonKey)
@@ -35,9 +42,37 @@ function tabKey(): string|null {
 }
 export function createWorkspaceClient(key:string):SupabaseClient {
   if (!url || !anonKey || !sessionKeyPattern.test(key) || isPreviewReadOnly()) throw new Error('無法建立團隊工作階段')
-  return createClient(url,anonKey,{auth:{storage:sessionStorage,storageKey:key,detectSessionInUrl:false}})
+  return createClient(url,anonKey,{...scopedOptions,auth:{storage:sessionStorage,storageKey:key,detectSessionInUrl:false}})
 }
-const activeTabKey=isPreviewReadOnly()?null:tabKey()
+
+export function createWorkspaceReader(token: string, context: RequestWorkspace): SupabaseClient {
+  if (!url || !anonKey || !candidate || isPreviewReadOnly()) throw new Error('團隊服務尚未就緒')
+  return createClient(url, anonKey, { accessToken: async () => token, global: { fetch: workspaceRequestFetch(url, context) } })
+}
+
+function candidateTabKey(): string {
+  const existing=tabKey()
+  if(existing)return existing
+  const key='eg-workspace-'+crypto.randomUUID()
+  // Ordinary web sessions and switched team sessions stay tab-local.
+  // No fallback to default shared localStorage on storage failure.
+  sessionStorage.setItem(WORKSPACE_SESSION_KEY,key)
+  return key
+}
+const inLiff=candidate && isSupabaseConfigured && isAuthenticatedLiffDocument()
+const liffStorage=(() => {
+  if (!inLiff) return null
+  try { return createLiffSessionStorage(window.localStorage, window.sessionStorage) }
+  catch { return null }
+})()
+const useLiffSession=liffStorage!==null && !tabKey()
+const activeTabKey=useLiffSession||isPreviewReadOnly()?null:candidate&&isSupabaseConfigured?candidateTabKey():tabKey()
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? activeTabKey ? createWorkspaceClient(activeTabKey) : createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
+  ? useLiffSession ? createClient(url!, anonKey!, {...scopedOptions,auth:{storage:liffStorage,storageKey:LIFF_SESSION_KEY,detectSessionInUrl:false}})
+    : activeTabKey ? createWorkspaceClient(activeTabKey) : createClient(url!, anonKey!, isPreviewReadOnly() ? { global: { fetch: previewReadOnlyFetch } } : undefined)
   : null
+
+export function clearRememberedLiffSession(): void {
+  liffStorage?.removeItem(LIFF_SESSION_KEY)
+}
+

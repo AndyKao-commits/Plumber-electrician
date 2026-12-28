@@ -1,7 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
@@ -12,7 +10,6 @@ export const noticeKeys = {
 
 export function useNotices(userId: string | undefined) {
   const queryClient = useQueryClient()
-  const formal = isFormalMode()
 
   const listQuery = useQuery({
     queryKey: noticeKeys.list(userId ?? 'anon'),
@@ -20,9 +17,7 @@ export function useNotices(userId: string | undefined) {
     queryFn: async () => {
       if (!userId) return []
       try {
-        return formal
-          ? await supabaseRepos.listNotices(userId)
-          : localDb.getNotices(userId)
+        return await supabaseRepos.listNotices(userId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入通知'))
       }
@@ -37,8 +32,7 @@ export function useNotices(userId: string | undefined) {
   const markRead = useMutation({
     mutationFn: async (id: string) => {
       try {
-        if (formal) await supabaseRepos.markNoticeRead(id)
-        else localDb.markNoticeRead(id)
+        await supabaseRepos.markNoticeRead(id)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法標記已讀'))
       }
@@ -49,8 +43,7 @@ export function useNotices(userId: string | undefined) {
   const complete = useMutation({
     mutationFn: async (id: string) => {
       try {
-        if (formal) await supabaseRepos.completeNotice(id)
-        else localDb.completeNotice(id)
+        await supabaseRepos.completeNotice(id)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法完成待辦'))
       }
@@ -63,8 +56,7 @@ export function useNotices(userId: string | undefined) {
       if (!userId) throw new Error('尚未登入')
       try {
         if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再刪除')
-        if (formal) await supabaseRepos.deleteNotice(userId, id)
-        else localDb.deleteNotice(userId, id)
+        await supabaseRepos.deleteNotice(userId, id)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法刪除通知'))
       }
@@ -77,8 +69,7 @@ export function useNotices(userId: string | undefined) {
       if (!userId) throw new Error('尚未登入')
       try {
         if (!isBrowserOnline()) throw new Error('目前網路未連線，請重新連線後再刪除')
-        if (formal) return await supabaseRepos.clearReadNotices(userId)
-        return localDb.clearReadNotices(userId)
+        return await supabaseRepos.clearReadNotices(userId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法清除已讀通知'))
       }

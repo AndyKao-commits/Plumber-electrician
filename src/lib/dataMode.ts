@@ -1,10 +1,10 @@
 import { isSupabaseConfigured } from './supabase'
 
-/** Formal mode = Supabase configured. Demo = localDb only. Never mix. */
+/** The website requires a configured Supabase backend. */
 export function isFormalMode(): boolean {
   return isSupabaseConfigured
 }
 
-export function dataModeLabel(): 'Supabase 正式模式' | '本機示範模式' {
-  return isFormalMode() ? 'Supabase 正式模式' : '本機示範模式'
+export function dataModeLabel(): 'Supabase 正式模式' | '系統連線設定異常' {
+  return isFormalMode() ? 'Supabase 正式模式' : '系統連線設定異常'
 }

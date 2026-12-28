@@ -52,3 +52,31 @@ Deno.test('signed webhook rejects non-private events before any database or LINE
     for (const [k,v] of Object.entries(previous)) v === undefined ? Deno.env.delete(k) : Deno.env.set(k,v)
   }
 })
+
+Deno.test('canonical signed webhook requires DB contract and never falls back',async()=>{
+ const env={LINE_CHANNEL_SECRET:secret,LINE_CHANNEL_ACCESS_TOKEN:'ci-token',SUPABASE_URL:'https://database.invalid',SUPABASE_SERVICE_ROLE_KEY:'ci-key',WORKSPACE_IDENTITY_CONTRACT:'canonical-v1'}
+ const previous=Object.fromEntries(Object.keys(env).map(k=>[k,Deno.env.get(k)]))
+ const originalFetch=globalThis.fetch
+ let marker:unknown='legacy',calls:string[]=[],reply=''
+ try{
+  for(const [k,v] of Object.entries(env))Deno.env.set(k,v)
+  globalThis.fetch=async(input,init)=>{
+   const url=input instanceof Request?input.url:String(input)
+   calls.push(url)
+   if(url.endsWith('/rpc/candidate_runtime_contract'))return new Response(JSON.stringify(marker),{headers:{'Content-Type':'application/json'}})
+   if(url==='https://api.line.me/v2/bot/message/reply'){reply=String(init?.body??'');return new Response('{}')}
+   throw Error('Unexpected request')
+  }
+  const follow={type:'follow',source:{type:'user',userId:'U-ci'},replyToken:'ci-reply'}
+  assert((await handleWebhook(await signedRequest([follow],false))).status===401&&calls.length===0,'invalid signature accessed DB')
+  assert((await handleWebhook(await signedRequest([follow]))).status===503&&calls.length===1,'wrong contract dispatched')
+  marker='canonical-v1'
+  assert((await handleWebhook(await signedRequest([follow]))).status===200&&calls.length===3,'ready contract not dispatched')
+  assert(reply.includes('請先於網站完成帳號綁定'),'legacy reply selected')
+  Deno.env.set('WORKSPACE_IDENTITY_CONTRACT','typo')
+  assert((await handleWebhook(await signedRequest([follow]))).status===503&&calls.length===3,'unknown contract dispatched')
+ }finally{
+  globalThis.fetch=originalFetch
+  for(const [k,v] of Object.entries(previous))v===undefined?Deno.env.delete(k):Deno.env.set(k,v)
+ }
+})

@@ -1,3 +1,4 @@
+import { prepareActiveDraft } from './draftLifecycle.ts'
 import { webhookHandler, acquireEventLease, refreshPhotoCount, storeLineImage, deletePhotoBatch, completePhotoBatch, submitFieldCash } from './handler.ts'
 function equal(a: unknown, b: unknown) { if (a !== b) throw new Error(`expected ${b}, received ${a}`) }
 async function signed(body: string) {
@@ -252,4 +253,18 @@ Deno.test('cash submission uncertainty does not automatically resend',async()=>{
  const admin={async rpc(){calls++;return {data:null,error:{code:'network'}}}} as any
  const result=await submitFieldCash(admin,{id:'staff',organization_id:'org',line_user_id:'Utest'} as any,{id:'draft'} as any)
  equal(calls,1); equal(result[0].type,'text'); equal(String(result[0].text).includes('尚未確認'),true)
+})
+
+Deno.test('stale LINE photo draft from another team or actor is rejected before any media or draft mutation',async()=>{
+ const profile={id:'actor-a',organization_id:'team-a',line_user_id:'line-a'} as Parameters<typeof prepareActiveDraft>[1]
+ for(const ownership of [{profile_id:'actor-a',organization_id:'team-b'},{profile_id:'actor-b',organization_id:'team-a'}]){
+  const calls:string[]=[]
+  const row={...ownership,flow_type:'photo_upload',last_activity_at:new Date().toISOString()}
+  const query={select:()=>query,eq:()=>query,in:()=>query,order:()=>query,limit:()=>query,maybeSingle:async()=>({data:row,error:null})}
+  const admin={from:(table:string)=>{calls.push(table);return query},rpc:()=>{calls.push('rpc');throw Error('unexpected mutation')}}
+  let message=''
+  try {await prepareActiveDraft(admin as unknown as Parameters<typeof prepareActiveDraft>[0],profile)} catch(error){message=String(error)}
+  equal(message,'Error: draft ownership mismatch')
+  equal(calls.join(','),'line_flow_drafts')
+ }
 })

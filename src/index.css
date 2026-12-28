@@ -2577,3 +2577,8 @@ button {
 /* Real team storage usage: keep the established workspace palette. */
 .team-storage-usage .refined-storage-track.storage-warning > span { background: var(--warning, #b7791f); }
 .team-storage-usage .btn { min-height: 36px; padding: 5px 9px; font-size: .82rem; }
+
+.workspace-more.mock-more .more-menu-group { gap: 6px; padding: 0; }
+.mock-more .more-menu-heading { padding-inline: 4px; }
+.mock-more .more-logout { padding-block: 6px; border-top: 1px solid var(--line); }
+.mock-more .more-logout .btn { min-height: 44px; width: 100%; justify-content: flex-start; }

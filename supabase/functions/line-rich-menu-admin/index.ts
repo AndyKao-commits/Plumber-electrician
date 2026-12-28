@@ -2,6 +2,7 @@
  * Mobile admin helper for creating LINE Rich Menus.
  * Authenticated boss-like users only. Uses LINE_CHANNEL_ACCESS_TOKEN from Edge secrets.
  */
+import {workspaceRequestHeaders} from '../_shared/request-workspace.ts'
 import { syncAndRetireLegacyMenus } from './unify.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 
@@ -194,7 +195,7 @@ Deno.serve(async (req) => {
   if (!authHeader.startsWith('Bearer ')) return json({ error: '未登入' }, 401)
 
   const userClient = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
+    global: { headers: { Authorization: authHeader, ...workspaceRequestHeaders(req) } },
   })
   const admin = createClient(supabaseUrl, serviceKey)
 
@@ -203,6 +204,13 @@ Deno.serve(async (req) => {
     error: authError,
   } = await userClient.auth.getUser()
   if (authError || !actorAuth) return json({ error: '登入已失效' }, 401)
+
+  // Platform maintenance still uses the original owner identity. When the
+  // request carries a selected workspace, require the current actor to match.
+  if (Object.keys(workspaceRequestHeaders(req)).length > 0) {
+    const {data:scope,error:scopeError}=await userClient.rpc('candidate_current_workspace')
+    if (scopeError || scope?.profile_id !== actorAuth.id) return json({ error: '請切換至平台管理團隊' }, 403)
+  }
 
   const { data: actor, error: actorError } = await admin
     .from('profiles')

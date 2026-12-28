@@ -10,9 +10,7 @@ import type {
   QuoteWorkflowStatus,
   TaxMode,
 } from '@/domain/types'
-import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/connectivity'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
@@ -39,7 +37,6 @@ export const quoteKeys = {
 
 export function useQuotes(userId: string | undefined) {
   const queryClient = useQueryClient()
-  const formal = isFormalMode()
   const { user } = useUser()
 
   const listQuery = useQuery({
@@ -47,9 +44,7 @@ export function useQuotes(userId: string | undefined) {
     enabled: Boolean(userId),
     queryFn: async () => {
       try {
-        return formal
-          ? await supabaseRepos.listQuotations()
-          : localDb.getQuotations()
+        return await supabaseRepos.listQuotations()
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入報價'))
       }
@@ -61,9 +56,7 @@ export function useQuotes(userId: string | undefined) {
     enabled: Boolean(userId),
     queryFn: async () => {
       try {
-        return formal
-          ? await supabaseRepos.listChangeOrders()
-          : localDb.listChangeOrders()
+        return await supabaseRepos.listChangeOrders()
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入追加減'))
       }
@@ -75,9 +68,7 @@ export function useQuotes(userId: string | undefined) {
     enabled: Boolean(userId),
     queryFn: async () => {
       try {
-        return formal
-          ? await supabaseRepos.listBillingDocuments()
-          : localDb.listBillingDocuments()
+        return await supabaseRepos.listBillingDocuments()
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入請款單'))
       }
@@ -99,9 +90,7 @@ export function useQuotes(userId: string | undefined) {
       if (!userId || !user) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
       try {
-        return formal
-          ? await supabaseRepos.createQuotation(user, input)
-          : localDb.createQuotation({ createdBy: userId, ...input })
+        return await supabaseRepos.createQuotation(user, input)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法建立報價'))
       }
@@ -129,7 +118,6 @@ export function useQuotes(userId: string | undefined) {
 
 export function useQuoteDetail(quoteId: string | undefined) {
   const queryClient = useQueryClient()
-  const formal = isFormalMode()
   const { user } = useUser()
 
   const quoteQuery = useQuery({
@@ -138,9 +126,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return null
       try {
-        return formal
-          ? await supabaseRepos.getQuotation(quoteId)
-          : localDb.getQuotation(quoteId)
+        return await supabaseRepos.getQuotation(quoteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入報價案件'))
       }
@@ -153,9 +139,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return []
       try {
-        return formal
-          ? await supabaseRepos.listQuotationItems(quoteId)
-          : localDb.getQuotationItems(quoteId)
+        return await supabaseRepos.listQuotationItems(quoteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入報價細項'))
       }
@@ -168,9 +152,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return []
       try {
-        return formal
-          ? await supabaseRepos.listQuotationVersions(quoteId)
-          : localDb.getQuotationVersions(quoteId)
+        return await supabaseRepos.listQuotationVersions(quoteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入版本'))
       }
@@ -185,9 +167,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return []
       try {
-        return formal
-          ? await supabaseRepos.listChangeOrders(quoteId)
-          : localDb.listChangeOrders(quoteId)
+        return await supabaseRepos.listChangeOrders(quoteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入追加減'))
       }
@@ -200,9 +180,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return []
       try {
-        return formal
-          ? await supabaseRepos.listBillingMilestones(quoteId)
-          : localDb.listBillingMilestones(quoteId)
+        return await supabaseRepos.listBillingMilestones(quoteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入請款節點'))
       }
@@ -215,9 +193,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return []
       try {
-        return formal
-          ? await supabaseRepos.listBillingDocuments(quoteId)
-          : localDb.listBillingDocuments(quoteId)
+        return await supabaseRepos.listBillingDocuments(quoteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入請款單'))
       }
@@ -253,13 +229,11 @@ export function useQuoteDetail(quoteId: string | undefined) {
 
   const updateMeta = useMutation({
     mutationFn: async (
-      patch: Parameters<typeof localDb.updateQuotationMeta>[1],
+      patch: Parameters<typeof supabaseRepos.updateQuotationMeta>[2],
     ) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      return formal
-        ? supabaseRepos.updateQuotationMeta(user, quoteId, patch)
-        : localDb.updateQuotationMeta(quoteId, patch)
+      return supabaseRepos.updateQuotationMeta(user, quoteId, patch)
     },
     onSuccess: invalidateAll,
   })
@@ -274,9 +248,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      return formal
-        ? supabaseRepos.addQuotationItem(user, { quotationId: quoteId, ...input })
-        : localDb.addQuotationItem({ quotationId: quoteId, ...input })
+      return supabaseRepos.addQuotationItem(user, { quotationId: quoteId, ...input })
     },
     onSuccess: invalidateAll,
   })
@@ -284,13 +256,11 @@ export function useQuoteDetail(quoteId: string | undefined) {
   const updateItem = useMutation({
     mutationFn: async (input: {
       itemId: string
-      patch: Parameters<typeof localDb.updateQuotationItem>[1]
+      patch: Parameters<typeof supabaseRepos.updateQuotationItem>[2]
     }) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      return formal
-        ? supabaseRepos.updateQuotationItem(user, input.itemId, input.patch)
-        : localDb.updateQuotationItem(input.itemId, input.patch)
+      return supabaseRepos.updateQuotationItem(user, input.itemId, input.patch)
     },
     onSuccess: invalidateAll,
   })
@@ -299,8 +269,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (itemId: string) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      if (formal) await supabaseRepos.removeQuotationItem(user, itemId)
-      else localDb.removeQuotationItem(itemId)
+      await supabaseRepos.removeQuotationItem(user, itemId)
     },
     onSuccess: invalidateAll,
   })
@@ -309,11 +278,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (orderedIds: string[]) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      if (formal) {
-        await supabaseRepos.reorderQuotationItems(user, quoteId, orderedIds)
-      } else {
-        localDb.reorderQuotationItems(quoteId, orderedIds)
-      }
+      await supabaseRepos.reorderQuotationItems(user, quoteId, orderedIds)
     },
     onSuccess: invalidateAll,
   })
@@ -322,13 +287,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (format: QuoteExportFormat = 'snapshot') => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.exportQuotationVersion(user, quoteId, format)
-        : localDb.exportQuotationVersion(
-            { id: user.id, role: permissionRoleOf(user) },
-            quoteId,
-            format,
-          )
+      return supabaseRepos.exportQuotationVersion(user, quoteId, format)
     },
     onSuccess: invalidateAll,
   })
@@ -337,13 +296,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (workflowStatus: QuoteWorkflowStatus) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.setQuoteWorkflowStatus(user, quoteId, workflowStatus)
-        : localDb.setQuoteWorkflowStatus(
-            { id: user.id, role: permissionRoleOf(user) },
-            quoteId,
-            workflowStatus,
-          )
+      return supabaseRepos.setQuoteWorkflowStatus(user, quoteId, workflowStatus)
     },
     onSuccess: invalidateAll,
   })
@@ -353,19 +306,11 @@ export function useQuoteDetail(quoteId: string | undefined) {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
       try {
-        if (formal) {
-          await supabaseRepos.softDeleteQuotationVersion(
+        await supabaseRepos.softDeleteQuotationVersion(
             user,
             input.versionId,
             input.reason,
           )
-        } else {
-          localDb.softDeleteQuotationVersion(
-            { id: user.id, role: permissionRoleOf(user) },
-            input.versionId,
-            input.reason,
-          )
-        }
       } catch (e) {
         throw new Error(toUserMessage(e, '刪除版本失敗'))
       }
@@ -378,15 +323,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
       try {
-        if (formal) {
-          await supabaseRepos.softDeleteQuotation(user, quoteId, reason)
-        } else {
-          localDb.softDeleteQuotation(
-            { id: user.id, role: permissionRoleOf(user) },
-            quoteId,
-            reason,
-          )
-        }
+        await supabaseRepos.softDeleteQuotation(user, quoteId, reason)
       } catch (e) {
         throw new Error(toUserMessage(e, '刪除案件失敗'))
       }
@@ -414,15 +351,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createChangeOrder(user, {
+      return supabaseRepos.createChangeOrder(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createChangeOrder(
-            { id: user.id, role: permissionRoleOf(user) },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })
@@ -438,9 +370,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      return formal
-        ? supabaseRepos.addChangeOrderItem(user, input)
-        : localDb.addChangeOrderItem(input)
+      return supabaseRepos.addChangeOrderItem(user, input)
     },
     onSuccess: invalidateAll,
   })
@@ -449,8 +379,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (itemId: string) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_create', isBrowserOnline())
-      if (formal) await supabaseRepos.removeChangeOrderItem(user, itemId)
-      else localDb.removeChangeOrderItem(itemId)
+      await supabaseRepos.removeChangeOrderItem(user, itemId)
     },
     onSuccess: invalidateAll,
   })
@@ -462,14 +391,8 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.setChangeOrderStatus(
+      return supabaseRepos.setChangeOrderStatus(
             user,
-            input.changeOrderId,
-            input.status,
-          )
-        : localDb.setChangeOrderStatus(
-            { id: user.id, role: permissionRoleOf(user) },
             input.changeOrderId,
             input.status,
           )
@@ -479,9 +402,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
 
   const listChangeOrderItems = async (changeOrderId: string) => {
     try {
-      return formal
-        ? await supabaseRepos.listChangeOrderItems(changeOrderId)
-        : localDb.getChangeOrderItems(changeOrderId)
+      return await supabaseRepos.listChangeOrderItems(changeOrderId)
     } catch (e) {
       throw new Error(toUserMessage(e, '無法載入追加減細項'))
     }
@@ -495,15 +416,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createBillingMilestone(user, {
+      return supabaseRepos.createBillingMilestone(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createBillingMilestone(
-            { id: user.id, role: permissionRoleOf(user) },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })
@@ -512,15 +428,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (input: { milestoneId: string; title?: string }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createBillingDocument(user, {
+      return supabaseRepos.createBillingDocument(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createBillingDocument(
-            { id: user.id, role: permissionRoleOf(user) },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })
@@ -529,8 +440,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (input: Omit<Parameters<typeof supabaseRepos.manageBillingRecord>[1], 'quotationId'>) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      if (formal) await supabaseRepos.manageBillingRecord(user, { ...input, quotationId: quoteId })
-      else localDb.manageBillingRecord({ id: user.id, role: permissionRoleOf(user) }, { ...input, quotationId: quoteId })
+      await supabaseRepos.manageBillingRecord(user, { ...input, quotationId: quoteId })
     },
     onSuccess: invalidateAll,
   })
@@ -539,12 +449,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (documentId: string) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.issueBillingDocument(user, documentId)
-        : localDb.issueBillingDocument(
-            { id: user.id, role: permissionRoleOf(user) },
-            documentId,
-          )
+      return supabaseRepos.issueBillingDocument(user, documentId)
     },
     onSuccess: invalidateAll,
   })
@@ -562,8 +467,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
         }
       }
       try {
-        if (formal) {
-          const [payments, advances] = await Promise.all([
+        const [payments, advances] = await Promise.all([
             supabaseRepos.listCustomerPayments(quoteId),
             supabaseRepos.listCustomerAdvances(quoteId),
           ])
@@ -572,15 +476,6 @@ export function useQuoteDetail(quoteId: string | undefined) {
             supabaseRepos.listAdvanceApplications({ quotationId: quoteId }),
           ])
           return { payments, allocations, advances, advanceApplications }
-        }
-        return {
-          payments: localDb.listCustomerPayments(quoteId),
-          allocations: localDb.listPaymentAllocations({ quotationId: quoteId }),
-          advances: localDb.listCustomerAdvances(quoteId),
-          advanceApplications: localDb.listAdvanceApplications({
-            quotationId: quoteId,
-          }),
-        }
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入收款／預收'))
       }
@@ -595,15 +490,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createCustomerPayment(user, {
+      return supabaseRepos.createCustomerPayment(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createCustomerPayment(
-            { id: user.id, role: permissionRoleOf(user) },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })
@@ -616,9 +506,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.allocatePayment(user, input)
-        : localDb.allocatePayment({ id: user.id, role: permissionRoleOf(user) }, input)
+      return supabaseRepos.allocatePayment(user, input)
     },
     onSuccess: invalidateAll,
   })
@@ -627,15 +515,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     mutationFn: async (input: { amount: number; notes?: string }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createCustomerAdvance(user, {
+      return supabaseRepos.createCustomerAdvance(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createCustomerAdvance(
-            { id: user.id, role: permissionRoleOf(user) },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })
@@ -648,9 +531,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.applyCustomerAdvance(user, input)
-        : localDb.applyCustomerAdvance({ id: user.id, role: permissionRoleOf(user) }, input)
+      return supabaseRepos.applyCustomerAdvance(user, input)
     },
     onSuccess: invalidateAll,
   })
@@ -661,17 +542,11 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return { creditNotes: [], refunds: [] }
       try {
-        if (formal) {
-          const [creditNotes, refunds] = await Promise.all([
+        const [creditNotes, refunds] = await Promise.all([
             supabaseRepos.listCustomerCreditNotes(quoteId),
             supabaseRepos.listCustomerRefunds(quoteId),
           ])
           return { creditNotes, refunds }
-        }
-        return {
-          creditNotes: localDb.listCustomerCreditNotes(quoteId),
-          refunds: localDb.listCustomerRefunds(quoteId),
-        }
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入折讓／退款'))
       }
@@ -686,15 +561,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createCustomerCreditNote(user, {
+      return supabaseRepos.createCustomerCreditNote(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createCustomerCreditNote(
-            { id: user.id, role: permissionRoleOf(user) },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })
@@ -708,15 +578,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createCustomerRefund(user, {
+      return supabaseRepos.createCustomerRefund(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createCustomerRefund(
-            { id: user.id, role: permissionRoleOf(user) },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })
@@ -729,8 +594,7 @@ export function useQuoteDetail(quoteId: string | undefined) {
     queryFn: async () => {
       if (!quoteId) return []
       try {
-        if (formal) return supabaseRepos.listCaseOperatingCosts(quoteId)
-        return localDb.listCaseOperatingCosts(quoteId)
+        return supabaseRepos.listCaseOperatingCosts(quoteId)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入營運成本'))
       }
@@ -746,19 +610,10 @@ export function useQuoteDetail(quoteId: string | undefined) {
     }) => {
       if (!user || !quoteId) throw new Error('尚未登入')
       assertOnlineForOp('quote_publish', isBrowserOnline())
-      return formal
-        ? supabaseRepos.createCaseOperatingCost(user, {
+      return supabaseRepos.createCaseOperatingCost(user, {
             quotationId: quoteId,
             ...input,
           })
-        : localDb.createCaseOperatingCost(
-            {
-              id: user.id,
-              role: permissionRoleOf(user),
-              financeAuthorized: user.financeAuthorized,
-            },
-            { quotationId: quoteId, ...input },
-          )
     },
     onSuccess: invalidateAll,
   })

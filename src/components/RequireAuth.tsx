@@ -1,6 +1,10 @@
 import { workspaceRouteAllowed } from '@/domain/workspaceRouteAccess'
 import type { ReactNode } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
+import { currentLiffApplicationSearch } from '@/lib/liffApp'
+import { liffEntryForPath } from '@/lib/liffEntry'
+import { isCanonicalWorkspaceCandidate } from '@/lib/supabaseConfig'
+import { candidateLiffEpoch } from '@/lib/candidateLiffScope'
 import { useUser } from '@/hooks/useUser'
 
 const POST_LOGIN_REDIRECT_KEY = 'post_login_redirect'
@@ -47,7 +51,15 @@ export function RequireAuth({ children, checkRoute = true }: { children: ReactNo
   }
 
   if (!user || user.accountStatus === 'disabled') {
-    const from = `${location.pathname}${location.search}`
+    let search=location.search
+    if(liffEntryForPath(location.pathname)){
+      search=currentLiffApplicationSearch(search)
+      if(isCanonicalWorkspaceCandidate()){
+        try{const epoch=candidateLiffEpoch(search);search=epoch?'?ws='+epoch:''}
+        catch{return <section className="panel stack" role="alert"><h1>此操作連結已失效</h1><p>請從 LINE 工作選單重新開啟。</p></section>}
+      }
+    }
+    const from = `${location.pathname}${search}`
     rememberPostLoginRedirect(from)
     return <Navigate to="/login" replace state={{ from }} />
   }

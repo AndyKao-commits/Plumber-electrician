@@ -4,6 +4,8 @@
  * Default password = account. Sets must_change_password.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import { canonicalHttpsOrigin, canonicalRuntimeReady, workspaceRuntime, legacyMemberMutationAllowed } from '../_shared/workspace-runtime.ts'
+import { createCanonicalMemberHandler } from './canonical-handler.ts'
 import { canProvisionMember } from './authorization.ts'
 
 const AUTH_LOGIN_EMAIL_DOMAIN = 'login.eg.local'
@@ -51,6 +53,16 @@ function assertAccount(raw: string): { loginId: string; phone: string | null } {
 }
 
 Deno.serve(async (req) => {
+  if (workspaceRuntime(Deno.env.get('WORKSPACE_IDENTITY_CONTRACT')) === 'canonical') {
+    const url=Deno.env.get('SUPABASE_URL'),anonKey=Deno.env.get('SUPABASE_ANON_KEY'),serviceKey=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    const allowedOrigin=canonicalHttpsOrigin(Deno.env.get('APP_BASE_URL'))
+    if(!url||!anonKey||!serviceKey||!allowedOrigin)return json({error:'server misconfigured'},503)
+    const service=createClient(url,serviceKey,{auth:{persistSession:false,autoRefreshToken:false}})
+    // Preflight may precede Auth; no privileged work without exact DB marker.
+    if(req.method!=='OPTIONS'&&!await canonicalRuntimeReady(()=>service.rpc('candidate_runtime_contract')))
+      return json({error:'workspace contract unavailable'},503)
+    return createCanonicalMemberHandler({url,anonKey,serviceKey,allowedOrigin})(req)
+  }
   if (req.method === 'OPTIONS') return json({ ok: true })
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
 
@@ -70,6 +82,10 @@ Deno.serve(async (req) => {
     global: { headers: { Authorization: authHeader } },
   })
   const admin = createClient(supabaseUrl, serviceKey)
+  if (!await legacyMemberMutationAllowed(Deno.env.get('WORKSPACE_IDENTITY_CONTRACT'),()=>admin.rpc('candidate_runtime_contract'))) {
+    return json({ error: '共用身分模式不使用舊帳號管理入口' }, 409)
+  }
+
 
   const {
     data: { user: actorAuth },

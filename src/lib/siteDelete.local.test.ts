@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { localDb } from './localDb'
+import { localDb } from '../testFixtures/localDb'
 
 describe('site delete local', () => {
   it('boss can delete a site; employee cannot', () => {

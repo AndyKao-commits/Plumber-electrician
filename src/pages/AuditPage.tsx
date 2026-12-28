@@ -5,22 +5,17 @@ import { RefinedTitle, PlatformBanner, SectionHeading } from '@/components/Refin
 import { useQuery } from '@tanstack/react-query'
 import { AUDIT_ACTION_LABELS, type AuditAction } from '@/domain/auditLog'
 import { isBossLike } from '@/domain/roleGroups'
-import { isFormalMode } from '@/lib/dataMode'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 import { useUser } from '@/hooks/useUser'
 import { formatTaipei } from '@/lib/time'
 
 export function AuditPage() {
   const { user } = useUser()
-  const formal = isFormalMode()
   const { data: logs = [], isLoading, error } = useQuery({
     queryKey: ['audit-logs'],
     enabled: isBossLike(user),
     queryFn: async () =>
-      formal
-        ? supabaseRepos.listAuditLogs()
-        : localDb.listAuditLogs(80),
+      supabaseRepos.listAuditLogs(),
   })
 
   const [days,setDays] = useState('7')

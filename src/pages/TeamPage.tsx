@@ -1,4 +1,3 @@
-import { localDb } from '@/lib/localDb'
 import { WorkIcon } from '@/components/WorkIcon'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -20,7 +19,7 @@ export function TeamPage() {
   const directory = useQuery({
     queryKey: ['user','directory','attendance-management',user?.organizationId],
     enabled: Boolean(isBossLike(user) && user),
-    queryFn: () => user ? isFormalMode ? supabaseRepos.listOrgProfiles(user) : Promise.resolve(localDb.getUsers().filter(u=>u.organizationId===user.organizationId)) : Promise.resolve([]),
+    queryFn: () => user ? supabaseRepos.listOrgProfiles(user) : Promise.resolve([]),
   })
   const locationQuery = useQuery({
     queryKey: ['attendance-timeline', selectedUserId, day, 'team'],

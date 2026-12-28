@@ -126,7 +126,7 @@ export function AnnouncementAdmin() {
   return <div className="stack mock-workspace mock-announcements">
     <PlatformBanner />
     <RefinedTitle title="公告管理"><button className="btn btn-steel" type="button" onClick={()=>setShowEditor(v=>!v)}><WorkIcon name={showEditor?'close':'plus'} /> {showEditor?'取消':'新增公告'}</button></RefinedTitle>
-    {!allowed && <p className="muted">本機示範，公告不會發布至正式資料庫。</p>}
+    {!allowed && <p className="muted">目前沒有操作權限或無法確認正式連線。</p>}
     <section className="refined-announcement-list stack">
     {q.isLoading ? <p>載入中…</p> : q.isError ? <p role="alert">公告載入失敗，請重新整理。</p> : q.data ? <article className="panel stack mock-announcement-row refined-announcement-card">
       <div className="row between"><strong><WorkIcon name="megaphone" /> {q.data.title}</strong><span className="badge ok">公告中</span></div><small className="muted">{new Date(q.data.published_at).toLocaleString("zh-TW",{timeZone:"Asia/Taipei"})}</small>

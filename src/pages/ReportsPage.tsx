@@ -81,7 +81,7 @@ export function ReportsPage() {
       <div className="stack fade-up workspace-detail">
         <section className="panel stack">
           <strong className="workspace-icon-heading"><span className="workspace-menu-icon"><WorkIcon name="document" /></span><span>施工回報</span></strong>
-          <p className="muted" style={{ margin: 0 }}>本機示範模式請切換正式模式。</p>
+          <p className="muted" style={{ margin: 0 }}>目前無法確認正式連線。</p>
         </section>
       </div>
     )

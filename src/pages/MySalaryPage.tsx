@@ -17,8 +17,6 @@ import type { SalaryEntry } from '@/domain/types'
 import { useSalaryPeriod } from '@/hooks/useSalary'
 import { useUser } from '@/hooks/useUser'
 import { useQueries } from '@tanstack/react-query'
-import { isFormalMode } from '@/lib/dataMode'
-import { localDb } from '@/lib/localDb'
 import { supabaseRepos } from '@/lib/supabaseRepos'
 
 function monthOptions(fromYear: number, fromMonth: number, count = 12) {
@@ -38,7 +36,6 @@ function monthOptions(fromYear: number, fromMonth: number, count = 12) {
 
 export function MySalaryPage() {
   const { user } = useUser()
-  const formal = isFormalMode()
   const now = currentTaipeiPeriod()
   const [year, setYear] = useState(now.year)
   const [month, setMonth] = useState(now.month)
@@ -65,32 +62,16 @@ export function MySalaryPage() {
       queryFn: async () => {
         if (!user) return { year: o.year, month: o.month, entries: [], payments: [] }
         const [ents, pays] = await Promise.all([
-          formal
-            ? supabaseRepos.listSalaryEntries(user, {
+          supabaseRepos.listSalaryEntries(user, {
                 year: o.year,
                 month: o.month,
                 userId: user.id,
-              })
-            : Promise.resolve(
-                localDb.listSalaryEntries({
-                  year: o.year,
-                  month: o.month,
-                  userId: user.id,
-                }),
-              ),
-          formal
-            ? supabaseRepos.listSalaryPayments(user, {
+              }),
+          supabaseRepos.listSalaryPayments(user, {
                 year: o.year,
                 month: o.month,
                 employeeId: user.id,
-              })
-            : Promise.resolve(
-                localDb.listSalaryPayments({
-                  year: o.year,
-                  month: o.month,
-                  employeeId: user.id,
-                }),
-              ),
+              }),
         ])
         return { year: o.year, month: o.month, entries: ents, payments: pays }
       },

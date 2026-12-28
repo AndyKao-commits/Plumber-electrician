@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isBossLike } from '@/domain/roleGroups'
 import { isFormalMode } from '@/lib/dataMode'
 import { toUserMessage } from '@/lib/errors'
-import { localDb } from '@/lib/localDb'
 import { isBrowserOnline } from '@/lib/connectivity'
 import { runOnlineOperation } from '@/lib/onlineOperation'
 import { supabaseRepos } from '@/lib/supabaseRepos'
@@ -26,9 +25,7 @@ export function useFieldFinance(userId: string | undefined) {
     enabled: Boolean(userId),
     queryFn: async () => {
       try {
-        return formal
-          ? await supabaseRepos.listExpenseReports(user!)
-          : localDb.listExpenseReports()
+        return await supabaseRepos.listExpenseReports(user!)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入支出'))
       }
@@ -40,9 +37,7 @@ export function useFieldFinance(userId: string | undefined) {
     enabled: Boolean(userId),
     queryFn: async () => {
       try {
-        return formal
-          ? await supabaseRepos.listCashReceipts(user!)
-          : localDb.listCashReceipts()
+        return await supabaseRepos.listCashReceipts(user!)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入收款'))
       }
@@ -60,11 +55,7 @@ export function useFieldFinance(userId: string | undefined) {
     enabled: Boolean(userId),
     queryFn: async () => {
       try {
-        if (formal) return await supabaseRepos.listEmployeeAdvances(user!)
-        if (isBossLike(user)) {
-          return localDb.listEmployeeAdvances()
-        }
-        return localDb.listEmployeeAdvances({ employeeId: userId })
+        return await supabaseRepos.listEmployeeAdvances(user!)
       } catch (e) {
         throw new Error(toUserMessage(e, '無法載入代墊'))
       }
@@ -89,7 +80,7 @@ export function useFieldFinance(userId: string | undefined) {
       if (!user) throw new Error('尚未登入')
       return runOnlineOperation(async (assertConnected) => {
       let receiptPhotoPath = input.receiptPhotoPath ?? null
-      if (formal && input.receiptFiles?.length) {
+      if (input.receiptFiles?.length) {
         const paths: string[] = []
         for (const file of input.receiptFiles) {
           paths.push(
@@ -101,8 +92,6 @@ export function useFieldFinance(userId: string | undefined) {
           )
         }
         receiptPhotoPath = paths[0] ?? null
-      } else if (!formal && input.receiptFiles?.length) {
-        receiptPhotoPath = `local-receipt:${input.receiptFiles[0].name}`
       }
       const payload = {
         siteId: input.siteId,
@@ -117,9 +106,7 @@ export function useFieldFinance(userId: string | undefined) {
         receiptPhotoPath,
       }
       assertConnected()
-      return formal
-        ? supabaseRepos.createExpenseReport(user, { ...payload, assertConnected })
-        : localDb.createExpenseReport(user, payload)
+      return supabaseRepos.createExpenseReport(user, { ...payload, assertConnected })
       }, input.assertConnected)
     },
     onSuccess: invalidate,
@@ -132,9 +119,7 @@ export function useFieldFinance(userId: string | undefined) {
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.reviewExpenseReport(user, input)
-        : localDb.reviewExpenseReport(user, input)
+      return supabaseRepos.reviewExpenseReport(user, input)
     },
     onSuccess: invalidate,
   })
@@ -142,9 +127,7 @@ export function useFieldFinance(userId: string | undefined) {
   const cancelExpense = useMutation({
     mutationFn: async (input: { id: string; note?: string | null }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.cancelExpenseReport(user, input)
-        : localDb.cancelExpenseReport(user, input)
+      return supabaseRepos.cancelExpenseReport(user, input)
     },
     onSuccess: invalidate,
   })
@@ -165,14 +148,12 @@ export function useFieldFinance(userId: string | undefined) {
       if (!user) throw new Error('尚未登入')
       return runOnlineOperation(async (assertConnected) => {
       let proofPhotoPath: string | null = null
-      if (formal && input.proofFiles?.length) {
+      if (input.proofFiles?.length) {
         proofPhotoPath = await supabaseRepos.uploadReceiptPhoto({
               assertConnected,
           file: input.proofFiles[0],
           siteId: input.misc ? null : input.siteId,
         })
-      } else if (!formal && input.proofFiles?.length) {
-        proofPhotoPath = `local-receipt:${input.proofFiles[0].name}`
       }
       const payload = {
         siteId: input.siteId,
@@ -186,9 +167,7 @@ export function useFieldFinance(userId: string | undefined) {
         proofPhotoPath,
       }
       assertConnected()
-      return formal
-        ? supabaseRepos.createCashReceipt(user, { ...payload, assertConnected })
-        : localDb.createCashReceipt(user, payload)
+      return supabaseRepos.createCashReceipt(user, { ...payload, assertConnected })
       }, input.assertConnected)
     },
     onSuccess: invalidate,
@@ -201,9 +180,7 @@ export function useFieldFinance(userId: string | undefined) {
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.confirmCashReceipt(user, input)
-        : localDb.confirmCashReceipt(user, input)
+      return supabaseRepos.confirmCashReceipt(user, input)
     },
     onSuccess: invalidate,
   })
@@ -211,9 +188,7 @@ export function useFieldFinance(userId: string | undefined) {
   const linkReceiptQuote = useMutation({
     mutationFn: async (input: { id: string; quotationId: string | null }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.linkCashReceiptQuote(user, input)
-        : localDb.linkCashReceiptQuote(user, input)
+      return supabaseRepos.linkCashReceiptQuote(user, input)
     },
     onSuccess: invalidate,
   })
@@ -221,9 +196,7 @@ export function useFieldFinance(userId: string | undefined) {
   const cancelReceipt = useMutation({
     mutationFn: async (input: { id: string; note?: string | null }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.cancelCashReceipt(user, input)
-        : localDb.cancelCashReceipt(user, input)
+      return supabaseRepos.cancelCashReceipt(user, input)
     },
     onSuccess: invalidate,
   })
@@ -231,9 +204,7 @@ export function useFieldFinance(userId: string | undefined) {
   const purgeExpense = useMutation({
     mutationFn: async (input: { id: string }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.purgeExpenseReport(user, input)
-        : localDb.purgeExpenseReport(user, input)
+      return supabaseRepos.purgeExpenseReport(user, input)
     },
     onSuccess: invalidate,
   })
@@ -241,9 +212,7 @@ export function useFieldFinance(userId: string | undefined) {
   const purgeReceipt = useMutation({
     mutationFn: async (input: { id: string }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.purgeCashReceipt(user, input)
-        : localDb.purgeCashReceipt(user, input)
+      return supabaseRepos.purgeCashReceipt(user, input)
     },
     onSuccess: invalidate,
   })
@@ -291,14 +260,12 @@ export function useFieldFinance(userId: string | undefined) {
       if (!user) throw new Error('尚未登入')
       return runOnlineOperation(async (assertConnected) => {
       let receiptPhotoPath: string | null = null
-      if (formal && input.receiptFiles?.length) {
+      if (input.receiptFiles?.length) {
         receiptPhotoPath = await supabaseRepos.uploadReceiptPhoto({
               assertConnected,
           file: input.receiptFiles[0],
           siteId: input.misc ? null : input.siteId,
         })
-      } else if (!formal && input.receiptFiles?.length) {
-        receiptPhotoPath = `local-receipt:${input.receiptFiles[0].name}`
       }
       const payload = {
         siteId: input.siteId,
@@ -311,9 +278,7 @@ export function useFieldFinance(userId: string | undefined) {
         receiptPhotoPath,
       }
       assertConnected()
-      return formal
-        ? supabaseRepos.createEmployeeAdvance(user, { ...payload, assertConnected })
-        : localDb.createEmployeeAdvance(user, payload)
+      return supabaseRepos.createEmployeeAdvance(user, { ...payload, assertConnected })
       }, input.assertConnected)
     },
     onSuccess: invalidate,
@@ -325,9 +290,7 @@ export function useFieldFinance(userId: string | undefined) {
       note?: string | null
     }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.batchSettleEmployeeAdvances(user, input)
-        : localDb.batchSettleEmployeeAdvances(user, input)
+      return supabaseRepos.batchSettleEmployeeAdvances(user, input)
     },
     onSuccess: invalidate,
   })
@@ -335,9 +298,7 @@ export function useFieldFinance(userId: string | undefined) {
   const cancelAdvance = useMutation({
     mutationFn: async (input: { id: string; note?: string | null }) => {
       if (!user) throw new Error('尚未登入')
-      return formal
-        ? supabaseRepos.cancelEmployeeAdvance(user, input)
-        : localDb.cancelEmployeeAdvance(user, input)
+      return supabaseRepos.cancelEmployeeAdvance(user, input)
     },
     onSuccess: invalidate,
   })

@@ -1,3 +1,4 @@
+import {workspaceRequestHeaders} from '../_shared/request-workspace.ts'
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import {createR2} from '../_shared/r2.ts'
 import {handleR2MediaRead} from './handler.ts'
@@ -8,7 +9,7 @@ Deno.serve(req=>handleR2MediaRead(req,{
   if(!url||!anon)throw Error('missing configuration')
   const caller=createClient(url,anon,{
    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
-   global:{headers:{Authorization:'Bearer '+token}},
+   global:{headers:{Authorization:'Bearer '+token,...workspaceRequestHeaders(req)}},
   })
   const {data:{user},error}=await caller.auth.getUser(token)
   if(error||!user)return null
