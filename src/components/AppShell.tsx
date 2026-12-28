@@ -31,8 +31,8 @@ export function AppShell() {
 
   const selectTeam = async (id: string, reauth?: WorkspaceReauth) => {
     if (!user || switching || id === user.organizationId) return
-    if (!reauth && !window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
     if(candidate&&!reauth){setCandidateTarget(id);setTeamSwitchError('');return}
+    if (!reauth && !window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
     try { setSwitching(true); setTeamSwitchError(''); await switchFormalWorkspace(id,reauth) }
     catch (error) { setTeamSwitchError(error instanceof Error ? error.message : '無法切換團隊'); setSwitching(false) }
   }

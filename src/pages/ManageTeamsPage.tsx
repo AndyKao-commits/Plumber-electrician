@@ -48,8 +48,8 @@ export function ManageTeamsPage() {
   const mark = workspaceMark(name)
   const selectTeam = async (id: string, reauth?: WorkspaceReauth) => {
     if(switching || busy) return
-    if (!reauth && !window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
     if(candidate&&!reauth){setCandidateTarget(id);setSwitchError('');return}
+    if (!reauth && !window.confirm('切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？')) return
     try { setSwitching(true); setSwitchError(''); await switchFormalWorkspace(id,reauth) }
     catch (error) { setSwitchError(error instanceof Error ? error.message : '無法切換團隊'); setSwitching(false) }
   }

@@ -31,16 +31,13 @@ try{
  await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true})})
  let seq=0
  const pending=new Map()
- const switchDialogs=new Map()
  let unexpectedDialog=false
  ws.addEventListener('message',e=>{
   const m=JSON.parse(e.data)
   if(m.id&&pending.has(m.id)){const fn=pending.get(m.id);pending.delete(m.id);fn(m)}
   if(m.method==='Page.javascriptDialogOpening'){
-   const expected=cfg.mode==='react'&&m.params.type==='confirm'&&m.params.message==='切換團隊將返回首頁，尚未儲存的操作不會保留。確定切換？'
-   if(expected)switchDialogs.set(m.sessionId,(switchDialogs.get(m.sessionId)??0)+1)
-   else unexpectedDialog=true
-   void cdp('Page.handleJavaScriptDialog',{accept:expected},m.sessionId).catch(()=>{unexpectedDialog=true})
+   unexpectedDialog=true
+   void cdp('Page.handleJavaScriptDialog',{accept:false},m.sessionId).catch(()=>undefined)
   }
  })
  function cdp(method,params={},sessionId){
@@ -110,7 +107,6 @@ try{
   await site(tab,'Browser A site')
  }
  async function reactSwitch(tab,entry,team,password){
-  const before=switchDialogs.get(tab)??0
   const selector=entry==='header'?'dialog[open] button.refined-team-card':'.refined-manage-teams button.refined-team-card'
   if(entry==='header')await click(tab,'.workspace-team-trigger','React team dialog unavailable')
   else{
@@ -121,7 +117,7 @@ try{
   await until(tab,'document.querySelector('+JSON.stringify(selector)+')?.innerText.includes('+JSON.stringify(team)+')','React target team missing')
   await click(tab,selector,'React target team disabled')
   await until(tab,'!!document.querySelector("input[name=password]")','React reauthentication form missing')
-  check((switchDialogs.get(tab)??0)===before+1&&!unexpectedDialog,'React switch confirmation missing')
+  check(!unexpectedDialog,'React switch opened a redundant browser confirmation')
   await type(tab,'input[name=password]',password)
   await click(tab,entry==='header'?'dialog[open] form button[type=submit]':'.refined-manage-teams form:has(input[name=password]) button[type=submit]','React reauthentication submit')
  }

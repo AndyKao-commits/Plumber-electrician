@@ -44,15 +44,14 @@ beforeEach(()=>{
 })
 
 describe('LINE workspace initial markup',()=>{
-  it('checks attendance and location without asking for manual team confirmation',()=>{
+  it('checks each LINE entry without asking for manual team confirmation',()=>{
     fake.canonical=true
-    for(const path of ['/liff/attendance','/liff/location/']){
+    for(const path of ['/liff','/liff/attendance','/liff/location/','/liff/expense','/liff/photos','/liff/todos']){
       const html=render(path,h(CandidateLiffGate,{children:'protected work'}))
       expect(html).toContain('載入中')
       expect(html).not.toContain('確認目前團隊')
       expect(html).not.toContain('protected work')
     }
-    expect(render('/liff/expense',h(CandidateLiffGate,{children:'protected work'}))).toContain('確認目前團隊')
   })
   it('renders the account and six real routes without a duplicated web tab bar',()=>{
     const html=render('/liff',h(LiffHubPage))

@@ -40,7 +40,7 @@ export function CandidateWorkspaceReauth({busy,onCancel,onSubmit}:{busy:boolean;
       <label>雙重驗證碼<input name="totp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy}/></label>
     </>}
     {error ? <small role="alert">{error}</small> : !factors ? <small>正在確認雙重驗證狀態…</small> : null}
-    <small className="muted">僅用於這一次團隊切換，不會儲存密碼。</small>
+    <small className="muted">切換後會回到首頁。請先儲存目前的操作。</small>
     <button type="submit" className="btn btn-primary" disabled={busy||!factors||!!error}>確認切換</button>
     <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>取消</button>
   </form>

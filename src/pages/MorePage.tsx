@@ -45,7 +45,6 @@ export function MorePage() {
           {item.path === '/notifications' && unreadCount > 0 && <span className="badge pending">{unreadCount}</span>}
           <WorkIcon name="chevron" />
         </Link>)}
-        {group.id === 'work' && <Link className="more-menu-item" to="/liff"><span className="mock-row-icon"><WorkIcon name="chat" /></span><span className="workspace-menu-label">LINE 工作選單</span><WorkIcon name="chevron" /></Link>}
       </div>
     </section>)}
     {platformOperator.allowed && <section className="more-menu-group stack" aria-labelledby="more-platform-heading">

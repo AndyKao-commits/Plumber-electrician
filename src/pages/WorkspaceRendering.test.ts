@@ -91,5 +91,8 @@ describe('工作台與出勤頁的回饋',()=>{
     expect(more).toContain('href="/manage-teams?join=1"')
     expect(more).toContain('登出')
     expect(more).not.toContain('/platform-line-menu')
+    expect(more).not.toContain('href="/liff"')
+    fake.user!.role='boss'
+    expect(render('/more',h(MorePage))).not.toContain('href="/liff"')
   })
 })
